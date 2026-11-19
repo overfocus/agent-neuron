@@ -1354,12 +1354,15 @@ fn neuron(nv: &Value, i: usize, dir: Option<&Path>, scan: &Scan, span: Span, out
     }
     if let Some(x) = nv.get("within") {
         match x.as_u64() {
-            Some(n) if (1..=3_600_000).contains(&n) => opts.within = Some(n),
+            Some(n) if (1..=86_400_000).contains(&n) => opts.within = Some(n),
             _ => push(
                 span,
                 scan,
                 "within",
-                &format!("{}: within is an integer ms from 1 to 3600000", what),
+                &format!(
+                    "{}: within is an integer ms from 1 to 86400000 (a day: a held input may wait on a person, decision 0024)",
+                    what
+                ),
                 out,
             ),
         }

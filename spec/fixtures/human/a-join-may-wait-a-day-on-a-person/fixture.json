@@ -1,0 +1,20 @@
+{
+  "fixture": 0,
+  "description": "A join may hold an input for up to a day while a person answers (SPEC 2.4, decision 0024): within 86400000, and the second answer two hours later still completes the group.",
+  "inputs": [
+    {"at":0,"source":"s","payload":"the branch"}
+  ],
+  "script": {
+    "summary": {"calls":[{"after":10,"reply":{"answer":"green"}}]},
+    "person": {"calls":[{"after":7200000,"reply":{"answer":"ok"}}]},
+    "signoff": {"calls":[{"when":{"payload":"ok","inputs":["green","ok"]},"reply":{"answer":"ready"}}]}
+  },
+  "expect": [
+    {"type":"signal","t":0,"id":"#1","from":"s","to":["summary","person"],"trace":"#1","hops":0,"payload":{"type":"text","text":"the branch"}},
+    {"type":"answer","t":10,"id":"#2","from":"summary","to":["s"],"trace":"#1","replyTo":"#1","hops":1,"payload":{"type":"text","text":"green"}},
+    {"type":"signal","t":10,"id":"#3","from":"summary","to":["signoff"],"trace":"#1","cause":"#2","hops":2,"payload":{"type":"text","text":"green"}},
+    {"type":"answer","t":7200000,"id":"#4","from":"person","to":["s"],"trace":"#1","replyTo":"#1","hops":1,"payload":{"type":"text","text":"ok"}},
+    {"type":"signal","t":7200000,"id":"#5","from":"person","to":["signoff"],"trace":"#1","cause":"#4","hops":2,"payload":{"type":"text","text":"ok"}},
+    {"type":"answer","t":7200000,"id":"#6","from":"signoff","to":["person"],"trace":"#1","replyTo":"#5","hops":3,"payload":{"type":"text","text":"ready"}}
+  ]
+}

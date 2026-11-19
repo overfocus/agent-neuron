@@ -477,6 +477,13 @@ fn desk_newer_input_withdraws_a_question() {
     // The newer question answers.
     answer_ok(&mut run, port, &token, &second, "approve", None);
     assert_eq!(run.out().trim(), "the newer text");
+    // Each question announces itself on the stderr as it opens (decision
+    // 0024), the second as well as the first: the address line is printed
+    // once, so a host watching the stderr would otherwise miss the second.
+    for item in [&first, &second] {
+        let want = format!("desk item: {{\"item\":\"{item}\",\"neuron\":\"who\",\"timeout\":30000}}");
+        assert!(run.err().contains(want.as_str()), "{want} in: {}", run.err());
+    }
     let trace = std::fs::read_to_string(temp.path("t.json")).unwrap();
     assert!(trace.contains("\"reason\":\"replaced\",\"phase\":\"running\""), "{}", trace);
     assert!(trace.contains("\"what\":\"cancel\""), "{}", trace);

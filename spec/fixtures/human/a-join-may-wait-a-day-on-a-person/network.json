@@ -1,0 +1,48 @@
+{
+  "version": 0,
+  "name": "a-join-may-wait-a-day-on-a-person",
+  "description": "A join may hold an input for up to a day while a person answers (SPEC 2.4, decision 0024): within 86400000, and the second answer two hours later still completes the group.",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "summary",
+      "run": [
+        "neuron-summary"
+      ]
+    },
+    {
+      "id": "person",
+      "human": true,
+      "timeout": 86400000
+    },
+    {
+      "id": "signoff",
+      "run": [
+        "neuron-signoff"
+      ],
+      "threshold": 2,
+      "within": 86400000
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "summary"
+    },
+    {
+      "from": "s",
+      "to": "person"
+    },
+    {
+      "from": "summary",
+      "to": "signoff"
+    },
+    {
+      "from": "person",
+      "to": "signoff"
+    }
+  ]
+}
