@@ -3396,7 +3396,19 @@ impl Engine {
             let Some(desk) = self.desk.as_ref() else {
                 self.harness_failure("the run has a human neuron but no desk".into());
             };
+            let neuron = item.neuron.clone();
+            let title = item.title.clone();
             let id = desk.register(item);
+            // One line per item, as it opens (decision 0024): a host watching
+            // the stderr learns of every question, not only the first, since
+            // the desk's address line is printed once per run.
+            let note = json::Obj::new()
+                .str("item", &id)
+                .str("neuron", neuron)
+                .set_if("title", title.map(Value::Str))
+                .int("timeout", self.nodes[node].timeout as i64)
+                .build();
+            eprintln!("desk item: {}", json::write(&note));
             self.works[work].desk = Some(id);
             self.reserve_call(work);
             self.works[work].st = WSt::Running;

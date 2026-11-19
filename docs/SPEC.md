@@ -225,7 +225,7 @@ program's working directory.
 | Option | Type | Default | On | Meaning |
 |---|---|---|---|---|
 | `threshold` | integer, at least 1 | none | run, serve, http, human | act when this many distinct senders have each sent an input on one trace (5.2) |
-| `within` | integer ms | 10000 | with `threshold` | longest a held input waits; applies to holds only, never to queued or running work |
+| `within` | integer ms | 10000 | with `threshold` | longest a held input waits; applies to holds only, never to queued or running work. At most 86400000 (a day: the group may wait on a person; [decision 0024](decisions/0024-a-join-that-waits-on-a-person.md)) |
 | `maxHops` | integer, at least 0 | none | all but source | refuse inputs with more hops (5.3) |
 | `timeout` | integer ms | 30000 | all but source | longest a call may run, counted from its start; for `network`, the whole composed call. At most 3600000 (an hour); on `human`, at most 86400000 (a day: a person is slower than a program; [decision 0008](decisions/0008-human-neurons-on-a-page.md)) |
 | `env` | array of unique names | `[]` | run, serve | environment variables passed through: names only |
