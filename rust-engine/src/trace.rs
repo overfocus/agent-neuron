@@ -78,7 +78,24 @@ pub fn neuron_value(n: &crate::net::Node) -> Value {
     if let Some(cost) = &n.opts.cost {
         o = o.set("cost", units_value(cost));
     }
+    // `at` (decision 0025): the network file's own placement, carried so a
+    // drawing tool that reads a trace can stand the cast where the author put
+    // it. It is descriptive like `description`: no engine acts on it, and a
+    // reader that does not know it ignores it.
+    if let Some(at) = n.at {
+        o = o.set("at", Value::Arr(at.iter().map(|v| number(*v)).collect()));
+    }
     o.build()
+}
+
+/// A number as the engine writes it: an integer when the value is whole, so a
+/// placement of 2 is `2` and one of 2.5 is `2.5`.
+pub fn number(v: f64) -> Value {
+    if v.fract() == 0.0 && v.abs() < 9.0e15 {
+        Value::Int(v as i64)
+    } else {
+        Value::Float(v)
+    }
 }
 
 /// One link as a v1 trace declares it: `from`, `to`.

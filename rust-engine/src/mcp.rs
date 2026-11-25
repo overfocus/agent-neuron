@@ -816,11 +816,9 @@ fn describe(path: &Path, file: &str, composed: bool, open: &mut Vec<PathBuf>) ->
                 entries.push(("effect".to_string(), Value::Bool(true)));
             }
         }
-        // `at` (decision 0011), likewise outside the trace's shape: where the
-        // file says a drawing puts the neuron.
-        if let (Some(at), Value::Obj(ref mut entries)) = (n.at, &mut o) {
-            entries.push(("at".to_string(), Value::Arr(at.iter().map(|v| json_number(*v)).collect())));
-        }
+        // `at` (decision 0025) is part of the trace's neuron shape now
+        // (trace::neuron_value writes it), so a client drawing the network
+        // reads it from the one place both surfaces share.
         if let crate::net::Kind::Network(rel) = &n.kind {
             let inner_path = dir.join(rel);
             let inner_real = std::fs::canonicalize(&inner_path).unwrap_or_else(|_| inner_path.clone());
@@ -847,15 +845,6 @@ fn describe(path: &Path, file: &str, composed: bool, open: &mut Vec<PathBuf>) ->
         .set("neurons", Value::Arr(neurons))
         .set("links", Value::Arr(net.links.iter().map(trace::link_value).collect()))
         .build())
-}
-
-/// A coordinate as JSON: a whole number as an integer, else a float.
-fn json_number(v: f64) -> Value {
-    if v.fract() == 0.0 && v.abs() < 9.0e15 {
-        Value::Int(v as i64)
-    } else {
-        Value::Float(v)
-    }
 }
 
 fn tool(name: &str, description: &str, schema: Value) -> Value {

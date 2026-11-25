@@ -735,6 +735,30 @@ fn run_resolves_a_file_named_bare_against_the_callers_cwd() {
 // -- The trace and the stream -------------------------------------------------
 
 #[test]
+fn trace_carries_a_neurons_at() {
+    // Decision 0025: a trace's neuron shape carries the network file's `at`
+    // when it has one, because a drawing tool reads a trace and nowhere else.
+    // Nothing acts on it; a neuron without one simply has no `at` member.
+    let temp = Temp::new("trace-at");
+    let net = temp.write(
+        "network.json",
+        &network(
+            "",
+            &[
+                ("a", "\"run\"", &format!("[\"sh\", \"{}\"]", progs("quiet.sh")), ", \"at\": [-2.5, 0, 1.25]"),
+                ("b", "\"run\"", &format!("[\"sh\", \"{}\"]", progs("quiet.sh")), ""),
+            ],
+        ),
+    );
+    let inputs = inputs_file(&temp, &[("0", "src", "{}")]);
+    let out = run_cli(&temp, &net, &inputs, &["--trace", &temp.path("t.json").to_string_lossy()]);
+    assert!(out.status.success(), "stderr: {}", stderr(&out));
+    let trace = std::fs::read_to_string(temp.path("t.json")).unwrap();
+    assert!(has(&trace, "\"at\":[-2.5,0,1.25]"), "{}", trace);
+    assert_eq!(count(&trace, "\"at\":"), 1, "only the neuron that has one: {}", trace);
+}
+
+#[test]
 fn trace_header_and_stream_lines() {
     let temp = Temp::new("trace-stream");
     let net = temp.write("network.json", &serve_network(10, 3000));

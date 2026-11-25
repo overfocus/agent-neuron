@@ -59,6 +59,9 @@ kind         what it wraps: "source", "js", "shell script", "model stand-in", "c
              following docs/SPEC.md writes "source", "run", "serve", "http", "human" or "composed"
 description  a short sentence. A shell-wrapped neuron names its script by file name only
 options      when set: { threshold, within, maxHops }
+at           optional: the network file's `at`, three numbers `[x, y, z]`, when the neuron has one. Descriptive
+             like `description` - nothing acts on it - and carried so a tool drawing a trace stands the cast
+             where the author put it (decision 0025). A v1 reader that does not know it ignores it
 cost         optional, from engines following docs/SPEC.md: the neuron's `cost`, units to whole-number amounts
 ```
 
