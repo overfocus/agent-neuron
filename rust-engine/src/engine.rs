@@ -312,7 +312,8 @@ struct Serve {
     down: bool,
     failed: bool, // five consecutive failed starts: the neuron is failed
     f: u64,
-    queue: Vec<usize>,
+    /// The calls waiting for a slot, in arrival order: taken from the front.
+    queue: std::collections::VecDeque<usize>,
     cur: Option<Proc>,
     ping_n: u64,
     ping_open: Option<u64>,
@@ -640,7 +641,15 @@ pub struct Engine {
     groups: BTreeMap<(usize, u64), Vec<usize>>, // (node, trace) -> held works, arrival order
     pools: HashMap<u64, Units>,                 // trace -> the pool
     stale: BTreeMap<(ScopeKey, String, String), Vec<StaleEnt>>,
-    traces: Vec<(u64, TraceInfo)>,
+    /// The traces not yet finished, each with the order it began in (the
+    /// order `finished` is announced in when several finish at once).
+    traces: HashMap<u64, (u64, TraceInfo)>,
+    /// The traces not yet finished that have no work open, by the order they
+    /// began: the only ones that may finish, so the only ones `finish_check`
+    /// looks at. Kept with `open_works`.
+    quiet: BTreeMap<u64, u64>,
+    /// The order the next trace begins in.
+    trace_seq: u64,
     /// What the engine may forget (decision 0020). A trace that is finished
     /// (7.2) can be referred to by nothing again, so its signals, its pool
     /// and its bookkeeping go, and a run that does not end does not grow by
@@ -652,6 +661,11 @@ pub struct Engine {
     low: usize,
     trace_sigs: HashMap<u64, Vec<u64>>,
     trace_works: HashMap<u64, Vec<usize>>,
+    /// How many of each trace's work records are not done: `finish_check`
+    /// asks this for every open trace, so it must not have to look at the
+    /// work itself. Kept by `new_work` and `set_done`; a trace with none open
+    /// has no entry.
+    open_works: HashMap<u64, usize>,
     forget_later: Vec<u64>,
     injections: usize,
     obs_pending: usize,
@@ -782,10 +796,13 @@ impl Engine {
             groups: BTreeMap::new(),
             pools: HashMap::new(),
             stale: BTreeMap::new(),
-            traces: Vec::new(),
+            traces: HashMap::new(),
+            quiet: BTreeMap::new(),
+            trace_seq: 0,
             low: 0,
             trace_sigs: HashMap::new(),
             trace_works: HashMap::new(),
+            open_works: HashMap::new(),
             forget_later: Vec::new(),
             injections: 0,
             obs_pending: 0,
@@ -1763,13 +1780,7 @@ impl Engine {
         if let Some(pool) = self.outer_pool() {
             self.pools.insert(id, self.lowered(pool, inp.budget.as_ref()));
         }
-        self.traces.push((
-            id,
-            TraceInfo {
-                exhausted: false,
-                finished: false,
-            },
-        ));
+        self.add_trace(id);
         // The producer's injections are both runs' common part: only the
         // observer's injections are the "traces that start at an injection"
         // of the two-run rule (CONFORMANCE 6).
@@ -1805,13 +1816,7 @@ impl Engine {
         if let Some(pool) = self.outer_pool() {
             self.pools.insert(id, pool);
         }
-        self.traces.push((
-            id,
-            TraceInfo {
-                exhausted: false,
-                finished: false,
-            },
-        ));
+        self.add_trace(id);
         self.injected_roots.push(id);
         self.deliver_signal(id);
     }
@@ -1910,7 +1915,7 @@ impl Engine {
                 // event is due then the kill note, the step's last word (6.3).
                 self.commit_call(work);
                 self.emit_fail(work, "output", "output too large");
-                self.works[work].done = true;
+                self.set_done(work);
                 self.finish_check(None);
                 if let Some(l0) = self.works[work].l0 {
                     let killed = self.kill_l0_group_now(l0);
@@ -1927,7 +1932,7 @@ impl Engine {
         if let Some(l0) = self.works[work].l0 {
             self.l0s[l0].leader_alive = false;
         }
-        self.works[work].done = true;
+        self.set_done(work);
         self.finish_check(None);
     }
 
@@ -1953,7 +1958,7 @@ impl Engine {
         } else {
             self.harness_failure(format!("the person of work {} answers something that is not text", work));
         }
-        self.works[work].done = true;
+        self.set_done(work);
     }
 
     // -- Timeouts -----------------------------------------------------------
@@ -1982,13 +1987,13 @@ impl Engine {
                 self.desk_set_status_work(work, crate::desk::Status::TimedOut);
                 self.emit(0, self.node_note(node, "cancel"));
                 self.commit_call(work);
-                self.works[work].done = true;
+                self.set_done(work);
             }
             WKind::Http => {
                 self.emit(0, self.node_note(node, "cancel"));
                 self.cancel_http(work);
                 self.commit_call(work);
-                self.works[work].done = true;
+                self.set_done(work);
             }
             WKind::Serve => {
                 // The cancel line; the slot is kept until the neuron replies
@@ -2021,7 +2026,7 @@ impl Engine {
                     // effect neuron: its effects are the worker's own.
                     self.composed_cancel_inner(work, self.nodes[node].effect);
                     self.commit_call(work);
-                    self.works[work].done = true;
+                    self.set_done(work);
                 }
             }
         }
@@ -2048,7 +2053,7 @@ impl Engine {
         let sig = self.works[work].sig;
         let (node, trace) = (self.works[work].node, self.works[work].trace);
         self.emit_drop(sig, node, "expired", None);
-        self.works[work].done = true;
+        self.set_done(work);
         self.remove_from_group(node, trace, work);
         self.finish_check(None);
     }
@@ -2248,23 +2253,33 @@ impl Engine {
 
     fn finish_check(&mut self, excl: Option<u64>) {
         let held = self.held_by_inner_effects();
-        let pending: Vec<(u64, bool)> = self
-            .traces
+        // Which traces still hold inputs at a top-level group, read once; which
+        // still have work open is a count kept as work starts and ends. Asking
+        // the work itself, for every open trace, cost one times the other:
+        // with thousands of calls queued (a burst into a neuron that takes one
+        // at a time) every step was slower than the last.
+        let grouped: HashSet<u64> = self
+            .groups
             .iter()
-            .filter(|(trace, info)| !info.finished && Some(*trace) != excl && !self.fanning.contains(trace) && !held.contains(trace))
-            .filter(|(trace, _)| {
-                !self.works[self.low..].iter().any(|w| w.trace == *trace && !w.done)
-                    && !self
-                        .groups
-                        .iter()
-                        .any(|((node, t), list)| *t == *trace && !list.is_empty() && self.nodes[*node].inst == 0)
-            })
-            .map(|(trace, info)| (*trace, info.exhausted))
+            .filter(|((node, _), list)| !list.is_empty() && self.nodes[*node].inst == 0)
+            .map(|((_, t), _)| *t)
             .collect();
-        for (trace, exhausted) in pending {
-            // A finished trace leaves the list: nothing asks about it again,
-            // and a list that kept every trace would be read whole each time.
-            self.traces.retain(|(t, _)| *t != trace);
+        // Only a quiet trace (no work open) may finish; they are kept in the
+        // order the traces began, which is the order they are announced in.
+        let pending: Vec<(u64, u64, bool)> = self
+            .quiet
+            .iter()
+            .filter_map(|(seq, trace)| self.traces.get(trace).map(|(_, info)| (*seq, *trace, info)))
+            .filter(|(_, trace, info)| !info.finished && Some(*trace) != excl && !self.fanning.contains(trace) && !held.contains(trace))
+            .filter(|(_, trace, _)| !self.open_works.contains_key(trace) && !grouped.contains(trace))
+            .map(|(seq, trace, info)| (seq, trace, info.exhausted))
+            .collect();
+        // A finished trace leaves the lists: nothing asks about it again.
+        for &(seq, trace, _) in &pending {
+            self.traces.remove(&trace);
+            self.quiet.remove(&seq);
+        }
+        for (_, trace, exhausted) in pending {
             self.forget_later.push(trace);
             let mut o = Obj::new()
                 .str("type", "finished")
@@ -2277,6 +2292,39 @@ impl Engine {
                 }
             }
             self.emit(0, o.build());
+        }
+    }
+
+    /// A trace begins: it is open until `finish_check` announces it, and quiet
+    /// while it has no work open.
+    fn add_trace(&mut self, id: u64) {
+        self.trace_seq += 1;
+        let info = TraceInfo {
+            exhausted: false,
+            finished: false,
+        };
+        self.traces.insert(id, (self.trace_seq, info));
+        if !self.open_works.contains_key(&id) {
+            self.quiet.insert(self.trace_seq, id);
+        }
+    }
+
+    /// A work record is done: it counts no longer among its trace's open work.
+    /// Every place that ends a call ends it here.
+    fn set_done(&mut self, work: usize) {
+        let w = &mut self.works[work];
+        if w.done {
+            return;
+        }
+        w.done = true;
+        if let Some(n) = self.open_works.get_mut(&w.trace) {
+            *n -= 1;
+            if *n == 0 {
+                self.open_works.remove(&w.trace);
+                if let Some((seq, _)) = self.traces.get(&w.trace) {
+                    self.quiet.insert(*seq, w.trace);
+                }
+            }
         }
     }
 
@@ -2517,14 +2565,14 @@ impl Engine {
                 let sig = self.works[work].sig;
                 let (node, trace) = (self.works[work].node, self.works[work].trace);
                 self.emit_drop(sig, node, "replaced", Some("waiting"));
-                self.works[work].done = true;
+                self.set_done(work);
                 self.remove_from_group(node, trace, work);
             }
             WSt::Queued => {
                 let sig = self.works[work].sig;
                 let node = self.works[work].node;
                 self.emit_drop(sig, node, "replaced", Some("waiting"));
-                self.works[work].done = true;
+                self.set_done(work);
                 if let Some(s) = self.serves.get_mut(&node) {
                     s.queue.retain(|&w| w != work);
                 }
@@ -2581,14 +2629,14 @@ impl Engine {
                         // work cut and is discarded.
                         self.desk_set_status_work(work, crate::desk::Status::Withdrawn);
                         self.commit_call(work);
-                        self.works[work].done = true;
+                        self.set_done(work);
                     }
                     WKind::Http => {
                         // The request's socket is shut down both ways; a late
                         // reply is discarded and frees nothing (3.3, 5.4).
                         self.cancel_http(work);
                         self.commit_call(work);
-                        self.works[work].done = true;
+                        self.set_done(work);
                     }
                     WKind::Composed => {
                         // A composed instance on a peer has a level 0 entry for
@@ -2598,7 +2646,7 @@ impl Engine {
                         } else {
                             self.composed_cancel_inner(work, force);
                             self.commit_call(work);
-                            self.works[work].done = true;
+                            self.set_done(work);
                         }
                     }
                 }
@@ -2698,7 +2746,7 @@ impl Engine {
             }
             let old_sig = self.works[h].sig;
             self.emit_drop(old_sig, node, "replaced", Some("waiting"));
-            self.works[h].done = true;
+            self.set_done(h);
             if let Some(group) = self.groups.get_mut(&(node, trace)) {
                 group.retain(|&w| w != h);
             }
@@ -2726,7 +2774,7 @@ impl Engine {
         self.works[work].inputs = inputs.clone();
         for &h in &inputs {
             // The consumed inputs never expire (5.2) and report nothing.
-            self.works[h].done = true;
+            self.set_done(h);
             // Any input it was built from going stale cuts the call: the call
             // is registered under every entry its inputs are registered under.
             let sig = self.works[h].sig;
@@ -2782,6 +2830,13 @@ impl Engine {
         };
         let ix = self.works.len();
         self.trace_works.entry(work.trace).or_default().push(ix);
+        let open = self.open_works.entry(work.trace).or_default();
+        *open += 1;
+        if *open == 1 {
+            if let Some((seq, _)) = self.traces.get(&work.trace) {
+                self.quiet.remove(seq);
+            }
+        }
         self.works.push(work);
         self.register_work(sig, ix);
         ix
@@ -2857,7 +2912,7 @@ impl Engine {
                 let failed = self.serves.get(&node).map(|s| s.failed).unwrap_or(false);
                 if failed {
                     self.emit_fail(work, "start", "neuron failed to start");
-                    self.works[work].done = true;
+                    self.set_done(work);
                     return;
                 }
                 if self.free_slot_of(node) {
@@ -2869,7 +2924,7 @@ impl Engine {
                         self.serves.insert(node, s);
                     }
                     if let Some(s) = self.serves.get_mut(&node) {
-                        s.queue.push(work);
+                        s.queue.push_back(work);
                     }
                 }
             }
@@ -2891,7 +2946,7 @@ impl Engine {
             down: true,
             failed: false,
             f: 0,
-            queue: Vec::new(),
+            queue: std::collections::VecDeque::new(),
             cur: None,
             ping_n: 0,
             ping_open: None,
@@ -2992,7 +3047,7 @@ impl Engine {
         if let Err(why) = self.check_cost(work) {
             self.emit_fail(work, "budget", &why);
             self.mark_trace_refused(self.works[work].trace);
-            self.works[work].done = true;
+            self.set_done(work);
             return;
         }
         if self.is_real() {
@@ -3057,7 +3112,7 @@ impl Engine {
                 self.commit_call(work);
                 self.emit_fail_unstarted(work, "exit", &format!("exit 127: {}", why));
                 self.l0s[l0].leader_alive = false;
-                self.works[work].done = true;
+                self.set_done(work);
                 self.finish_check(None);
             }
             if !self.works[work].done && (self.l0s[l0].gid.is_some() || self.l0s[l0].remote) {
@@ -3097,7 +3152,7 @@ impl Engine {
             // (11.3 is for calls that started).
             self.emit_fail_unstarted(work, "exit", "exit 127: no such executable");
             self.l0s[l0].leader_alive = false;
-            self.works[work].done = true;
+            self.set_done(work);
             return;
         }
         self.effect_begun(work);
@@ -3155,7 +3210,7 @@ impl Engine {
                 } else {
                     let work = self.l0s[l0].work;
                     self.commit_call(work);
-                    self.works[work].done = true;
+                    self.set_done(work);
                 }
                 return;
             }
@@ -3163,7 +3218,7 @@ impl Engine {
                 // Never spawned (a spawn failure): the call is over.
                 let work = self.l0s[l0].work;
                 self.commit_call(work);
-                self.works[work].done = true;
+                self.set_done(work);
                 return;
             };
             let alive = host::group_alive(gid);
@@ -3178,7 +3233,7 @@ impl Engine {
                 self.cap_release(l0);
                 let work = self.l0s[l0].work;
                 self.commit_call(work);
-                self.works[work].done = true;
+                self.set_done(work);
             }
             return;
         }
@@ -3197,7 +3252,7 @@ impl Engine {
             // The program is gone: the cut call commits now (10.4).
             let work = self.l0s[l0].work;
             self.commit_call(work);
-            self.works[work].done = true;
+            self.set_done(work);
         }
     }
 
@@ -3235,7 +3290,7 @@ impl Engine {
         }
         self.l0s[l0].leader_alive = false;
         self.commit_call(work);
-        self.works[work].done = true;
+        self.set_done(work);
         self.finish_check(None);
     }
 
@@ -3327,7 +3382,7 @@ impl Engine {
             if let (L0Out::Fail { code, msg }, true) = (&out, remote && !started) {
                 self.commit_call(work);
                 self.emit_fail_unstarted(work, code, msg);
-                self.works[work].done = true;
+                self.set_done(work);
                 self.finish_check(None);
                 return;
             }
@@ -3340,7 +3395,7 @@ impl Engine {
             if !alive {
                 self.host().l0_forget(l0);
                 self.commit_call(work);
-                self.works[work].done = true;
+                self.set_done(work);
                 self.finish_check(None);
             }
         }
@@ -3386,7 +3441,7 @@ impl Engine {
         if let Err(why) = self.check_cost(work) {
             self.emit_fail(work, "budget", &why);
             self.mark_trace_refused(self.works[work].trace);
-            self.works[work].done = true;
+            self.set_done(work);
             return;
         }
         if self.is_real() {
@@ -3437,7 +3492,7 @@ impl Engine {
         if let Err(why) = self.check_cost(work) {
             self.emit_fail(work, "budget", &why);
             self.mark_trace_refused(self.works[work].trace);
-            self.works[work].done = true;
+            self.set_done(work);
             return;
         }
         if !self.is_real() {
@@ -3598,7 +3653,7 @@ impl Engine {
         self.commit_call(work);
         // The call is over: its wake-ups (timeout, a late reply) are no-ops
         // from here, and its own forward can no longer cut it.
-        self.works[work].done = true;
+        self.set_done(work);
         self.works[work].reported = true;
         if let Some(slot) = self.hosted_out.get_mut(&work) {
             // A hosted call's own reply (2.6 steps 2 and 3): what its caller
@@ -3886,8 +3941,8 @@ impl Engine {
     }
 
     fn mark_trace_refused(&mut self, trace: u64) {
-        if let Some(ix) = self.traces.iter().position(|(t, _)| *t == trace) {
-            self.traces[ix].1.exhausted = true;
+        if let Some((_, info)) = self.traces.get_mut(&trace) {
+            info.exhausted = true;
         }
     }
 }
@@ -4130,7 +4185,7 @@ impl Engine {
         if let Err(why) = self.check_cost(work) {
             self.emit_fail(work, "budget", &why);
             self.mark_trace_refused(self.works[work].trace);
-            self.works[work].done = true;
+            self.set_done(work);
             if let Some(s) = self.serves.get_mut(&node) {
                 s.queue.retain(|&w| w != work);
             }
@@ -4217,7 +4272,7 @@ impl Engine {
             let Some(next_index) = s.queue.iter().position(|&w| !self.works[w].done) else {
                 break;
             };
-            let next = s.queue.remove(next_index);
+            let Some(next) = s.queue.remove(next_index) else { break };
             self.signal_line(next);
         }
     }
@@ -4377,7 +4432,7 @@ impl Engine {
                 let node = self.works[work].node;
                 self.free_slot(work);
                 self.drain_serve(node);
-                self.works[work].done = true;
+                self.set_done(work);
                 self.finish_check(None);
             }
         }
@@ -4397,7 +4452,7 @@ impl Engine {
             let work = slots[0].work;
             self.commit_call(work);
             self.emit_fail(work, "output", "output too large");
-            self.works[work].done = true;
+            self.set_done(work);
         } else {
             for slot in &slots {
                 if slot.cancelled || !self.works[slot.work].running() || self.works[slot.work].cut {
@@ -4405,7 +4460,7 @@ impl Engine {
                 }
                 self.commit_call(slot.work);
                 self.emit_fail(slot.work, "crash", &self.crash_msg(node));
-                self.works[slot.work].done = true;
+                self.set_done(slot.work);
             }
         }
         self.process_down(node, true, false);
@@ -4452,7 +4507,7 @@ impl Engine {
             // frees (3.2), which commits the cut call.
             self.commit_call(work);
             self.finish_check(None);
-            self.works[work].done = true;
+            self.set_done(work);
             self.free_slot(work);
             self.drain_serve(node);
             self.finish_check(None);
@@ -4487,7 +4542,7 @@ impl Engine {
         self.emit_fail(work, "protocol", &format!("protocol: {}", cause));
         self.free_slot(work);
         self.drain_serve(node);
-        self.works[work].done = true;
+        self.set_done(work);
         self.finish_check(None);
     }
 
@@ -4809,7 +4864,7 @@ impl Engine {
     /// inside the limit), which before this change kept scheduling restarts
     /// past the limit for ever (finding 6, 0014).
     fn serve_failed_at_limit(&mut self, server: usize) {
-        let queued: Option<Vec<usize>> = self.serves.get_mut(&server).map(|s| {
+        let queued: Option<std::collections::VecDeque<usize>> = self.serves.get_mut(&server).map(|s| {
             s.failed = true;
             std::mem::take(&mut s.queue)
         });
@@ -4820,7 +4875,7 @@ impl Engine {
             }
             self.commit_call(queued);
             self.emit_fail(queued, "start", "neuron failed to start");
-            self.works[queued].done = true;
+            self.set_done(queued);
         }
     }
 
@@ -5075,9 +5130,9 @@ impl Engine {
         for slot in &slots {
             if slot.cancelled && !self.works[slot.work].done {
                 self.commit_call(slot.work);
-                self.works[slot.work].done = true;
+                self.set_done(slot.work);
             } else if !slot.cancelled {
-                self.works[slot.work].done = true;
+                self.set_done(slot.work);
             }
         }
         // What remains of the process group is killed with SIGTERM; the kill
@@ -5263,7 +5318,7 @@ impl Engine {
         if let Err(why) = self.check_cost(work) {
             self.emit_fail(work, "budget", &why);
             self.mark_trace_refused(self.works[work].trace);
-            self.works[work].done = true;
+            self.set_done(work);
             return;
         }
         if self.is_real() {
@@ -5305,7 +5360,7 @@ impl Engine {
                     self.commit_call(work);
                     self.emit_fail(work, "inner", &why);
                     self.l0s[l0].leader_alive = false;
-                    self.works[work].done = true;
+                    self.set_done(work);
                     self.finish_check(None);
                     return;
                 }
@@ -5413,13 +5468,13 @@ impl Engine {
             L0Out::Fail { msg, .. } => {
                 self.emit_fail(work, "inner", &msg);
                 self.commit_call(work);
-                self.works[work].done = true;
+                self.set_done(work);
                 self.finish_check(None);
             }
             L0Out::Overlong => {
                 self.emit_fail(work, "inner", "no answer: the answer was over the wire cap");
                 self.commit_call(work);
-                self.works[work].done = true;
+                self.set_done(work);
                 self.finish_check(None);
             }
         }
@@ -5432,13 +5487,13 @@ impl Engine {
             let node = self.works[work].node;
             self.free_slot(work);
             self.drain_serve(node);
-            self.works[work].done = true;
+            self.set_done(work);
             return;
         }
         self.works[cw].exit_replied = true;
         // The work that replied is over, not cut: it is done before the rest
         // of the call's inside is cancelled.
-        self.works[work].done = true;
+        self.set_done(work);
         // A started effect inside is marked, not cut: it runs to its own end
         // and keeps the trace open (11.5).
         self.composed_cancel_inner(cw, false);
@@ -5752,13 +5807,7 @@ impl Door for HostedDoor {
                 // The work the call started is a trace of the file's, and
                 // the worker's own stream says when it finished (7.2).
                 if let Some(root) = eng.works[work].inner_root {
-                    eng.traces.push((
-                        root,
-                        TraceInfo {
-                            exhausted: false,
-                            finished: false,
-                        },
-                    ));
+                    eng.add_trace(root);
                 }
                 self.open.push(OpenCall {
                     work,

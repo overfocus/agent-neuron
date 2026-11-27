@@ -477,6 +477,37 @@ fn l1_maxinflight_queue() {
 }
 
 #[test]
+fn l1_a_long_queue_drains_in_time_linear_in_its_length() {
+    // Ten thousand calls at one instant into a neuron that takes one at a
+    // time: all but one queue (3.2). Each call that ends looks for traces
+    // that may have finished; that look must cost what is quiet, not every
+    // open trace times every open call, or each call is slower than the last
+    // and a burst like this takes minutes instead of well under a second.
+    let temp = Temp::new("l1-long-queue");
+    let net = temp.write(
+        "network.json",
+        &network(
+            "",
+            &[(
+                "s",
+                "\"serve\"",
+                &format!("[\"python3\", \"{}\"]", progs("serve_quick.py")),
+                ", \"timeout\": 60000",
+            )],
+        ),
+    );
+    let n = 10_000;
+    let lines: Vec<(&str, &str, String)> = (0..n).map(|i| ("0", "src", i.to_string())).collect();
+    let refs: Vec<(&str, &str, &str)> = lines.iter().map(|(a, s, p)| (*a, *s, p.as_str())).collect();
+    let inputs = inputs_file(&temp, &refs);
+    let t0 = std::time::Instant::now();
+    let out = run_cli(&temp, &net, &inputs, &["--result", "-"]);
+    let took = t0.elapsed();
+    assert!(out.status.success(), "stderr: {}", stderr(&out));
+    assert!(took < std::time::Duration::from_secs(20), "{} queued calls took {:?}", n, took);
+}
+
+#[test]
 fn l1_cancel_of_running_call() {
     // An input's newer sibling cancels a call that is still running: the drop
     // is running, the cancel note follows it (5.4, 6.2), and the neuron's
@@ -745,7 +776,12 @@ fn trace_carries_a_neurons_at() {
         &network(
             "",
             &[
-                ("a", "\"run\"", &format!("[\"sh\", \"{}\"]", progs("quiet.sh")), ", \"at\": [-2.5, 0, 1.25]"),
+                (
+                    "a",
+                    "\"run\"",
+                    &format!("[\"sh\", \"{}\"]", progs("quiet.sh")),
+                    ", \"at\": [-2.5, 0, 1.25]",
+                ),
                 ("b", "\"run\"", &format!("[\"sh\", \"{}\"]", progs("quiet.sh")), ""),
             ],
         ),
