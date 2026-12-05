@@ -10,6 +10,7 @@ pub mod host;
 pub mod http;
 pub mod json;
 pub mod mcp;
+pub mod mounts;
 pub mod net;
 pub mod peers;
 pub mod proxy;

@@ -10,17 +10,18 @@
 // that never holds the run up, and the trace file when asked, with the
 // events-vs-trace-vs-stream self-check.
 use rust_engine::mcp;
+use rust_engine::mounts;
 use rust_engine::run::{self, RunOpts};
 use rust_engine::runner;
 use rust_engine::trace;
 use rust_engine::{check, host, json, peers};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 fn usage() -> ! {
     eprintln!("usage: neuron-engine conform <dir> [--only <text>]");
-    eprintln!("       neuron-engine run <file> --inputs <jsonl | -> [--trace <out.json>] [--stream <path>] [--ping <ms>] [--grants <json>] [--peers <json>] [--confine <json>] [--at-once <n>] [--result <path | ->]");
+    eprintln!("       neuron-engine run <file> --inputs <jsonl | -> [--trace <out.json>] [--stream <path>] [--ping <ms>] [--grants <json>] [--peers <json>] [--confine <json>] [--at-once <n>] [--result <path | ->] [--mount <uri>]... [--mount-root <dir>] [--mcpfs <path>]");
     eprintln!("       neuron-engine check <file>");
-    eprintln!("       neuron-engine mcp");
+    eprintln!("       neuron-engine mcp [--listen <host:port>]");
     eprintln!("       neuron-engine peer --listen <host:port> --token <hex> [--name <name>]");
     eprintln!("       neuron-engine --version");
     std::process::exit(2);
@@ -130,7 +131,18 @@ fn run(args: &[String]) {
     if flags.named.iter().any(|(n, _)| {
         !matches!(
             n.as_str(),
-            "inputs" | "trace" | "stream" | "ping" | "grants" | "peers" | "confine" | "at-once" | "result"
+            "inputs"
+                | "trace"
+                | "stream"
+                | "ping"
+                | "grants"
+                | "peers"
+                | "confine"
+                | "at-once"
+                | "result"
+                | "mount"
+                | "mount-root"
+                | "mcpfs"
         )
     }) {
         usage();
@@ -158,6 +170,44 @@ fn run(args: &[String]) {
     // A signal that ends the CLI kills every running group first (Appendix C,
     // decision 0001); a run's own end has the engine's shutdown after it.
     host::install_signal_teardown();
+    // A run's MCP mounts (docs/MCP-MOUNTS.md, shape A): mcpfs gives the run a
+    // directory per server, and each mount's tools/ joins PATH, so a neuron
+    // calls a mounted tool like any command. Absent, nothing changes.
+    let mount_uris: Vec<String> = flags
+        .named
+        .iter()
+        .filter(|(name, _)| name == "mount")
+        .map(|(_, value)| value.clone())
+        .collect();
+    if !mount_uris.is_empty() {
+        if get("peers").is_some() {
+            eprintln!("--mount with --peers: a mounted server lives on this host, and a placed neuron runs on another machine");
+            std::process::exit(1);
+        }
+        if get("confine").is_some() {
+            eprintln!(
+                "--mount with --confine: a confined program needs the mount root in its may.read, which this version does not add for you"
+            );
+            std::process::exit(1);
+        }
+    }
+    let mounter = get("mcpfs").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("mcpfs-fusefs"));
+    let mount_root = get("mount-root").map(PathBuf::from);
+    let mut mounts: Vec<mounts::Mount> = Vec::new();
+    if !mount_uris.is_empty() {
+        match mounts::start(&mount_uris, &mounter, mount_root.as_deref()) {
+            Ok(started) => {
+                for mount in &started {
+                    host::grant_path(mount.tools());
+                }
+                mounts = started;
+            }
+            Err(why) => {
+                eprintln!("{why}");
+                std::process::exit(1);
+            }
+        }
+    }
     // The stream is in place before the engine starts, so the first event is
     // offered too (9.1: the stream is the trace, event for event).
     let written: std::sync::Arc<std::sync::Mutex<Vec<String>>> = std::sync::Arc::default();
@@ -210,6 +260,7 @@ fn run(args: &[String]) {
                 let record = if stream_path.is_some() { Some(&written) } else { None };
                 if let Err(why) = run::write_trace_checked(out, &result.events, &result.network, record) {
                     eprintln!("{}", why);
+                    mounts::teardown(std::mem::take(&mut mounts));
                     std::process::exit(1);
                 }
             }
@@ -233,13 +284,16 @@ fn run(args: &[String]) {
                     std::process::exit(1);
                 }
                 if !ok {
+                    mounts::teardown(std::mem::take(&mut mounts));
                     std::process::exit(3);
                 }
             }
         }
         Err(why) => {
             eprintln!("{}", why);
+            mounts::teardown(mounts);
             std::process::exit(1);
         }
     }
+    mounts::teardown(mounts);
 }

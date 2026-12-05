@@ -21,7 +21,7 @@ use crate::json;
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::os::unix::process::{CommandExt, ExitStatusExt};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::thread;
@@ -211,13 +211,13 @@ pub fn kill_group(gid: i32) {
 
 static LIVE: Mutex<Vec<i32>> = Mutex::new(Vec::new());
 
-fn register_group(gid: i32) {
+pub fn register_group(gid: i32) {
     if let Ok(mut list) = LIVE.lock() {
         list.push(gid);
     }
 }
 
-fn unregister_group(gid: i32) {
+pub fn unregister_group(gid: i32) {
     if let Ok(mut list) = LIVE.lock() {
         list.retain(|g| *g != gid);
     }
@@ -279,6 +279,34 @@ pub fn install_signal_teardown() {
 
 // -- Spawning ----------------------------------------------------------------
 
+/// Directories a run's mounts put before the engine's PATH (docs/MCP-MOUNTS.md):
+/// a mounted MCP server's `tools/` is where its commands live. Empty unless the
+/// run started a mount, so a plain run's PATH is exactly the engine's, which
+/// SPEC 2.4 passes and nothing else about the environment changes.
+static EXTRA_PATH: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+pub fn grant_path(dir: PathBuf) {
+    if let Ok(mut list) = EXTRA_PATH.lock() {
+        list.push(dir);
+    }
+}
+
+/// The first executable named `name` in the run's mounted tool directories.
+fn resolve_on_extra_path(name: &str) -> Option<PathBuf> {
+    use std::os::unix::fs::PermissionsExt;
+    let list = EXTRA_PATH.lock().ok()?;
+    for dir in list.iter() {
+        let candidate = dir.join(name);
+        let executable = std::fs::metadata(&candidate)
+            .map(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
+            .unwrap_or(false);
+        if executable {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
 /// One program: argument 0 on `PATH` unless it contains `/` (then relative to
 /// the program's working directory), a minimal environment (`PATH` and only
 /// the neuron's named variables, a name the engine lacks stays unset), the
@@ -288,11 +316,18 @@ fn spawn(cmd: &[String], cwd: Option<&Path>, env_names: &[String], settings: &[(
         return Err(std::io::Error::other("an empty command"));
     };
     // A relative executable is relative to the program's working directory
-    // (2.3); on darwin the spawn's own chdir happens around the exec, so the
-    // engine resolves it against the cwd itself and passes an absolute path.
-    let absolute = match cwd {
-        Some(dir) if !Path::new(name).is_absolute() && name.contains('/') => dir.join(name),
-        _ => Path::new(name).to_path_buf(),
+    // (2.3); on darwin the spawn's own chdir around the exec, so the engine
+    // resolves it against the cwd itself and passes an absolute path. A bare
+    // name resolves on the run's own PATH — the engine's, with a mount's
+    // tools/ in front (docs/MCP-MOUNTS.md) — because the child's PATH is not
+    // what the spawn searches.
+    let absolute = if !name.contains('/') {
+        resolve_on_extra_path(name).unwrap_or_else(|| Path::new(name).to_path_buf())
+    } else {
+        match cwd {
+            Some(dir) if !Path::new(name).is_absolute() => dir.join(name),
+            _ => Path::new(name).to_path_buf(),
+        }
     };
     let mut c = std::process::Command::new(absolute);
     c.args(&cmd[1..]);
@@ -300,7 +335,17 @@ fn spawn(cmd: &[String], cwd: Option<&Path>, env_names: &[String], settings: &[(
         c.current_dir(dir);
     }
     c.env_clear();
-    if let Some(path) = std::env::var_os("PATH") {
+    let mut path = std::ffi::OsString::new();
+    if let Ok(list) = EXTRA_PATH.lock() {
+        for dir in list.iter() {
+            path.push(dir);
+            path.push(":");
+        }
+    }
+    if let Some(engine_path) = std::env::var_os("PATH") {
+        path.push(engine_path);
+    }
+    if !path.is_empty() {
         c.env("PATH", path);
     }
     for env_name in env_names {

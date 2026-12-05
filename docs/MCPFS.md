@@ -103,6 +103,25 @@ There is no TLS and no authentication on this surface, exactly as the engine's
 `http` neurons have none. Bind a loopback address, or a network you trust, and
 put a proxy in front of anything else.
 
+## Use it from inside a run
+
+A mount can be the run's, not the shell's: `neuron-engine run` takes
+`--mount URI` (repeatable) and puts each mount's `tools/` first on every
+program's `PATH`, so a neuron calls a tool like any command with no MCP client
+at all:
+
+```sh
+neuron-engine run net.json --inputs in.jsonl --mount https://host.example/mcp
+# and in net.json:
+#   {"id": "check", "run": ["check_network", "--file", "net.json"]}
+```
+
+The mount lives exactly as long as the run and is torn down after it;
+`--mount-root` names the mount point (resources are reachable by path there),
+`--mcpfs` names the mounter. `--mount` with `--peers` or `--confine` is refused
+with a reason. The reasoning and the alternatives are
+[docs/MCP-MOUNTS.md](MCP-MOUNTS.md) and [decision 0027](decisions/0027-a-run-may-mount-mcp-servers.md).
+
 ## What is not exposed
 
 - **Skills.** mcpfs's `skills/` namespace follows the MCP Skills extension; the
