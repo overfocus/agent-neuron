@@ -72,6 +72,7 @@ A composed neuron is one neuron: its inner network never appears.
 ```
 from, to     two neuron ids; a link is one-way in the format (the TypeScript library linked both ways, and its recordings hold both)
 strength     optional number: how much a signal from `from` counts toward `to`'s threshold. Default 1
+label        optional: the network file's link `label`, the text drawn on the arrow. Descriptive like `at`, never acted on (SPEC 2.5, decision 0026). A reader that does not know it ignores it
 ```
 
 No engine writes strength yet, so no trace sets it. Replay already honours it (see Replay).

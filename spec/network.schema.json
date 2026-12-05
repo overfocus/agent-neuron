@@ -162,6 +162,11 @@
         },
         "to": {
           "$ref": "#/$defs/id"
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The text a drawing writes on this arrow (SPEC 2.5, decision 0026). Descriptive: no engine acts on it. Absent: no label."
         }
       }
     },

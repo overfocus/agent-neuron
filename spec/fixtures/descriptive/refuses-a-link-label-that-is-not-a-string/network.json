@@ -1,0 +1,24 @@
+{
+  "version": 0,
+  "name": "refuses-a-link-label-that-is-not-a-string",
+  "description": "A link's `label` is a string (2.5, decision 0026): a number is refused by check, so the engine refuses to start.",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "a",
+      "run": [
+        "neuron-a"
+      ]
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "a",
+      "label": 5432
+    }
+  ]
+}

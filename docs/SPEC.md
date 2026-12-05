@@ -356,9 +356,14 @@ first; `wait` is the ms before each of them, from 0 to 3600000, and 0 when left 
 
 ### 2.5 Links
 
-`{ "from": id, "to": id }` and nothing else. Both ids MUST exist; the same
-pair MUST NOT appear twice; a link into a `source` is an error. `a -> b` does
-not imply `b -> a`. Strength is not a link field (see appendix B).
+`{ "from": id, "to": id }`, optionally with `"label": string`, and nothing
+else. Both ids MUST exist; the same pair MUST NOT appear twice; a link into a
+`source` is an error. `a -> b` does not imply `b -> a`. A `label` of at least
+one character is what a drawing writes on the arrow
+([decision 0026](decisions/0026-what-crosses-a-link.md)). It is descriptive
+like `at` and `description` (2.8): no engine acts on it, it is not a route an
+engine dials or checks, and nothing an engine reports changes but the link's
+own entry in the trace (7.1). Strength is not a link field (see appendix B).
 
 ### 2.6 Composed neurons and sealing
 
@@ -439,13 +444,14 @@ inline `args` is an unknown field, and a string of it that is not a literal is a
 
 10 top-level fields (`budget` is the ninth, `ground` the tenth — [decision
 0012](decisions/0012-the-ground.md)); per neuron `id`, `description`, `at`, one kind field, at most 12
-options; 2 per link. The kinds are seven: `neuron` is the seventh, admitted by
+options; 3 per link (`label` is the third, [decision
+0026](decisions/0026-what-crosses-a-link.md)). The kinds are seven: `neuron` is the seventh, admitted by
 [decision 0019](decisions/0019-the-neuron-file.md) and costing no option. `args` (2.10,
 [decision 0022](decisions/0022-what-a-swarm-needs.md)) is a field of the entry that names a neuron's file, not an
 option: it counts against none of the nine. A new field must answer one question: does it say how
 neurons connect, or how one decides? Deciders are programs. A second, closed
 class of field is descriptive (for people and tools, acted on by no engine):
-`description` and `at` are the only two, and another needs its own decision record
+`description`, `at` and a link's `label` are the only three, and another needs its own decision record
 ([decision 0011](decisions/0011-descriptive-fields-and-at.md)). `CONTRIBUTING.md` holds
 the rule. Version 0.1 added `budget` (the ninth top-level field), `cost` (the seventh option) and `effect` (the
 eighth): a limit on spend is the engine's to enforce, not a program's to declare for itself, the same class
@@ -1038,7 +1044,7 @@ with no `description` is written as `<kind> neuron`, so every neuron has one. `n
 `network` written `composed`), `options` as set in the file
 (`threshold`, `within`, `maxHops`; defaults are not written) and `cost` as set in the file (an
 object of units, apart from `options`). A header `budget` holds the file's `budget`, when it has one. `links`: one
-`{from, to}` per link, directional. `summary` MAY be `{}`. A composed neuron's
+`{from, to}` per link, directional, with `label` when the file gives it (2.5). `summary` MAY be `{}`. A composed neuron's
 inside never appears.
 
 ### 7.2 Events

@@ -1,0 +1,35 @@
+{
+  "version": 0,
+  "name": "link-label-changes-nothing",
+  "description": "SPEC 8.4's worked fixture with a `label` on every link: a descriptive field (2.5, decision 0026) changes nothing an engine does, so the events are those of routing/chain-forward-with-cause.",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "a",
+      "run": [
+        "neuron-a"
+      ]
+    },
+    {
+      "id": "b",
+      "run": [
+        "neuron-b"
+      ]
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "a",
+      "label": "tcp/5432"
+    },
+    {
+      "from": "a",
+      "to": "b",
+      "label": "tls/443"
+    }
+  ]
+}

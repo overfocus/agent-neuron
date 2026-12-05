@@ -1,0 +1,11 @@
+{
+  "fixture": 0,
+  "description": "A link's `label` is at least one character (2.5, decision 0026): an empty string is refused by check, so the engine refuses to start.",
+  "refuses": true,
+  "inputs": [
+    {"at":0,"source":"s","payload":1}
+  ],
+  "expect": [
+
+  ]
+}

@@ -98,9 +98,15 @@ pub fn number(v: f64) -> Value {
     }
 }
 
-/// One link as a v1 trace declares it: `from`, `to`.
+/// One link as a v1 trace declares it: `from`, `to`, and the file's `label`
+/// when it has one (SPEC 2.5, decision 0026). The label is descriptive like
+/// `at`: no engine acts on it, and a reader that does not know it ignores it.
 pub fn link_value(l: &crate::net::Link) -> Value {
-    Obj::new().str("from", l.from.clone()).str("to", l.to.clone()).build()
+    let mut o = Obj::new().str("from", l.from.clone()).str("to", l.to.clone());
+    if let Some(label) = &l.label {
+        o = o.str("label", label.clone());
+    }
+    o.build()
 }
 
 /// The trace file, per format v1 (docs/TRACE.md) and SPEC 7.1: the header

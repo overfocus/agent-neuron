@@ -795,6 +795,28 @@ fn trace_carries_a_neurons_at() {
 }
 
 #[test]
+fn trace_carries_a_links_label() {
+    // Decision 0026: a trace's link entry carries the network file's `label`
+    // when it has one, because a drawing tool reads a trace and nowhere else.
+    // Nothing acts on it; a link without one simply has no `label` member.
+    let temp = Temp::new("trace-link-label");
+    let net = temp.write(
+        "network.json",
+        &format!(
+            "{{\n  \"version\": 0,\n  \"name\": \"link-label\",\n  \"description\": \"a test network\",\n  \"neurons\": [\n    {{\"id\": \"src\", \"description\": \"in\", \"source\": true}},\n    {{\"id\": \"a\", \"description\": \"a\", \"run\": [\"sh\", \"{}\"]}},\n    {{\"id\": \"b\", \"description\": \"b\", \"run\": [\"sh\", \"{}\"]}}\n  ],\n  \"links\": [\n    {{\"from\": \"src\", \"to\": \"a\", \"label\": \"tcp/5432\"}},\n    {{\"from\": \"a\", \"to\": \"b\"}}\n  ]\n}}\n",
+            progs("quiet.sh"),
+            progs("quiet.sh")
+        ),
+    );
+    let inputs = inputs_file(&temp, &[("0", "src", "{}")]);
+    let out = run_cli(&temp, &net, &inputs, &["--trace", &temp.path("t.json").to_string_lossy()]);
+    assert!(out.status.success(), "stderr: {}", stderr(&out));
+    let trace = std::fs::read_to_string(temp.path("t.json")).unwrap();
+    assert!(has(&trace, "\"label\":\"tcp/5432\""), "{}", trace);
+    assert_eq!(count(&trace, "\"label\":"), 1, "only the link that has one: {}", trace);
+}
+
+#[test]
 fn trace_header_and_stream_lines() {
     let temp = Temp::new("trace-stream");
     let net = temp.write("network.json", &serve_network(10, 3000));

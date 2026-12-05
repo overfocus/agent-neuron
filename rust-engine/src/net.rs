@@ -167,6 +167,9 @@ pub struct GroundDeposit {
 pub struct Link {
     pub from: String,
     pub to: String,
+    /// The text a drawing writes on this arrow (SPEC 2.5, decision 0026).
+    /// Descriptive like a neuron's `at`: no engine acts on it.
+    pub label: Option<String>,
 }
 
 /// One network file and where it lives: the real host needs the declaring
@@ -895,10 +898,11 @@ fn link(lv: &Value, i: usize, scan: &Scan, span: Span, out: &mut Vec<Diag>) -> L
         return Link {
             from: String::new(),
             to: String::new(),
+            label: None,
         };
     }
     for k in lv.keys() {
-        if k != "from" && k != "to" {
+        if k != "from" && k != "to" && k != "label" {
             push(span, scan, k, &format!("links[{}]: unknown field '{}'", i, k), out);
         }
     }
@@ -917,7 +921,27 @@ fn link(lv: &Value, i: usize, scan: &Scan, span: Span, out: &mut Vec<Diag>) -> L
     };
     let from = get("from");
     let to = get("to");
-    Link { from, to }
+    // `label` is descriptive (SPEC 2.5, decision 0026): a literal string of at
+    // least one character, or absent. No engine acts on it.
+    let label = match lv.get("label") {
+        None => None,
+        Some(Value::Str(s)) if !s.is_empty() => Some(s.clone()),
+        Some(Value::Str(_)) => {
+            push(
+                span,
+                scan,
+                "label",
+                &format!("links[{}]: 'label' must be a string of at least one character", i),
+                out,
+            );
+            None
+        }
+        Some(_) => {
+            push(span, scan, "label", &format!("links[{}]: 'label' must be a string", i), out);
+            None
+        }
+    };
+    Link { from, to, label }
 }
 
 /// The neuron an entry with `neuron` stands for (SPEC 2.10, decision 0019),

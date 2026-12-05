@@ -1,0 +1,24 @@
+{
+  "version": 0,
+  "name": "refuses-an-empty-link-label",
+  "description": "A link's `label` is at least one character (2.5, decision 0026): an empty string is refused by check, so the engine refuses to start.",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "a",
+      "run": [
+        "neuron-a"
+      ]
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "a",
+      "label": ""
+    }
+  ]
+}
