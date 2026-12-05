@@ -1,0 +1,12 @@
+[package]
+name = "mcpfs-compat"
+version = "0.0.0"
+edition = "2021"
+publish = false
+description = "Drive agent-neuron's MCP server through mcpfs's own VFS: discovery, resources as files, tools as commands"
+
+[dependencies]
+anyhow = "1"
+mcpfs-vfs = { git = "https://github.com/openai/mcpfs", rev = "48b359f59fb58b7d679594d42dadaa205fd2e62c" }
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "io-util", "net", "process", "sync", "time"] }
