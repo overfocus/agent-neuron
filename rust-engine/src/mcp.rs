@@ -19,11 +19,12 @@ use crate::run;
 use crate::trace;
 use crate::{check, engine::Engine, runner};
 use std::collections::{HashMap, HashSet};
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Condvar, Mutex};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const SERVER_NAME: &str = "agent-neuron";
 const SERVER_VERSION: &str = "0.0.0";
@@ -51,11 +52,14 @@ const TRACE_MD: &str = include_str!("../../docs/TRACE.md");
 const SCHEMA_JSON: &str = include_str!("../../spec/network.schema.json");
 
 pub fn main(args: &[String]) {
-    if !args.is_empty() {
-        eprintln!("usage: neuron-engine mcp");
-        std::process::exit(2);
+    match args {
+        [] => serve(),
+        [flag, addr] if flag == "--listen" => serve_http(addr),
+        _ => {
+            eprintln!("usage: neuron-engine mcp [--listen host:port]");
+            std::process::exit(2);
+        }
     }
-    serve();
 }
 
 // ---------------------------------------------------------------------------
@@ -149,22 +153,7 @@ pub fn serve() {
     // A signal that ends the server kills every live group first (decision
     // 0001): an interrupted server leaves no serve programs behind.
     host::install_signal_teardown();
-    let temp = temp_dir();
-    if let Err(e) = std::fs::create_dir_all(&temp) {
-        eprintln!("mcp: the trace directory {temp:?} could not be created ({e}); keep_trace will fail");
-    }
-    let (notice, notices) = mpsc::channel::<Notice>();
-    let shared = Arc::new(Shared {
-        out: Mutex::new(std::io::stdout()),
-        subs: Mutex::new(HashSet::new()),
-        jobs: Mutex::new(HashMap::new()),
-        next_job: AtomicU64::new(1),
-        next_trace: AtomicU64::new(1),
-        sync_traces: Mutex::new(HashMap::new()),
-        notice: Mutex::new(notice),
-        temp,
-        initialized: AtomicBool::new(false),
-    });
+    let (shared, notices) = new_shared();
     // The notification writer: one thread owns every protocol line a job's
     // state change produces (the request loop writes its answers on the same
     // lock, so the two never tear a line).
@@ -185,7 +174,9 @@ pub fn serve() {
         if line.trim().is_empty() {
             continue;
         }
-        server.frame(line);
+        if let Some(reply) = server.frame(line) {
+            write_line(&server.shared.out, &reply);
+        }
     }
     // The exit: a run still open gets its groups killed at once (the polite
     // end needs a process to keep waiting — there is none after the exit),
@@ -198,6 +189,197 @@ pub fn serve() {
 
 fn temp_dir() -> PathBuf {
     std::env::temp_dir().join(format!("agent-neuron-mcp-{}", std::process::id()))
+}
+
+/// The state one server process shares across its transport: the jobs, the
+/// trace directory, the subscription set and the handshake. The notifications
+/// channel comes back with it, because the stdio transport has a thread that
+/// writes them and the HTTP one has no unsolicited stream to write them on.
+fn new_shared() -> (Arc<Shared>, mpsc::Receiver<Notice>) {
+    let temp = temp_dir();
+    if let Err(e) = std::fs::create_dir_all(&temp) {
+        eprintln!("mcp: the trace directory {temp:?} could not be created ({e}); keep_trace will fail");
+    }
+    let (notice, notices) = mpsc::channel::<Notice>();
+    let shared = Arc::new(Shared {
+        out: Mutex::new(std::io::stdout()),
+        subs: Mutex::new(HashSet::new()),
+        jobs: Mutex::new(HashMap::new()),
+        next_job: AtomicU64::new(1),
+        next_trace: AtomicU64::new(1),
+        sync_traces: Mutex::new(HashMap::new()),
+        notice: Mutex::new(notice),
+        temp,
+        initialized: AtomicBool::new(false),
+    });
+    (shared, notices)
+}
+
+// ---------------------------------------------------------------------------
+// The HTTP transport: MCP's Streamable HTTP, the subset mcpfs mounts
+// ---------------------------------------------------------------------------
+
+/// One POST carries one JSON-RPC frame; the answer is a JSON body, never an
+/// SSE stream. A notification is `202 Accepted`; `GET` is `405`, because this
+/// server sends no unsolicited events (a run's progress over HTTP is
+/// `poll_run` or the `run://` resource); `DELETE` ends the session. The
+/// session id is minted at `initialize` and rides `Mcp-Session-Id`, as the
+/// transport spec has it. There is no TLS and no authentication: bind a
+/// loopback address or a network you trust, exactly as the engine's `http`
+/// neurons are trusted.
+fn serve_http(addr: &str) {
+    host::install_signal_teardown();
+    let listener = match TcpListener::bind(addr) {
+        Ok(listener) => listener,
+        Err(e) => {
+            eprintln!("mcp: cannot listen on {addr} ({e})");
+            std::process::exit(2);
+        }
+    };
+    let local = listener.local_addr().map(|a| a.to_string()).unwrap_or_else(|_| addr.to_string());
+    let (shared, notices) = new_shared();
+    drop(notices); // no unsolicited stream on this transport
+    let session: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
+    eprintln!("mcp: listening on {local} (Streamable HTTP: POST /mcp, GET is 405)");
+    for stream in listener.incoming() {
+        let Ok(stream) = stream else { continue };
+        let shared = shared.clone();
+        let session = session.clone();
+        let spawned = std::thread::Builder::new()
+            .name("mcp-http".into())
+            .spawn(move || http_connection(stream, shared, session));
+        if let Err(e) = spawned {
+            eprintln!("mcp: a connection thread could not start ({e})");
+        }
+    }
+}
+
+struct HttpRequest {
+    method: String,
+    path: String,
+    body: Vec<u8>,
+}
+
+enum HttpRead {
+    Request(HttpRequest),
+    TooLarge,
+    Closed,
+}
+
+/// The most one POST body may be: mcpfs caps tool arguments at 8 MiB, and a
+/// network file tree is small.
+const MAX_BODY: usize = 8 * 1024 * 1024;
+
+fn read_http_request(stream: &mut TcpStream) -> std::io::Result<HttpRead> {
+    let mut buf = Vec::new();
+    let mut chunk = [0u8; 8192];
+    let head_end = loop {
+        if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+            break pos;
+        }
+        if buf.len() > 16 * 1024 {
+            return Ok(HttpRead::TooLarge);
+        }
+        let n = stream.read(&mut chunk)?;
+        if n == 0 {
+            return Ok(HttpRead::Closed);
+        }
+        buf.extend_from_slice(&chunk[..n]);
+    };
+    let head = String::from_utf8_lossy(&buf[..head_end]).to_string();
+    let mut lines = head.split("\r\n");
+    let request_line = lines.next().unwrap_or("");
+    let mut parts = request_line.split_whitespace();
+    let method = parts.next().unwrap_or("").to_string();
+    let path = parts.next().unwrap_or("/").to_string();
+    let mut content_length = 0usize;
+    for line in lines {
+        if let Some((name, value)) = line.split_once(':') {
+            if name.eq_ignore_ascii_case("content-length") {
+                content_length = value.trim().parse().unwrap_or(0);
+            }
+        }
+    }
+    if content_length > MAX_BODY {
+        return Ok(HttpRead::TooLarge);
+    }
+    let mut body = buf[head_end + 4..].to_vec();
+    while body.len() < content_length {
+        let n = stream.read(&mut chunk)?;
+        if n == 0 {
+            break;
+        }
+        body.extend_from_slice(&chunk[..n]);
+    }
+    body.truncate(content_length);
+    Ok(HttpRead::Request(HttpRequest { method, path, body }))
+}
+
+fn respond(stream: &mut TcpStream, status: &str, headers: &[(&str, String)], body: &[u8]) {
+    let mut head = format!("HTTP/1.1 {status}\r\n");
+    for (name, value) in headers {
+        head.push_str(&format!("{name}: {value}\r\n"));
+    }
+    head.push_str(&format!("Content-Length: {}\r\nConnection: close\r\n\r\n", body.len()));
+    let _ = stream.write_all(head.as_bytes());
+    let _ = stream.write_all(body);
+    let _ = stream.flush();
+}
+
+fn new_session_id() -> String {
+    let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+    format!("{}-{nanos:x}", std::process::id())
+}
+
+fn http_connection(mut stream: TcpStream, shared: Arc<Shared>, session: Arc<Mutex<Option<String>>>) {
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(30)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(30)));
+    let request = match read_http_request(&mut stream) {
+        Ok(HttpRead::Request(request)) => request,
+        Ok(HttpRead::TooLarge) => {
+            return respond(&mut stream, "413 Payload Too Large", &[], b"");
+        }
+        Ok(HttpRead::Closed) | Err(_) => return,
+    };
+    if request.path != "/" && request.path != "/mcp" {
+        return respond(&mut stream, "404 Not Found", &[], b"");
+    }
+    match request.method.as_str() {
+        "GET" => respond(&mut stream, "405 Method Not Allowed", &[("Allow", "POST".into())], b""),
+        "DELETE" => {
+            *session.lock().unwrap_or_else(|e| e.into_inner()) = None;
+            shared.initialized.store(false, Ordering::SeqCst);
+            respond(&mut stream, "204 No Content", &[], b"")
+        }
+        "POST" => {
+            let Ok(body) = std::str::from_utf8(&request.body) else {
+                return respond(&mut stream, "400 Bad Request", &[], b"");
+            };
+            let is_initialize = json::parse(body)
+                .ok()
+                .and_then(|frame| frame.get("method").and_then(|m| m.as_str().map(str::to_string)))
+                .as_deref()
+                == Some("initialize");
+            let mut server = Server { shared: shared.clone() };
+            let reply = server.frame(body);
+            let mut headers = vec![("Content-Type", "application/json".to_string())];
+            if is_initialize {
+                if let Some(line) = &reply {
+                    let accepted = json::parse(line).ok().is_some_and(|frame| frame.get("result").is_some());
+                    if accepted {
+                        let id = new_session_id();
+                        *session.lock().unwrap_or_else(|e| e.into_inner()) = Some(id.clone());
+                        headers.push(("Mcp-Session-Id", id));
+                    }
+                }
+            }
+            match reply {
+                Some(line) => respond(&mut stream, "200 OK", &headers, line.as_bytes()),
+                None => respond(&mut stream, "202 Accepted", &[], b""),
+            }
+        }
+        _ => respond(&mut stream, "405 Method Not Allowed", &[("Allow", "POST, GET, DELETE".into())], b""),
+    }
 }
 
 /// One line to stdout, whole, flushed: everything the protocol says travels
@@ -240,20 +422,25 @@ fn write_notices(shared: Arc<Shared>, notices: mpsc::Receiver<Notice>) {
 }
 
 impl Server {
-    fn frame(&mut self, line: &str) {
+    /// One frame in, at most one reply line out: `None` for a notification,
+    /// `Some(line)` for a request. The caller owns the wire, so the same
+    /// dispatch serves stdio (a line each way) and HTTP (a POST body and a
+    /// response body).
+    fn frame(&mut self, line: &str) -> Option<String> {
         match json::parse(line) {
             Ok(req) => self.request(req),
             Err(e) => {
                 eprintln!("mcp: a line was not JSON");
-                self.reply(
+                Some(self.reply(
                     Value::Null,
                     Err(rpc_err(-32700, format!("Parse error: the line is not JSON ({e})"))),
-                );
+                ))
             }
         }
     }
 
-    fn reply(&mut self, id: Value, result: Result<Value, Rpc>) {
+    /// The reply line for one request, whole.
+    fn reply(&mut self, id: Value, result: Result<Value, Rpc>) -> String {
         let o = Obj::new().str("jsonrpc", "2.0").set("id", id);
         let body = match result {
             Ok(v) => o.set("result", v).build(),
@@ -261,37 +448,36 @@ impl Server {
                 .set("error", Obj::new().int("code", rpc.code).str("message", rpc.message).build())
                 .build(),
         };
-        write_line(&self.shared.out, &json::write(&body));
+        json::write(&body)
     }
 
     /// One parsed frame. Notifications (no `id`) are served without an
     /// answer; requests get one, whatever the method turned out to be.
-    fn request(&mut self, req: Value) {
+    fn request(&mut self, req: Value) -> Option<String> {
         let Value::Obj(entries) = &req else {
-            self.reply(Value::Null, Err(rpc_err(-32600, "Invalid Request: the frame is not an object")));
-            return;
+            return Some(self.reply(Value::Null, Err(rpc_err(-32600, "Invalid Request: the frame is not an object"))));
         };
         let id = entries.iter().find(|(k, _)| k == "id").map(|(_, v)| v.clone());
         let version_ok = req.get("jsonrpc").and_then(|v| v.as_str()).is_some_and(|s| s == "2.0");
         if !version_ok {
             if let Some(id) = id {
-                self.reply(id, Err(rpc_err(-32600, "Invalid Request: jsonrpc is \"2.0\"")));
+                return Some(self.reply(id, Err(rpc_err(-32600, "Invalid Request: jsonrpc is \"2.0\""))));
             }
-            return;
+            return None;
         }
         let Some(method) = req.get("method").and_then(|v| v.as_str()).map(str::to_string) else {
             if let Some(id) = id {
-                self.reply(id, Err(rpc_err(-32600, "Invalid Request: the frame has no method")));
+                return Some(self.reply(id, Err(rpc_err(-32600, "Invalid Request: the frame has no method"))));
             }
-            return;
+            return None;
         };
         if req.has("params") && !req.get("params").is_some_and(|p| p.is_obj()) {
             // params must be structured; a bare value is a bad frame, and a
             // notification with one is ignored as any other notification is.
             if let Some(id) = id {
-                self.reply(id, Err(rpc_err(-32600, "Invalid Request: params is an object")));
+                return Some(self.reply(id, Err(rpc_err(-32600, "Invalid Request: params is an object"))));
             }
-            return;
+            return None;
         }
         match id {
             None => {
@@ -302,11 +488,12 @@ impl Server {
                 if !matches!(method.as_str(), "notifications/initialized" | "notifications/cancelled") {
                     eprintln!("mcp: ignored the notification {method}");
                 }
+                None
             }
             Some(id) => {
                 eprintln!("mcp: {method}");
                 let result = self.call(&method, req.get("params"));
-                self.reply(id, result);
+                Some(self.reply(id, result))
             }
         }
     }
@@ -1038,33 +1225,41 @@ fn static_resources() -> Vec<Value> {
             "SPEC.md",
             "text/markdown",
             "the agent-neuron SPEC.md (the text embedded at build)",
+            SPEC_MD,
         ),
         (
             "spec://CONFORMANCE.md",
             "CONFORMANCE.md",
             "text/markdown",
             "the agent-neuron CONFORMANCE.md (the text embedded at build)",
+            CONFORMANCE_MD,
         ),
         (
             "spec://TRACE.md",
             "TRACE.md",
             "text/markdown",
             "the agent-neuron TRACE.md (the text embedded at build)",
+            TRACE_MD,
         ),
         (
             "spec://network.schema.json",
             "network.schema.json",
             "application/json",
             "the agent-neuron network schema (the text embedded at build)",
+            SCHEMA_JSON,
         ),
     ]
     .into_iter()
-    .map(|(uri, name, mime, title)| {
+    .map(|(uri, name, mime, title, text)| {
         Obj::new()
             .str("uri", uri)
             .str("name", name)
             .str("mimeType", mime)
             .str("title", title)
+            // A filesystem client (mcpfs) sizes a file from the listing before
+            // it opens it: the embedded text's length is known here, so `ls -l`
+            // reads right and a reader that fakes a size does not have to.
+            .int("size", text.len() as i64)
             .build()
     })
     .collect()

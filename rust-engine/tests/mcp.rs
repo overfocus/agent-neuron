@@ -460,7 +460,7 @@ fn resources_list_the_spec_resources_and_the_live_run() {
         "{}",
         json::write(&Value::Arr(items.clone()))
     );
-    for item in &items {
+    for (i, item) in items.iter().enumerate() {
         let uri = item.get("uri").and_then(|u| u.as_str()).unwrap_or("");
         let mime = item.get("mimeType").and_then(|m| m.as_str()).unwrap_or("");
         if uri.ends_with(".json") {
@@ -470,6 +470,24 @@ fn resources_list_the_spec_resources_and_the_live_run() {
         }
         assert!(item.get("name").and_then(|n| n.as_str()).is_some_and(|n| !n.is_empty()));
         assert!(item.get("title").and_then(|t| t.as_str()).is_some_and(|t| !t.is_empty()));
+        // A filesystem mount (`ls -l`) reads the size from the listing, so it
+        // must be the bytes the read gives, before anything is opened.
+        let reply = c.rpc(
+            20 + i as u64,
+            &format!(r#"{{"jsonrpc":"2.0","id":"ID","method":"resources/read","params":{{"uri":"{uri}"}}}}"#),
+        );
+        let contents = c
+            .result_of(&reply)
+            .get("contents")
+            .and_then(|r| r.as_arr())
+            .expect("contents")
+            .to_vec();
+        let text = contents[0].get("text").and_then(|t| t.as_str()).expect("text");
+        assert_eq!(
+            item.get("size").and_then(|s| s.as_i64()),
+            Some(text.len() as i64),
+            "{uri}: the listing's size is the read's length"
+        );
     }
     // A run joins the list while it lives, with the run://{id} uri and the
     // mime of its state.
