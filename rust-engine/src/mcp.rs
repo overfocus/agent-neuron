@@ -20,11 +20,11 @@ use crate::trace;
 use crate::{check, engine::Engine, runner};
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Condvar, Mutex};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 const SERVER_NAME: &str = "agent-neuron";
 const SERVER_VERSION: &str = "0.0.0";
@@ -94,7 +94,7 @@ struct Shared {
     sync_traces: Mutex<HashMap<String, String>>, // trace://sync/{n} -> path
     notice: Mutex<mpsc::Sender<Notice>>,
     temp: PathBuf,
-    initialized: AtomicBool,
+    initialized: Arc<AtomicBool>,
 }
 
 /// A job's state change, for the notifications thread. The terminal change
@@ -147,6 +147,7 @@ struct Executed {
 
 struct Server {
     shared: Arc<Shared>,
+    initialized: Arc<AtomicBool>,
 }
 
 pub fn serve() {
@@ -159,7 +160,8 @@ pub fn serve() {
     // lock, so the two never tear a line).
     let wshared = shared.clone();
     host::spawn_thread("mcp-notifies", move || write_notices(wshared, notices));
-    let mut server = Server { shared };
+    let initialized = shared.initialized.clone();
+    let mut server = Server { shared, initialized };
     eprintln!("mcp: agent-neuron {SERVER_VERSION} ready on stdin/stdout");
     let stdin = std::io::stdin();
     for line in BufReader::new(stdin.lock()).lines() {
@@ -210,7 +212,7 @@ fn new_shared() -> (Arc<Shared>, mpsc::Receiver<Notice>) {
         sync_traces: Mutex::new(HashMap::new()),
         notice: Mutex::new(notice),
         temp,
-        initialized: AtomicBool::new(false),
+        initialized: Arc::new(AtomicBool::new(false)),
     });
     (shared, notices)
 }
@@ -224,9 +226,10 @@ fn new_shared() -> (Arc<Shared>, mpsc::Receiver<Notice>) {
 /// server sends no unsolicited events (a run's progress over HTTP is
 /// `poll_run` or the `run://` resource); `DELETE` ends the session. The
 /// session id is minted at `initialize` and rides `Mcp-Session-Id`, as the
-/// transport spec has it. There is no TLS and no authentication: bind a
-/// loopback address or a network you trust, exactly as the engine's `http`
-/// neurons are trusted.
+/// transport spec has it. Exact Host and same-origin checks keep browser and
+/// DNS-rebinding requests out; each session has its own handshake state.
+/// There is no TLS or general authentication: bind a loopback address or a
+/// network you trust, exactly as the engine's `http` neurons are trusted.
 fn serve_http(addr: &str) {
     host::install_signal_teardown();
     let listener = match TcpListener::bind(addr) {
@@ -239,15 +242,15 @@ fn serve_http(addr: &str) {
     let local = listener.local_addr().map(|a| a.to_string()).unwrap_or_else(|_| addr.to_string());
     let (shared, notices) = new_shared();
     drop(notices); // no unsolicited stream on this transport
-    let session: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
+    let sessions = Arc::new(Mutex::new(HashMap::<String, Arc<AtomicBool>>::new()));
     eprintln!("mcp: listening on {local} (Streamable HTTP: POST /mcp, GET is 405)");
     for stream in listener.incoming() {
         let Ok(stream) = stream else { continue };
         let shared = shared.clone();
-        let session = session.clone();
+        let sessions = sessions.clone();
         let spawned = std::thread::Builder::new()
             .name("mcp-http".into())
-            .spawn(move || http_connection(stream, shared, session));
+            .spawn(move || http_connection(stream, shared, sessions));
         if let Err(e) = spawned {
             eprintln!("mcp: a connection thread could not start ({e})");
         }
@@ -257,12 +260,14 @@ fn serve_http(addr: &str) {
 struct HttpRequest {
     method: String,
     path: String,
+    headers: HashMap<String, String>,
     body: Vec<u8>,
 }
 
 enum HttpRead {
     Request(HttpRequest),
     TooLarge,
+    BadRequest,
     Closed,
 }
 
@@ -292,14 +297,27 @@ fn read_http_request(stream: &mut TcpStream) -> std::io::Result<HttpRead> {
     let mut parts = request_line.split_whitespace();
     let method = parts.next().unwrap_or("").to_string();
     let path = parts.next().unwrap_or("/").to_string();
-    let mut content_length = 0usize;
+    let mut headers = HashMap::new();
     for line in lines {
         if let Some((name, value)) = line.split_once(':') {
-            if name.eq_ignore_ascii_case("content-length") {
-                content_length = value.trim().parse().unwrap_or(0);
+            let name = name.to_ascii_lowercase();
+            let singleton = matches!(
+                name.as_str(),
+                "host" | "origin" | "content-type" | "mcp-session-id" | "content-length"
+            );
+            if singleton && headers.contains_key(&name) {
+                return Ok(HttpRead::BadRequest);
             }
+            headers.insert(name, value.trim().to_string());
         }
     }
+    let content_length = match headers.get("content-length") {
+        Some(value) => match value.parse() {
+            Ok(length) => length,
+            Err(_) => return Ok(HttpRead::BadRequest),
+        },
+        None => 0,
+    };
     if content_length > MAX_BODY {
         return Ok(HttpRead::TooLarge);
     }
@@ -312,7 +330,12 @@ fn read_http_request(stream: &mut TcpStream) -> std::io::Result<HttpRead> {
         body.extend_from_slice(&chunk[..n]);
     }
     body.truncate(content_length);
-    Ok(HttpRead::Request(HttpRequest { method, path, body }))
+    Ok(HttpRead::Request(HttpRequest {
+        method,
+        path,
+        headers,
+        body,
+    }))
 }
 
 fn respond(stream: &mut TcpStream, status: &str, headers: &[(&str, String)], body: &[u8]) {
@@ -326,32 +349,98 @@ fn respond(stream: &mut TcpStream, status: &str, headers: &[(&str, String)], bod
     let _ = stream.flush();
 }
 
-fn new_session_id() -> String {
-    let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
-    format!("{}-{nanos:x}", std::process::id())
+/// MCP session credentials have no desk-style fallback: fresh OS entropy is
+/// required, and a read failure means no session is created.
+fn session_id_from_entropy(entropy: &mut impl Read) -> std::io::Result<String> {
+    let mut bytes = [0u8; 16];
+    entropy.read_exact(&mut bytes)?;
+    let mut id = String::with_capacity(32);
+    for byte in bytes {
+        id.push_str(&format!("{byte:02x}"));
+    }
+    Ok(id)
 }
 
-fn http_connection(mut stream: TcpStream, shared: Arc<Shared>, session: Arc<Mutex<Option<String>>>) {
+fn new_session_id() -> std::io::Result<String> {
+    session_id_from_entropy(&mut std::fs::File::open("/dev/urandom")?)
+}
+
+/// The authorities that name this accepted connection's own destination. A
+/// wildcard listener learns the concrete address here, not from the listener;
+/// loopback clients may also say localhost, and HTTP's default port is optional.
+fn own_authorities(local: SocketAddr) -> Vec<String> {
+    let mut authorities = vec![local.to_string()];
+    if local.ip().is_loopback() {
+        authorities.push(format!("localhost:{}", local.port()));
+    }
+    if local.port() == 80 {
+        authorities.push(match local {
+            SocketAddr::V4(addr) => addr.ip().to_string(),
+            SocketAddr::V6(addr) => format!("[{}]", addr.ip()),
+        });
+        if local.ip().is_loopback() {
+            authorities.push("localhost".to_string());
+        }
+    }
+    authorities
+}
+
+fn http_connection(mut stream: TcpStream, shared: Arc<Shared>, sessions: Arc<Mutex<HashMap<String, Arc<AtomicBool>>>>) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(30)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(30)));
+    let authorities = match stream.local_addr() {
+        Ok(local) => own_authorities(local),
+        Err(_) => return respond(&mut stream, "403 Forbidden", &[], b""),
+    };
     let request = match read_http_request(&mut stream) {
         Ok(HttpRead::Request(request)) => request,
         Ok(HttpRead::TooLarge) => {
             return respond(&mut stream, "413 Payload Too Large", &[], b"");
         }
+        Ok(HttpRead::BadRequest) => {
+            return respond(&mut stream, "400 Bad Request", &[], b"");
+        }
         Ok(HttpRead::Closed) | Err(_) => return,
     };
+    if !request
+        .headers
+        .get("host")
+        .is_some_and(|host| authorities.iter().any(|authority| authority == host))
+    {
+        return respond(&mut stream, "403 Forbidden", &[], b"");
+    }
+    if request
+        .headers
+        .get("origin")
+        .is_some_and(|origin| !authorities.iter().any(|authority| origin == &format!("http://{authority}")))
+    {
+        return respond(&mut stream, "403 Forbidden", &[], b"");
+    }
     if request.path != "/" && request.path != "/mcp" {
         return respond(&mut stream, "404 Not Found", &[], b"");
     }
     match request.method.as_str() {
         "GET" => respond(&mut stream, "405 Method Not Allowed", &[("Allow", "POST".into())], b""),
         "DELETE" => {
-            *session.lock().unwrap_or_else(|e| e.into_inner()) = None;
-            shared.initialized.store(false, Ordering::SeqCst);
-            respond(&mut stream, "204 No Content", &[], b"")
+            let Some(id) = request.headers.get("mcp-session-id") else {
+                return respond(&mut stream, "400 Bad Request", &[], b"");
+            };
+            let removed = sessions.lock().unwrap_or_else(|e| e.into_inner()).remove(id).is_some();
+            if removed {
+                respond(&mut stream, "204 No Content", &[], b"")
+            } else {
+                respond(&mut stream, "404 Not Found", &[], b"")
+            }
         }
         "POST" => {
+            let json_body = request
+                .headers
+                .get("content-type")
+                .and_then(|value| value.split(';').next())
+                .is_some_and(|value| value.trim().eq_ignore_ascii_case("application/json"));
+            if !json_body {
+                return respond(&mut stream, "415 Unsupported Media Type", &[], b"");
+            }
             let Ok(body) = std::str::from_utf8(&request.body) else {
                 return respond(&mut stream, "400 Bad Request", &[], b"");
             };
@@ -360,15 +449,38 @@ fn http_connection(mut stream: TcpStream, shared: Arc<Shared>, session: Arc<Mute
                 .and_then(|frame| frame.get("method").and_then(|m| m.as_str().map(str::to_string)))
                 .as_deref()
                 == Some("initialize");
-            let mut server = Server { shared: shared.clone() };
+            let session_id = request.headers.get("mcp-session-id").cloned();
+            if !is_initialize && session_id.is_none() {
+                return respond(&mut stream, "400 Bad Request", &[], b"");
+            }
+            let existing = session_id
+                .as_ref()
+                .and_then(|id| sessions.lock().unwrap_or_else(|e| e.into_inner()).get(id).cloned());
+            if !is_initialize && existing.is_none() {
+                return respond(&mut stream, "404 Not Found", &[], b"");
+            }
+            let initialized = existing.clone().unwrap_or_else(|| Arc::new(AtomicBool::new(false)));
+            let mut server = Server {
+                shared: shared.clone(),
+                initialized,
+            };
             let reply = server.frame(body);
             let mut headers = vec![("Content-Type", "application/json".to_string())];
-            if is_initialize {
+            if is_initialize && existing.is_none() {
                 if let Some(line) = &reply {
                     let accepted = json::parse(line).ok().is_some_and(|frame| frame.get("result").is_some());
                     if accepted {
-                        let id = new_session_id();
-                        *session.lock().unwrap_or_else(|e| e.into_inner()) = Some(id.clone());
+                        let id = match new_session_id() {
+                            Ok(id) => id,
+                            Err(e) => {
+                                eprintln!("mcp: fresh OS entropy is unavailable; the session was refused ({e})");
+                                return respond(&mut stream, "500 Internal Server Error", &[], b"");
+                            }
+                        };
+                        sessions
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .insert(id.clone(), server.initialized.clone());
                         headers.push(("Mcp-Session-Id", id));
                     }
                 }
@@ -499,7 +611,7 @@ impl Server {
     }
 
     fn call(&mut self, method: &str, params: Option<&Value>) -> Result<Value, Rpc> {
-        let initialized = self.shared.initialized.load(Ordering::SeqCst);
+        let initialized = self.initialized.load(Ordering::SeqCst);
         match method {
             "initialize" => self.initialize(params, initialized),
             // Ping is part of the core protocol and needs no handshake.
@@ -526,7 +638,7 @@ impl Server {
         if initialized {
             return Err(rpc_err(-32602, "the server is already initialized"));
         }
-        self.shared.initialized.store(true, Ordering::SeqCst);
+        self.initialized.store(true, Ordering::SeqCst);
         let requested = params.and_then(|p| p.get("protocolVersion")).and_then(|v| v.as_str());
         let version = match requested {
             Some(v) if SUPPORTED_PROTOCOLS.contains(&v) => v.to_string(),
@@ -1628,5 +1740,31 @@ mod probe {
         assert!(why.starts_with("/no/such/file.json: cannot read"), "{why}");
         assert_eq!(trace::VERSION, 1);
         assert_eq!(trace::FORMAT, "agent-neuron-trace");
+    }
+
+    #[test]
+    fn loopback_authorities_include_the_hostname_and_default_port() {
+        let default = own_authorities("127.0.0.1:80".parse().unwrap());
+        for authority in ["127.0.0.1:80", "127.0.0.1", "localhost:80", "localhost"] {
+            assert!(default.iter().any(|candidate| candidate == authority), "missing {authority}");
+        }
+        let nondefault = own_authorities("127.0.0.1:8080".parse().unwrap());
+        assert!(nondefault.iter().any(|candidate| candidate == "127.0.0.1:8080"));
+        assert!(nondefault.iter().any(|candidate| candidate == "localhost:8080"));
+        assert!(!nondefault.iter().any(|candidate| candidate == "127.0.0.1"));
+        assert!(!nondefault.iter().any(|candidate| candidate == "localhost"));
+    }
+
+    #[test]
+    fn http_session_ids_fail_closed_without_fresh_entropy() {
+        struct NoEntropy;
+        impl std::io::Read for NoEntropy {
+            fn read(&mut self, _buf: &mut [u8]) -> std::io::Result<usize> {
+                Err(std::io::Error::new(std::io::ErrorKind::UnexpectedEof, "no entropy"))
+            }
+        }
+
+        let error = session_id_from_entropy(&mut NoEntropy).expect_err("no fallback credential");
+        assert_eq!(error.kind(), std::io::ErrorKind::UnexpectedEof);
     }
 }
