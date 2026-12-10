@@ -1,6 +1,6 @@
 # Decision record 0028: a feed per neuron (2026-12-10)
 
-**Status: proposed (2026-12-10). The experiment is built; the recommendations below wait for Kevin.**
+**Status: decided (Kevin, 2026-12-10: every recommendation accepted). The experiment is built; nothing in the engine changes.**
 Kevin pointed at two public posts of 2026-12-09 and asked for a decision record and a demo. The demo is
 `feed` in [agent-neuron-demos](https://github.com/overfocus/agent-neuron-demos) (`npm run demo feed`). Nothing in
 the SPEC, the schema or a fixture changes in this record.
