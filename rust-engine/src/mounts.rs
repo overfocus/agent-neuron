@@ -34,15 +34,35 @@ impl Mount {
 /// Start one mounter per URI and wait until each mount has a directory listing.
 /// `root` names the mount point (one URI: the root itself; several: `root/mcp-N`),
 /// and the default is a fresh directory under the engine's temp directory.
+/// Every mount point must be fresh. With several URIs the root may already
+/// exist, but only as the parent of fresh `mcp-N` directories.
 pub fn start(uris: &[String], mounter: &Path, root: Option<&Path>) -> Result<Vec<Mount>, String> {
-    let mut mounts: Vec<Mount> = Vec::new();
-    for (i, uri) in uris.iter().enumerate() {
-        let dir = match root {
+    let dirs: Vec<PathBuf> = (0..uris.len())
+        .map(|i| match root {
             Some(root) if uris.len() == 1 => root.to_path_buf(),
             Some(root) => root.join(format!("mcp-{i}")),
             None => std::env::temp_dir().join(format!("agent-neuron-mount-{}-{i}", std::process::id())),
-        };
-        if let Err(e) = std::fs::create_dir_all(&dir) {
+        })
+        .collect();
+    // Refuse every occupied mount point before starting any mounter. Creating
+    // the leaf with create_dir below closes the check/create race.
+    for dir in &dirs {
+        if dir.exists() {
+            return Err(format!(
+                "the mount directory {} already exists; use a fresh directory",
+                dir.display()
+            ));
+        }
+    }
+    let mut mounts: Vec<Mount> = Vec::new();
+    for (uri, dir) in uris.iter().zip(dirs) {
+        if let Some(parent) = dir.parent() {
+            if let Err(e) = std::fs::create_dir_all(parent) {
+                teardown(mounts);
+                return Err(format!("the mount directory {} could not be created ({e})", dir.display()));
+            }
+        }
+        if let Err(e) = std::fs::create_dir(&dir) {
             teardown(mounts);
             return Err(format!("the mount directory {} could not be created ({e})", dir.display()));
         }
@@ -58,6 +78,7 @@ pub fn start(uris: &[String], mounter: &Path, root: Option<&Path>) -> Result<Vec
         let child = match spawned {
             Ok(child) => child,
             Err(e) => {
+                let _ = std::fs::remove_dir(&dir);
                 teardown(mounts);
                 return Err(format!(
                     "{} could not start ({e}); a mount needs mcpfs-fusefs on this host (--mcpfs names it)",
@@ -103,9 +124,10 @@ fn wait_ready(mount: &mut Mount) -> Result<(), String> {
     }
 }
 
-/// Unmount, stop the mounter, remove the directory: on the run's normal end
-/// and on its failure. A signal kills the mounter through the group registry;
-/// the directory is then left for the system's temp cleanup.
+/// Unmount, stop the mounter, remove the engine-created directory: on the run's
+/// normal end and on its failure. A caller-supplied parent is never removed.
+/// A signal kills the mounter through the group registry; the directory is then
+/// left for the system's temp cleanup.
 pub fn teardown(mounts: Vec<Mount>) {
     for mut mount in mounts {
         host::unregister_group(mount.child.id() as i32);

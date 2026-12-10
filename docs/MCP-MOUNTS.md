@@ -88,3 +88,7 @@ do today.
    with `--mount-root` and `--mcpfs`; decision record 0027.
 2. No reserved environment name; tools ride `PATH`, resources are reached by a
    path the caller names.
+3. Every mount point must be fresh. With one URI, an existing `--mount-root` is
+   refused before the mounter starts. With several, the root may already exist
+   as a parent, but each `mcp-N` must be fresh; teardown removes only those fresh
+   children and leaves the parent and its unrelated contents alone.
