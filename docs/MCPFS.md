@@ -90,8 +90,20 @@ filesystem mount uses:
 
 - one JSON-RPC frame per `POST /mcp` (or `POST /`), answered with
   `Content-Type: application/json`; a notification is `202 Accepted`;
-- `Mcp-Session-Id` minted at `initialize`, and `DELETE /mcp` ends the session
-  (the next `initialize` opens a new one);
+- `Mcp-Session-Id` is 128 bits of fresh OS randomness, hex-encoded, minted at
+  `initialize`. If that randomness is unavailable, initialization fails closed
+  with `500 Internal Server Error` and no session. Every later POST needs the
+  id: a missing id is `400 Bad Request`, an unknown or deleted one
+  `404 Not Found`. Sessions coexist; `DELETE /mcp` requires a valid id and ends
+  only that session (a new `initialize` opens a fresh one);
+- `Host` must name the accepted connection's actual destination. On loopback,
+  `localhost` names it too, and the port may be omitted for port 80. An
+  `Origin`, when present, must be `http://<one-of-those-authorities>`; a
+  browser or DNS-rebinding request from another origin is `403 Forbidden`.
+  POST requires an `application/json` Content-Type (media-type parameters are
+  allowed), else `415 Unsupported Media Type`. Duplicate Host, Origin,
+  Content-Type, Mcp-Session-Id or Content-Length headers are `400 Bad Request`
+  in either order;
 - `GET` is `405 Method Not Allowed`: this server sends no unsolicited events,
   so a run's progress over HTTP is `poll_run` or the `run://{job}` resource,
   not a subscription stream (subscriptions exist on stdio, where the server can
@@ -99,9 +111,9 @@ filesystem mount uses:
 - bodies are capped at 8 MiB and connections are one request each, closed after
   the answer.
 
-There is no TLS and no authentication on this surface, exactly as the engine's
-`http` neurons have none. Bind a loopback address, or a network you trust, and
-put a proxy in front of anything else.
+The session id separates clients; it is not general authentication. There is
+no TLS, exactly as the engine's `http` neurons have none. Bind a loopback
+address, or a network you trust, and put a proxy in front of anything else.
 
 ## Use it from inside a run
 
