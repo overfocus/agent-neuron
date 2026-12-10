@@ -1377,7 +1377,9 @@ impl Engine {
             .filter(|p| p.ready)
             .map(|p| p.ready_at)
             .max()
-            .unwrap_or(0);
+            // With no serve, a real run starts after load and plant; a
+            // virtual host stays on its virtual clock.
+            .unwrap_or_else(|| if self.is_real() { host::clock_ms() } else { self.now });
         if self.is_real() {
             // The clock starts here (Appendix C): from now on, an event's
             // time is ms since time zero, and events are reported.

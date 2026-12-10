@@ -91,6 +91,12 @@ impl Client {
     /// count them).
     fn rpc(&mut self, id: u64, body: &str) -> Value {
         self.send(&body.replace("\"ID\"", &format!("{id}")));
+        self.reply(id)
+    }
+
+    /// Read a request whose frame was already sent (two starts can be sent
+    /// before either answer so their jobs overlap).
+    fn reply(&mut self, id: u64) -> Value {
         let deadline = Instant::now() + Duration::from_secs(60);
         loop {
             let secs = deadline
@@ -258,6 +264,39 @@ fn never_answers_network() -> String {
     )
 }
 
+/// An immediate answer with a deadline shorter than the delay between runs.
+fn immediate_network() -> String {
+    network("immediate", &[("e", "\"run\"", r#"["cat"]"#, r#", "timeout": 500"#)])
+}
+
+fn assert_immediate_answer(c: &Client, reply: &Value) {
+    assert_run_answer(c, reply, 500);
+}
+
+fn assert_run_answer(c: &Client, reply: &Value, timeout_ms: i64) {
+    let (body, is_error) = c.tool_body(reply);
+    assert!(!is_error, "{}", json::write(&body));
+    assert_eq!(body.get("status").and_then(|s| s.as_str()), Some("done"), "{}", json::write(&body));
+    assert_eq!(
+        body.get("answers").and_then(|a| a.as_arr()).map(|a| a.len()),
+        Some(1),
+        "{}",
+        json::write(&body)
+    );
+    let events = body.get("events").and_then(|e| e.as_arr()).expect("events");
+    assert!(events
+        .iter()
+        .any(|e| e.get("type").and_then(|t| t.as_str()) == Some("signal") && e.get("t").and_then(|t| t.as_i64()) == Some(0)));
+    for event in events {
+        let t = event.get("t").and_then(|t| t.as_i64()).expect("event time");
+        assert!(
+            (0..timeout_ms).contains(&t),
+            "event is not on this run's clock: {}",
+            json::write(event)
+        );
+    }
+}
+
 fn run_call(file: &str, inputs_json: &str, extra: &str) -> String {
     format!(
         r#"{{"jsonrpc":"2.0","id":"ID","method":"tools/call","params":{{"name":"run_network","arguments":{{"file":"{file}","inputs":{inputs_json}{extra}}}}}}}"#
@@ -265,8 +304,12 @@ fn run_call(file: &str, inputs_json: &str, extra: &str) -> String {
 }
 
 fn start_call(file: &str, inputs_json: &str) -> String {
+    start_call_with(file, inputs_json, "")
+}
+
+fn start_call_with(file: &str, inputs_json: &str, extra: &str) -> String {
     format!(
-        r#"{{"jsonrpc":"2.0","id":"ID","method":"tools/call","params":{{"name":"start_run","arguments":{{"file":"{file}","inputs":{inputs_json},"keep_trace":true}}}}}}"#
+        r#"{{"jsonrpc":"2.0","id":"ID","method":"tools/call","params":{{"name":"start_run","arguments":{{"file":"{file}","inputs":{inputs_json},"keep_trace":true{extra}}}}}}}"#
     )
 }
 
@@ -861,6 +904,134 @@ fn run_network_times_out_at_the_deadline() {
         body.get("summary").and_then(|s| s.get("events")).and_then(|e| e.as_i64()),
         Some(events.len() as i64)
     );
+}
+
+#[cfg(unix)]
+fn make_fifo(path: &Path) {
+    use std::os::unix::ffi::OsStrExt;
+    // mkfifo via extern "C" (std-only path of this crate).
+    unsafe {
+        mkfifo(path.as_os_str().as_bytes().as_ptr() as *const i8, 0o644);
+    }
+}
+
+#[cfg(unix)]
+extern "C" {
+    fn mkfifo(path: *const i8, mode: u32) -> i32;
+}
+
+#[test]
+fn repeated_no_serve_runs_each_start_a_fresh_clock() {
+    let mut c = Client::start();
+    handshake(&mut c);
+    let temp = Temp::new("repeated-clock");
+    let net = temp.write("net.json", &immediate_network());
+
+    let first = c.rpc(3, &run_call(&net, plain_inputs(), r#","timeout_ms":500"#));
+    assert_immediate_answer(&c, &first);
+    std::thread::sleep(Duration::from_millis(800));
+    let second = c.rpc(4, &run_call(&net, plain_inputs(), r#","timeout_ms":500"#));
+    assert_immediate_answer(&c, &second);
+}
+
+#[cfg(unix)]
+#[test]
+fn no_serve_time_zero_is_after_loading_and_planting() {
+    let mut c = Client::start();
+    handshake(&mut c);
+    let temp = Temp::new("plant-clock");
+    let net = temp.write(
+        "net.json",
+        &network(
+            "delayed-plant",
+            &[("e", "\"run\"", r#"["cat"]"#, r#", "timeout": 500, "env": ["COLOR"]"#)],
+        ),
+    );
+    let fifo = temp.dir.join(".env");
+    make_fifo(&fifo);
+
+    // Validation reads .env first and planting reads it again. Let validation
+    // through, then hold planting for 800 ms; time zero belongs after both.
+    let writer = std::thread::spawn(move || {
+        std::fs::write(&fifo, "COLOR=teal\n").expect("validation settings");
+        std::thread::sleep(Duration::from_millis(800));
+        std::fs::write(&fifo, "COLOR=teal\n").expect("plant settings");
+    });
+    let reply = c.rpc(3, &run_call(&net, plain_inputs(), r#","timeout_ms":2000"#));
+    writer.join().expect("settings writer");
+    assert_immediate_answer(&c, &reply);
+}
+
+#[test]
+fn repeated_serve_runs_keep_readiness_as_time_zero() {
+    let mut c = Client::start();
+    handshake(&mut c);
+    let temp = Temp::new("serve-clock");
+    let prog = temp.write(
+        "serve.py",
+        r#"import json, sys, time
+sys.stdin.readline()
+time.sleep(0.2)
+print(json.dumps({"type": "ready", "v": 1, "maxInflight": 1}), flush=True)
+for line in sys.stdin:
+    m = json.loads(line)
+    if m.get("type") == "signal":
+        print(json.dumps({"type": "answer", "re": m["re"], "payload": m["payload"]}), flush=True)
+"#,
+    );
+    let net = temp.write(
+        "net.json",
+        &network(
+            "ready-clock",
+            &[("s", "\"serve\"", &format!("[\"python3\", \"{}\"]", prog), r#", "timeout": 1000"#)],
+        ),
+    );
+
+    let first = c.rpc(3, &run_call(&net, plain_inputs(), r#","timeout_ms":1000"#));
+    assert_immediate_answer(&c, &first);
+    std::thread::sleep(Duration::from_millis(800));
+    let second = c.rpc(4, &run_call(&net, plain_inputs(), r#","timeout_ms":1000"#));
+    assert_immediate_answer(&c, &second);
+}
+
+#[test]
+fn concurrent_no_serve_jobs_have_independent_clocks() {
+    let mut c = Client::start();
+    handshake(&mut c);
+    let temp = Temp::new("concurrent-clock");
+    let immediate = temp.write("immediate.json", &immediate_network());
+    let slow = temp.write(
+        "slow.json",
+        &network(
+            "overlapping",
+            &[(
+                "e",
+                "\"run\"",
+                r#"["sh", "-c", "cat > /dev/null; sleep 0.6; echo '{\"ok\": true}'"]"#,
+                r#", "timeout": 1000"#,
+            )],
+        ),
+    );
+    let call = start_call_with(&slow, plain_inputs(), r#","timeout_ms":1000"#);
+
+    // Age the process-wide host clock first. The jobs overlap, but the second
+    // starts 200 ms later: its signal must still be at its own time zero.
+    let warm_up = c.rpc(3, &run_call(&immediate, plain_inputs(), r#","timeout_ms":500"#));
+    assert_immediate_answer(&c, &warm_up);
+    std::thread::sleep(Duration::from_millis(1100));
+    c.send(&call.replace("\"ID\"", "4"));
+    std::thread::sleep(Duration::from_millis(200));
+    c.send(&call.replace("\"ID\"", "5"));
+    let first = c.reply(4);
+    let first_job = c.job_of(&first);
+    let second = c.reply(5);
+    let second_job = c.job_of(&second);
+    assert_ne!(first_job, second_job);
+
+    let first = c.rpc(6, &poll_call(&first_job, 10_000));
+    assert_run_answer(&c, &first, 1000);
+    let second = c.rpc(7, &poll_call(&second_job, 10_000));
+    assert_run_answer(&c, &second, 1000);
 }
 
 #[test]
