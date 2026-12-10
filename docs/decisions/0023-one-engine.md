@@ -151,3 +151,13 @@ On the branch `feat/one-engine-removal`, in two commits: the deletions, then the
    decision 0023 removed; only commands a reader would run today were changed.
 9. *Nothing replaces the privacy test of committed traces*, nor the deleted tests that ran the example
    networks; the examples were run by hand for this build.
+
+## Issue triage (2026-12-10)
+
+Eighteen open issues from the removed TypeScript library and its demos were
+closed in a housekeeping merge: #1–#10, #12, #13, #15, #16 and #18–#21.
+Closing them records that their implementation no longer exists; it does not
+claim that each behavior was reimplemented or verified in Rust. Current Rust
+defects are tracked in their own issues. Issue #11 remains open as a planned
+example, #22–#29 as specification questions, and #30 as the long-term design
+backlog.
