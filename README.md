@@ -8,6 +8,17 @@ This is an experiment at concept stage: a specification (version 0.1, draft), it
 
 The idea as a protocol, for agent and framework developers: [docs/WHITEPAPER.md](docs/WHITEPAPER.md) (a draft).
 
+**New here? Start at [neuron.kevinferron.com](https://neuron.kevinferron.com).**
+
+| | |
+|---|---|
+| [Tutorial](https://neuron.kevinferron.com/tutorial) | Build a small network a step at a time: a neuron, a network file, `threshold`, staleness, an effect, a composed neuron. Every command runs on this engine. |
+| [Projects](https://neuron.kevinferron.com/projects) | The showcase: everything built on agent-neuron (a 3D viewer, decision demos, a software factory, infrastructure maps, a stage, a city) and how to run each one. |
+| [Architecture](https://neuron.kevinferron.com/architecture) | The model, the kinds and options, how a signal moves, and the engine's one loop. |
+| [Spec map](https://neuron.kevinferron.com/spec) | SPEC 0.1 section by section, how conformance works, and every decision record in order. |
+| [Use cases](https://neuron.kevinferron.com/use-cases) | Where it fits, and where something else is the better tool. |
+| [The series](https://kevinferron.com/lab/agent-neuron) | How it was built, one chapter at a time, with recordings you can play in the browser. |
+
 ## A team decides how its agents run
 
 The strongest pattern in coding agents right now is one developer with a harness. The failure mode when a
