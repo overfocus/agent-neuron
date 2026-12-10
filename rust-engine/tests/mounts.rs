@@ -33,6 +33,13 @@ impl Temp {
     fn path(&self, name: &str) -> String {
         self.dir.join(name).to_string_lossy().to_string()
     }
+    fn executable(&self, name: &str, contents: &str) -> String {
+        let path = self.write(name, contents);
+        let mut perms = std::fs::metadata(&path).expect("metadata").permissions();
+        perms.set_mode(0o755);
+        std::fs::set_permissions(&path, perms).expect("chmod");
+        path
+    }
 }
 
 impl Drop for Temp {
@@ -49,6 +56,12 @@ fn engine() -> &'static str {
 /// and waits to be killed. Executable, because the engine starts it.
 const FAKE_MOUNTER: &str = r#"#!/bin/sh
 dir="$2"
+if [ "$3" = "demo://record" ]; then
+  printf started > "$dir.started"
+fi
+if [ "$3" = "demo://fail" ]; then
+  exit 1
+fi
 stage="$dir.stage"
 mkdir -p "$stage/tools"
 cat > "$stage/tools/hello" <<'SH'
@@ -85,10 +98,7 @@ fn inputs() -> String {
 #[test]
 fn a_mounted_tool_is_a_command_on_path() {
     let temp = Temp::new("run");
-    let mounter = temp.write("fake-mcpfs.sh", FAKE_MOUNTER);
-    let mut perms = std::fs::metadata(&mounter).expect("metadata").permissions();
-    perms.set_mode(0o755);
-    std::fs::set_permissions(&mounter, perms).expect("chmod");
+    let mounter = temp.executable("fake-mcpfs.sh", FAKE_MOUNTER);
     let net = temp.write("net.json", &network());
     let inputs = temp.write("inputs.jsonl", &inputs());
     let mount_root = temp.path("mount");
@@ -132,6 +142,130 @@ fn a_mounted_tool_is_a_command_on_path() {
     assert!(trace.contains("\"type\":\"answer\""), "{trace}");
     let parsed = json::parse(&trace).expect("a trace is JSON");
     assert!(parsed.get("links").is_some());
+}
+
+fn run_with_mounts(temp: &Temp, mounter: &str, mount_root: &str, uris: &[&str], extra: &[&str]) -> std::process::Output {
+    let net = temp.write("net.json", &network());
+    let inputs = temp.write("inputs.jsonl", &inputs());
+    let mut command = std::process::Command::new(engine());
+    command.args(["run", &net, "--inputs", &inputs, "--mcpfs", mounter, "--mount-root", mount_root]);
+    for uri in uris {
+        command.args(["--mount", uri]);
+    }
+    command.args(extra).output().expect("the run starts")
+}
+
+#[test]
+fn an_existing_single_mount_root_is_refused_before_the_mounter_starts() {
+    let temp = Temp::new("existing-single");
+    let mounter = temp.executable("fake-mcpfs.sh", FAKE_MOUNTER);
+    let mount_root = temp.path("mount");
+    std::fs::create_dir(&mount_root).expect("mount root");
+    let keep = temp.write("mount/keep.txt", "keep");
+
+    let out = run_with_mounts(&temp, &mounter, &mount_root, &["demo://record"], &[]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success(), "stdout: {}", String::from_utf8_lossy(&out.stdout));
+    assert!(stderr.contains("already exists"), "{stderr}");
+    assert!(std::path::Path::new(&mount_root).is_dir(), "the caller's root was removed");
+    assert_eq!(std::fs::read_to_string(keep).expect("the caller's file survives"), "keep");
+    assert!(
+        !std::path::Path::new(&format!("{mount_root}.started")).exists(),
+        "the mounter started"
+    );
+}
+
+#[test]
+fn several_mounts_keep_an_existing_parent_and_remove_only_fresh_children() {
+    let temp = Temp::new("existing-parent");
+    let mounter = temp.executable("fake-mcpfs.sh", FAKE_MOUNTER);
+    let mount_root = temp.path("mount");
+    std::fs::create_dir_all(temp.path("mount/mcp-9")).expect("mount root and unrelated child");
+    let keep = temp.write("mount/keep.txt", "keep");
+    let unrelated = temp.write("mount/mcp-9/keep.txt", "unrelated");
+
+    let out = run_with_mounts(&temp, &mounter, &mount_root, &["demo://one", "demo://two"], &[]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "stderr: {stderr}");
+    assert!(String::from_utf8_lossy(&out.stdout).contains("\"mount\":\"worked\""));
+    assert_eq!(std::fs::read_to_string(keep).expect("the caller's file survives"), "keep");
+    assert_eq!(
+        std::fs::read_to_string(unrelated).expect("an unrelated child survives"),
+        "unrelated"
+    );
+    assert!(!std::path::Path::new(&temp.path("mount/mcp-0")).exists(), "mcp-0 outlived the run");
+    assert!(!std::path::Path::new(&temp.path("mount/mcp-1")).exists(), "mcp-1 outlived the run");
+}
+
+#[test]
+fn an_existing_multi_mount_child_is_refused_before_any_mounter_starts() {
+    let temp = Temp::new("existing-child");
+    let mounter = temp.executable("fake-mcpfs.sh", FAKE_MOUNTER);
+    let mount_root = temp.path("mount");
+    std::fs::create_dir_all(temp.path("mount/mcp-1")).expect("existing child");
+    let keep = temp.write("mount/keep.txt", "keep");
+    let child_keep = temp.write("mount/mcp-1/keep.txt", "child keep");
+
+    let out = run_with_mounts(&temp, &mounter, &mount_root, &["demo://record", "demo://two"], &[]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success(), "stdout: {}", String::from_utf8_lossy(&out.stdout));
+    assert!(stderr.contains("mcp-1") && stderr.contains("already exists"), "{stderr}");
+    assert_eq!(std::fs::read_to_string(keep).expect("the caller's file survives"), "keep");
+    assert_eq!(
+        std::fs::read_to_string(child_keep).expect("the existing child survives"),
+        "child keep"
+    );
+    assert!(
+        !std::path::Path::new(&temp.path("mount/mcp-0.started")).exists(),
+        "a mounter started"
+    );
+}
+
+#[test]
+fn a_later_mount_failure_removes_only_the_fresh_mount_children() {
+    let temp = Temp::new("start-failure");
+    let mounter = temp.executable("fake-mcpfs.sh", FAKE_MOUNTER);
+    let mount_root = temp.path("mount");
+    std::fs::create_dir(&mount_root).expect("mount root");
+    let keep = temp.write("mount/keep.txt", "keep");
+
+    let out = run_with_mounts(&temp, &mounter, &mount_root, &["demo://one", "demo://fail"], &[]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success(), "stdout: {}", String::from_utf8_lossy(&out.stdout));
+    assert!(stderr.contains("ended before it was ready"), "{stderr}");
+    assert_eq!(std::fs::read_to_string(keep).expect("the caller's file survives"), "keep");
+    assert!(
+        !std::path::Path::new(&temp.path("mount/mcp-0")).exists(),
+        "mcp-0 outlived the failure"
+    );
+    assert!(
+        !std::path::Path::new(&temp.path("mount/mcp-1")).exists(),
+        "mcp-1 outlived the failure"
+    );
+}
+
+#[test]
+fn a_failure_after_successful_mounts_removes_only_the_fresh_children() {
+    let temp = Temp::new("run-failure");
+    let mounter = temp.executable("fake-mcpfs.sh", FAKE_MOUNTER);
+    let mount_root = temp.path("mount");
+    std::fs::create_dir(&mount_root).expect("mount root");
+    let keep = temp.write("mount/keep.txt", "keep");
+    let trace = temp.path("missing/trace.json");
+
+    let out = run_with_mounts(&temp, &mounter, &mount_root, &["demo://one", "demo://two"], &["--trace", &trace]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success(), "stdout: {}", String::from_utf8_lossy(&out.stdout));
+    assert!(stderr.contains("cannot write") && stderr.contains(&trace), "{stderr}");
+    assert_eq!(std::fs::read_to_string(keep).expect("the caller's file survives"), "keep");
+    assert!(
+        !std::path::Path::new(&temp.path("mount/mcp-0")).exists(),
+        "mcp-0 outlived the failure"
+    );
+    assert!(
+        !std::path::Path::new(&temp.path("mount/mcp-1")).exists(),
+        "mcp-1 outlived the failure"
+    );
 }
 
 #[test]

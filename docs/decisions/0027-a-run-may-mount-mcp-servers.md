@@ -27,7 +27,10 @@ or the mount is delivered through `PATH`, which is already passed.
    may repeat; `--mount-root DIR` names the mount point (one URI: the
    directory itself; several: `DIR/mcp-N`; default: a fresh directory under the
    engine's temp directory); `--mcpfs PATH` names the mounter (default
-   `mcpfs-fusefs`, found on `PATH`). Absent, a run is exactly what it was.
+   `mcpfs-fusefs`, found on `PATH`). Every mount point must be fresh: with one
+   URI an existing root is refused before the mounter starts; with several the
+   root may exist as a parent, but every `mcp-N` must be fresh. Absent, a run is
+   exactly what it was.
 2. **`PATH` is the delivery.** Each mount's `tools/` directory is prepended to
    every program's `PATH`, and a bare program name resolves on that PATH before
    the spawn, since the child's environment is not what an exec searches. No
@@ -36,7 +39,8 @@ or the mount is delivered through `PATH`, which is already passed.
 3. **The engine owns the mount's life.** It starts the mounter, waits up to 10
    seconds for the mount to show a listing, and on the run's normal end and its
    failure unmounts (`fusermount3 -u`), stops the mounter's process group and
-   removes the directory. A signal stops the mounter through the live-group
+   removes each fresh mount directory, never a caller's existing parent or its
+   unrelated contents. A signal stops the mounter through the live-group
    registry, like every other group the engine started.
 4. **Refusals, before anything runs.** `--mount` with `--peers` (a placed neuron
    executes on another machine and cannot see this host's mount); `--mount`
