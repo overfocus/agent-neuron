@@ -7,6 +7,7 @@
 #   no204      HTTP 204, no body
 #   bad        HTTP 500, an html-ish body
 #   text       HTTP 200, the body "not a json value at all"
+#   deep       HTTP 200, 100,000 nested arrays (under the byte cap)
 #   slow <ms>  the request waits <ms>, then answers "json"
 #   hang <ms>  the request waits <ms>, then answers "json" and keeps reading
 import json
@@ -68,6 +69,13 @@ class Handler(BaseHTTPRequestHandler):
             out = b"not a json value at all"
             self.send_response(200)
             self.send_header("Content-Type", "text/plain")
+            self.send_header("Content-Length", str(len(out)))
+            self.end_headers()
+            self.wfile.write(out)
+        elif mode == "deep":
+            out = ("[" * 100_000 + "null" + "]" * 100_000).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(out)))
             self.end_headers()
             self.wfile.write(out)

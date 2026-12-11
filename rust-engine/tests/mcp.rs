@@ -423,6 +423,29 @@ fn a_malformed_line_is_a_parse_error_and_the_server_stays_up() {
 }
 
 #[test]
+fn a_deep_request_is_a_parse_error_and_the_server_stays_up() {
+    let mut c = Client::start();
+    handshake(&mut c);
+    let deep = format!("{}null{}", "[".repeat(100_000), "]".repeat(100_000));
+    c.send(&format!(
+        r#"{{"jsonrpc":"2.0","id":10,"method":"ping","params":{{"deep":{deep}}}}}"#
+    ));
+    let frame = c.next_frame(30);
+    let error = frame.get("error").cloned().expect("an error reply");
+    assert_eq!(error.get("code").and_then(|x| x.as_i64()), Some(-32700), "{}", json::write(&error));
+    assert!(
+        error
+            .get("message")
+            .and_then(|x| x.as_str())
+            .is_some_and(|m| m.contains("nesting limit of 128 exceeded")),
+        "{}",
+        json::write(&error)
+    );
+    let reply = c.rpc(11, r#"{"jsonrpc":"2.0","id":"ID","method":"ping"}"#);
+    assert!(c.result_of(&reply).keys().is_empty());
+}
+
+#[test]
 fn tools_list_the_six_tools() {
     let mut c = Client::start();
     handshake(&mut c);

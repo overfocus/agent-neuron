@@ -1031,6 +1031,32 @@ fn the_peers_file_is_closed_and_checked() {
     }
 }
 
+#[test]
+fn a_deep_peers_file_is_refused_without_aborting() {
+    let temp = Temp::new("deep-file");
+    let net = temp.write("net.json", NET);
+    let inputs = temp.write("inputs.jsonl", INPUTS);
+    let deep = format!("{}null{}", "[".repeat(100_000), "]".repeat(100_000));
+    let peers = temp.write(
+        "deep.json",
+        &format!(r#"{{"version":0,"peers":[],"placement":{{}},"deep":{deep}}}"#),
+    );
+    let out = run(
+        &temp,
+        &net,
+        &inputs,
+        &temp.path("trace.json"),
+        &["--peers", peers.to_str().expect("a path")],
+        &[],
+    );
+    assert_eq!(out.status.code(), Some(1), "the process did not exit cleanly");
+    let err = stderr(&out);
+    assert!(
+        err.contains("is not JSON") && err.contains("nesting limit of 128 exceeded"),
+        "{err}"
+    );
+}
+
 // -- Budgets across the wire (0014, handoff priority 2) ---------------------
 
 /// Both calls of one trace are placed on a peer, and the root budget is

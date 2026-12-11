@@ -216,6 +216,18 @@ fn http_error_on_a_non_json_body() {
 }
 
 #[test]
+fn http_error_on_a_deep_json_body_without_aborting() {
+    let server = Server::new("deep");
+    let temp = Temp::new("deepjson");
+    let net = temp.write("network.json", &network(&[("n", "http", &format!("\"{}\"", server.url("/")), "")]));
+    let inputs = inputs_file(&temp, &[("0", "src", "{}")]);
+    let out = run_cli(&temp, &net, &inputs, &["--trace", &temp.path("t.json").to_string_lossy()]);
+    assert!(out.status.success(), "the engine survived: {}", stderr(&out));
+    let trace = trace_of(&temp, "t.json");
+    assert!(has(&trace, "\"code\":\"http\"") && has(&trace, "not one JSON value"), "{trace}");
+}
+
+#[test]
 fn http_error_on_a_connection_refused() {
     // A port nothing listens on (the OS refuses the connect).
     let port = free_port();
