@@ -435,21 +435,27 @@ fn read_chunked(src: &mut Src, budget: &Budget, cancel: &Cancel) -> Option<Resul
         if size == 0 {
             break; // the last chunk; trailers are not read
         }
-        while carry.len() < size + 2 {
+        let Some(chunk_end) = size.checked_add(2) else {
+            return Some(Err(HttpOut::OverCap));
+        };
+        let Some(body_end) = body.len().checked_add(size) else {
+            return Some(Err(HttpOut::OverCap));
+        };
+        // Reject the declaration before reading or buffering any of its bytes.
+        if body_end > BODY_CAP {
+            return Some(Err(HttpOut::OverCap));
+        }
+        while carry.len() < chunk_end {
             match read_bytes(src, &mut carry)? {
                 Ok(()) => {}
                 Err(e) => return Some(Err(e)),
             }
         }
-        if body.len() + size > BODY_CAP {
-            return Some(Err(HttpOut::OverCap));
+        if &carry[size..chunk_end] != b"\r\n" {
+            return Some(Err(HttpOut::Err("http: a chunk did not end with CRLF".into())));
         }
         body.extend_from_slice(&carry[..size]);
-        carry.drain(..size);
-        while carry.starts_with(b"\r\n") || carry.starts_with(b"\r") {
-            let take = if carry.starts_with(b"\r\n") { 2 } else { 1 };
-            carry.drain(..take);
-        }
+        carry.drain(..chunk_end);
     }
     Some(Ok((!body.is_empty()).then_some(body)))
 }

@@ -5,10 +5,12 @@
 // neuron), a cancel by staleness, the threshold input's shape, a no-link
 // neuron's answer on the run's stdout, a composed instance with an http
 // neuron inside, and the https refusal (that one in tests/real.rs).
-use std::io::Write;
+use std::io::{Read, Write};
+use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
 
 static COUNTER: AtomicUsize = AtomicUsize::new(0);
 
@@ -83,6 +85,54 @@ impl Drop for Server {
     }
 }
 
+/// A scripted raw response, optionally fragmented and held open after its last
+/// write. Holding it open distinguishes a parser outcome from a read timeout.
+struct RawServer {
+    port: u16,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl RawServer {
+    fn new(response: &[u8], fragment: usize, hold: Duration) -> RawServer {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("a raw server port");
+        let port = listener.local_addr().expect("the raw server address").port();
+        let response = response.to_vec();
+        let thread = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().expect("the raw client");
+            let mut request = [0u8; 4096];
+            let _ = stream.read(&mut request);
+            for bytes in response.chunks(fragment) {
+                // A client may finish at the zero-size chunk and close before
+                // the server's final trailer write.
+                if stream.write_all(bytes).is_err() {
+                    break;
+                }
+                let _ = stream.flush();
+                if fragment < response.len() {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+            }
+            std::thread::sleep(hold);
+        });
+        RawServer {
+            port,
+            thread: Some(thread),
+        }
+    }
+
+    fn url(&self) -> String {
+        format!("http://127.0.0.1:{}/", self.port)
+    }
+}
+
+impl Drop for RawServer {
+    fn drop(&mut self) {
+        if let Some(thread) = self.thread.take() {
+            thread.join().expect("the raw server thread");
+        }
+    }
+}
+
 fn network(entries: &[(&str, &str, &str, &str)]) -> String {
     // Per entry: (id, kind, the kind's value, extra options) — for http, the
     // URL, quoted; the network is a source feeding each.
@@ -137,6 +187,19 @@ fn has(hay: &str, needle: &str) -> bool {
 
 fn trace_of(temp: &Temp, out_path: &str) -> String {
     std::fs::read_to_string(temp.path(out_path)).unwrap()
+}
+
+fn raw_call(response: &[u8], fragment: usize, hold: Duration) -> (Output, String) {
+    let server = RawServer::new(response, fragment, hold);
+    let temp = Temp::new("chunked");
+    let net = temp.write(
+        "network.json",
+        &network(&[("h", "http", &format!("\"{}\"", server.url()), ", \"timeout\": 500")]),
+    );
+    let inputs = inputs_file(&temp, &[("0", "src", "{}")]);
+    let out = run_cli(&temp, &net, &inputs, &["--trace", &temp.path("t.json").to_string_lossy()]);
+    let trace = trace_of(&temp, "t.json");
+    (out, trace)
 }
 
 #[test]
@@ -225,6 +288,72 @@ fn http_error_on_a_deep_json_body_without_aborting() {
     assert!(out.status.success(), "the engine survived: {}", stderr(&out));
     let trace = trace_of(&temp, "t.json");
     assert!(has(&trace, "\"code\":\"http\"") && has(&trace, "not one JSON value"), "{trace}");
+}
+
+#[test]
+fn http_chunk_size_overflow_is_an_output_error_not_a_timeout() {
+    let (out, trace) = raw_call(
+        b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n1\r\na\r\nffffffffffffffff\r\nX",
+        8192,
+        Duration::from_secs(2),
+    );
+    assert!(out.status.success(), "the engine survived: {}", stderr(&out));
+    assert!(
+        has(&trace, "\"code\":\"output\"") && has(&trace, "\"message\":\"output too large\""),
+        "{trace}"
+    );
+    assert!(!has(&trace, "\"code\":\"timeout\""), "the chunk did not hold the call: {trace}");
+    assert!(!has(&stderr(&out), "panicked"), "the HTTP thread survived: {}", stderr(&out));
+}
+
+#[test]
+fn http_rejects_a_chunk_over_the_remaining_cap_before_its_bytes_arrive() {
+    // One byte is already buffered. A declaration of exactly BODY_CAP more is
+    // over the remaining budget even though it is not over the whole-body cap.
+    let (out, trace) = raw_call(
+        b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n1\r\na\r\n100000\r\n",
+        8192,
+        Duration::from_secs(2),
+    );
+    assert!(out.status.success(), "the engine survived: {}", stderr(&out));
+    assert!(
+        has(&trace, "\"code\":\"output\"") && has(&trace, "\"message\":\"output too large\""),
+        "{trace}"
+    );
+    assert!(
+        !has(&trace, "\"code\":\"timeout\""),
+        "the declaration alone settled the call: {trace}"
+    );
+}
+
+#[test]
+fn http_malformed_and_truncated_chunks_are_controlled_http_errors() {
+    for response in [
+        &b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\nxyz\r\n"[..],
+        &b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n5\r\nab"[..],
+        &b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n1\r\naX"[..],
+    ] {
+        let (out, trace) = raw_call(response, 8192, Duration::ZERO);
+        assert!(out.status.success(), "the engine survived: {}", stderr(&out));
+        assert!(has(&trace, "\"code\":\"http\""), "{trace}");
+        assert!(
+            !has(&trace, "\"code\":\"timeout\""),
+            "the framing failure settled the call: {trace}"
+        );
+        assert!(!has(&stderr(&out), "panicked"), "the HTTP thread survived: {}", stderr(&out));
+    }
+}
+
+#[test]
+fn http_valid_fragmented_chunks_still_answer() {
+    let (out, trace) = raw_call(
+        b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n4\r\n{\"se\r\n5\r\nen\":1\r\n1\r\n}\r\n0\r\n\r\n",
+        1,
+        Duration::ZERO,
+    );
+    assert!(out.status.success(), "the engine survived: {}", stderr(&out));
+    assert_eq!(stdout(&out).trim(), "{\"seen\":1}");
+    assert!(!has(&trace, "\"code\":\"http\"") && !has(&trace, "\"code\":\"timeout\""), "{trace}");
 }
 
 #[test]
