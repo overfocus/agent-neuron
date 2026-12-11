@@ -10,18 +10,37 @@ use std::fmt::Write as _;
 /// The bound keeps parsing and dropping an accepted value within the stack.
 const MAX_DEPTH: usize = 128;
 
+/// A JSON number's floating-point form. Its private field makes non-finite
+/// values unrepresentable in `Value`, so every writer emits valid JSON.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FiniteFloat(f64);
+
+impl FiniteFloat {
+    pub fn new(v: f64) -> Option<Self> {
+        v.is_finite().then_some(Self(v))
+    }
+
+    pub fn get(self) -> f64 {
+        self.0
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Value {
     Null,
     Bool(bool),
     Int(i64),
-    Float(f64),
+    Float(FiniteFloat),
     Str(String),
     Arr(Vec<Value>),
     Obj(Vec<(String, Value)>),
 }
 
 impl Value {
+    pub fn float(v: f64) -> Option<Self> {
+        FiniteFloat::new(v).map(Value::Float)
+    }
+
     pub fn get(&self, key: &str) -> Option<&Value> {
         match self {
             Value::Obj(entries) => entries.iter().find(|(k, _)| k == key).map(|(_, v)| v),
@@ -42,7 +61,7 @@ impl Value {
         // (a schema "integer" admits it); 3.5 does not.
         match self {
             Value::Int(i) => Some(*i),
-            Value::Float(f) if f.fract() == 0.0 && f.is_finite() => Some(*f as i64),
+            Value::Float(f) if f.get().fract() == 0.0 => Some(f.get() as i64),
             _ => None,
         }
     }
@@ -76,7 +95,7 @@ impl Value {
             (Value::Null, Value::Null) => true,
             (Value::Bool(a), Value::Bool(b)) => a == b,
             (Value::Int(a), Value::Int(b)) => a == b,
-            (Value::Int(a), Value::Float(b)) | (Value::Float(b), Value::Int(a)) => *b == *a as f64,
+            (Value::Int(a), Value::Float(b)) | (Value::Float(b), Value::Int(a)) => b.get() == *a as f64,
             (Value::Float(a), Value::Float(b)) => a == b,
             (Value::Str(a), Value::Str(b)) => a == b,
             (Value::Arr(a), Value::Arr(b)) => a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.deep_eq(y)),
@@ -307,7 +326,8 @@ impl<'a> Parser<'a> {
                 return Ok(Value::Int(i));
             }
         }
-        text.parse::<f64>().map(Value::Float).map_err(|_| format!("bad number {}", text))
+        let value = text.parse::<f64>().map_err(|_| format!("bad number {}", text))?;
+        Value::float(value).ok_or_else(|| format!("number {} is outside the finite range at byte {}", text, start))
     }
 }
 
@@ -338,7 +358,7 @@ fn write_into(v: &Value, out: &mut String) {
             let _ = write!(out, "{}", i);
         }
         Value::Float(f) => {
-            let _ = write!(out, "{}", f);
+            let _ = write!(out, "{}", f.get());
         }
         Value::Str(s) => write_str(s, out),
         Value::Arr(items) => {
@@ -445,6 +465,33 @@ mod tests {
             let first = parse(&deep).unwrap_err();
             assert!(first.contains("nesting limit of 128 exceeded"), "{first}");
             assert_eq!(parse(&deep).unwrap_err(), first, "the same input has the same error");
+        }
+    }
+
+    #[test]
+    fn numbers_outside_the_finite_range_are_useful_errors() {
+        for text in ["1e400", "-1e400", "1.7976931348623159e308"] {
+            let error = parse(text).unwrap_err();
+            assert!(
+                error.contains(text) && error.contains("finite") && error.contains("byte 0"),
+                "{error}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_value_cannot_hold_a_non_finite_float() {
+        for value in [f64::INFINITY, f64::NEG_INFINITY, f64::NAN] {
+            assert!(super::Value::float(value).is_none());
+        }
+        assert!(super::Value::float(f64::MAX).is_some());
+    }
+
+    #[test]
+    fn finite_number_boundaries_still_parse() {
+        for text in ["1.7976931348623157e308", "-1.7976931348623157e308", "5e-324", "1e-400", "0"] {
+            let value = parse(text).unwrap_or_else(|error| panic!("{text}: {error}"));
+            assert!(super::parse(&super::write(&value)).is_ok(), "{text} writes valid JSON");
         }
     }
 }

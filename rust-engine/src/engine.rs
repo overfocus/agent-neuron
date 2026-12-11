@@ -26,7 +26,7 @@
 // by its timeout instant goes first.
 use crate::fixture::{CallEntry, Input, Prog, Rule, Units};
 use crate::host::{self, Host, Line};
-use crate::json::{self, Obj, Value};
+use crate::json::{self, FiniteFloat, Obj, Value};
 use crate::net::{Ground, Kind, NetFiles, Network};
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BinaryHeap, HashMap, HashSet};
@@ -3859,7 +3859,7 @@ impl Engine {
         };
         let amount = match fields.iter().find(|(k, _)| *k == add).map(|(_, v)| v) {
             Some(Value::Int(n)) => *n as f64,
-            Some(Value::Float(f)) if f.is_finite() => *f,
+            Some(Value::Float(f)) => f.get(),
             _ => return,
         };
         if by.is_some_and(|b| b != self.nodes[node].display) {
@@ -3871,7 +3871,10 @@ impl Engine {
             Some(&ent) => ground.effective(ent, t) + amount,
             None => amount,
         };
-        ground.places.insert(place.clone(), (value, t));
+        // Finite inputs can still overflow when aged and added. Such a write
+        // deposits nothing (4.5), leaving the last finite value untouched.
+        let Some(value) = FiniteFloat::new(value) else { return };
+        ground.places.insert(place.clone(), (value.get(), t));
         let ev = Obj::new()
             .str("type", "ground")
             .int("t", t)

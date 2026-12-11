@@ -829,7 +829,7 @@ fn ground_number(v: &Value, key: &str, probe: Span, scan: &Scan, out: &mut Vec<D
     match v.get(key) {
         None => None,
         Some(Value::Int(i)) => Some(*i as f64),
-        Some(Value::Float(f)) => Some(*f),
+        Some(Value::Float(f)) => Some(f.get()),
         Some(_) => {
             push(probe, scan, key, &format!("ground: {} is a number", key), out);
             None
@@ -1316,7 +1316,7 @@ fn neuron(nv: &Value, i: usize, dir: Option<&Path>, scan: &Scan, span: Span, out
                 .iter()
                 .filter_map(|x| match x {
                     Value::Int(n) => Some(*n as f64),
-                    Value::Float(f) => Some(*f),
+                    Value::Float(f) => Some(f.get()),
                     _ => None,
                 })
                 .filter(|f| f.is_finite() && f.abs() <= 1_000_000.0)

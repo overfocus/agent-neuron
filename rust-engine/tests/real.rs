@@ -906,6 +906,97 @@ fn deep_process_output_is_junk_without_aborting() {
 }
 
 #[test]
+fn overflowing_input_is_refused_before_a_program_or_output() {
+    let temp = Temp::new("overflow-input");
+    let net = temp.write("network.json", &network("", &[("a", "\"run\"", "[\"/bin/cat\"]", "")]));
+    let inputs = inputs_file(&temp, &[("0", "src", "1e400")]);
+    let out = run_cli(
+        &temp,
+        &net,
+        &inputs,
+        &["--trace", "trace.json", "--stream", "stream.jsonl", "--result", "result.json"],
+    );
+    assert_eq!(out.status.code(), Some(1));
+    let error = stderr(&out);
+    assert!(
+        error.contains("line 1: not JSON") && error.contains("1e400") && error.contains("finite"),
+        "{error}"
+    );
+    for path in ["trace.json", "result.json"] {
+        assert!(!temp.path(path).exists(), "a refused run writes no {path}");
+    }
+    assert_eq!(std::fs::read_to_string(temp.path("stream.jsonl")).expect("stream"), "");
+}
+
+#[test]
+fn overflowing_ground_configuration_is_refused() {
+    let temp = Temp::new("overflow-ground-config");
+    let net = temp.write(
+        "network.json",
+        &network("\"ground\": {\"evaporate\": 1e400}", &[("a", "\"run\"", "[\"/bin/cat\"]", "")]),
+    );
+    let inputs = inputs_file(&temp, &[("0", "src", "1")]);
+    let out = run_cli(&temp, &net, &inputs, &[]);
+    assert_eq!(out.status.code(), Some(1));
+    let error = stderr(&out);
+    assert!(
+        error.contains("not JSON") && error.contains("1e400") && error.contains("finite"),
+        "{error}"
+    );
+}
+
+#[test]
+fn overflowing_program_output_is_junk_and_every_artifact_is_json() {
+    let temp = Temp::new("overflow-output");
+    let net = temp.write(
+        "network.json",
+        &network("", &[("a", "\"run\"", "[\"/bin/sh\", \"-c\", \"printf 1e400\"]", "")]),
+    );
+    let inputs = inputs_file(&temp, &[("0", "src", "null")]);
+    let out = run_cli(
+        &temp,
+        &net,
+        &inputs,
+        &["--trace", "trace.json", "--stream", "stream.jsonl", "--result", "result.json"],
+    );
+    assert_eq!(out.status.code(), Some(3), "{}", stderr(&out));
+    let trace = std::fs::read_to_string(temp.path("trace.json")).expect("trace");
+    let stream = std::fs::read_to_string(temp.path("stream.jsonl")).expect("stream");
+    let result = std::fs::read_to_string(temp.path("result.json")).expect("result");
+    rust_engine::json::parse(&trace).expect("the trace is JSON");
+    for line in stream.lines() {
+        rust_engine::json::parse(line).expect("each stream line is JSON");
+    }
+    let result = rust_engine::json::parse(&result).expect("the result is JSON");
+    assert_eq!(result.get("ok"), Some(&rust_engine::json::Value::Bool(false)));
+    assert!(trace.contains("\"code\":\"junk\"") && trace.contains("1e400"), "{trace}");
+}
+
+#[test]
+fn the_largest_finite_float_still_round_trips_through_a_program() {
+    let temp = Temp::new("finite-boundary");
+    let net = temp.write("network.json", &network("", &[("a", "\"run\"", "[\"/bin/cat\"]", "")]));
+    let inputs = inputs_file(&temp, &[("0", "src", "1.7976931348623157e308")]);
+    let out = run_cli(
+        &temp,
+        &net,
+        &inputs,
+        &["--trace", "trace.json", "--stream", "stream.jsonl", "--result", "result.json"],
+    );
+    assert!(out.status.success(), "{}", stderr(&out));
+    let answer = rust_engine::json::parse(stdout(&out).trim()).expect("the answer is JSON");
+    let boundary = rust_engine::json::parse("1.7976931348623157e308").expect("the boundary is finite");
+    assert_eq!(answer, boundary);
+    for path in ["trace.json", "result.json"] {
+        let text = std::fs::read_to_string(temp.path(path)).expect(path);
+        rust_engine::json::parse(&text).unwrap_or_else(|error| panic!("{path}: {error}"));
+    }
+    for line in std::fs::read_to_string(temp.path("stream.jsonl")).expect("stream").lines() {
+        rust_engine::json::parse(line).expect("each stream line is JSON");
+    }
+}
+
+#[test]
 fn run_resolves_a_file_named_bare_against_the_callers_cwd() {
     // The declaring file's directory is the working directory of its neurons
     // (2.4); a file named bare (no directory in the argument) sits in the

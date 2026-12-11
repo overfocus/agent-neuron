@@ -37,7 +37,8 @@ of my own, written into a scratch directory outside the repository.
   accepted; one container deeper returns a parse error at that container's byte
   offset. The limit covers network and side files, inputs, process and HTTP
   output, MCP and peer wire input, so deeply nested JSON cannot abort the engine
-  with a stack overflow.
+  with a stack overflow. Numbers outside the finite `f64` range are parse errors;
+  underflow to zero is accepted, and finite values always write as valid JSON.
 
 ## M1 — the process layer
 
