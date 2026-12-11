@@ -14,7 +14,7 @@ pub const LIVE: &str = "-";
 /// The live-stream sink of a run (9.1): each event, in order; never holds the
 /// run up. `Send`: an MCP job runs the engine in its own thread, so the sink
 /// it gives the engine crosses that thread's boundary.
-pub type StreamSink = Box<dyn FnMut(&Value) + Send>;
+pub type StreamSink = Box<dyn FnMut(Value) + Send>;
 
 /// One finished run: the answers of the neurons with no outgoing links in
 /// their printed form (4.4), the events, and the network's tree (the declared
@@ -171,9 +171,9 @@ pub fn run_with_stream(file: &str, opts: &RunOpts, sink: Option<StreamSink>) -> 
         (None, sink) => sink,
         (Some(tally), mut sink) => {
             let tally = tally.clone();
-            Some(Box::new(move |ev: &Value| {
+            Some(Box::new(move |ev: Value| {
                 if let Ok(mut t) = tally.lock() {
-                    t.see(ev);
+                    t.see(&ev);
                 }
                 if let Some(s) = &mut sink {
                     s(ev);
