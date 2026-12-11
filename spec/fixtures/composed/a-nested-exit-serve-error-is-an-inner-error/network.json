@@ -1,0 +1,12 @@
+{
+  "version": 0,
+  "name": "a-nested-exit-serve-error-is-an-inner-error",
+  "description": "A nested exit serve error keeps its inner classification.",
+  "neurons": [
+    {"id": "s", "source": true},
+    {"id": "box", "network": "middle.network.json", "timeout": 300}
+  ],
+  "links": [
+    {"from": "s", "to": "box"}
+  ]
+}

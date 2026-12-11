@@ -1,0 +1,16 @@
+{
+  "fixture": 0,
+  "description": "The exit serve call is itself an effect that has started. Its error reply settles the composed effect neuron immediately as unknown, code inner, not as a timeout.",
+  "finished": true,
+  "inputs": [
+    {"at":0,"source":"s","payload":1}
+  ],
+  "script": {
+    "box/x": {"calls":[{"after":10,"reply":{"error":"secret effect exit failure"}}]}
+  },
+  "expect": [
+    {"type":"signal","t":0,"id":"#1","from":"s","to":["box"],"trace":"#1","hops":0,"payload":{"type":"json","data":1}},
+    {"type":"unknown","t":10,"id":"#1","from":"s","to":["box"],"trace":"#1","hops":0,"neuron":"box","message":"no answer: an inner neuron failed","code":"inner","payload":{"type":"json","data":1}},
+    {"type":"finished","t":10,"trace":"#1","status":"done"}
+  ]
+}

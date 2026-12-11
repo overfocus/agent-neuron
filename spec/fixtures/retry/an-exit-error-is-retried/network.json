@@ -1,0 +1,12 @@
+{
+  "version": 0,
+  "name": "an-exit-error-is-retried",
+  "description": "The exit neuron's retry reaches an answer.",
+  "neurons": [
+    {"id": "s", "source": true},
+    {"id": "box", "network": "inner.network.json", "timeout": 300}
+  ],
+  "links": [
+    {"from": "s", "to": "box"}
+  ]
+}

@@ -1,0 +1,10 @@
+{
+  "version": 0,
+  "description": "The middle boundary is another composed neuron.",
+  "neurons": [
+    {"id": "inner", "network": "inner.network.json", "timeout": 200}
+  ],
+  "links": [],
+  "entry": "inner",
+  "exit": "inner"
+}

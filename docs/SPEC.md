@@ -400,7 +400,9 @@ Per call:
 3. If the inner network has nothing running, queued or held for the call and
    `exit` has not replied, the composed neuron is quiet; if an inner neuron
    failed meanwhile, it is an error, code `inner`, or an `unknown` with that code
-   when an effect inside had started (11.5).
+   when an effect inside had started (11.5). An error at `exit` is not step 2's
+   reply: the exit neuron's own retry rules apply, and when no attempt or other
+   inner work remains the failure settles the composed call under this step at once.
 4. Calls are isolated: staleness inside an instance is scoped to one call, so
    one call can never cut another. A call is cut only when its outer work goes
    stale or times out; then all its inner work is cancelled, recursively. Staleness

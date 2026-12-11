@@ -1,0 +1,12 @@
+{
+  "version": 0,
+  "name": "exit-serve-error-is-an-inner-error",
+  "description": "An exit serve error settles as inner immediately.",
+  "neurons": [
+    {"id": "s", "source": true},
+    {"id": "box", "network": "inner.network.json", "timeout": 300}
+  ],
+  "links": [
+    {"from": "s", "to": "box"}
+  ]
+}

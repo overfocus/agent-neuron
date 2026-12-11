@@ -1,0 +1,12 @@
+{
+  "version": 0,
+  "name": "an-exit-serve-error-after-an-effect-started-is-unknown",
+  "description": "An effect exit serve error is unknown with code inner.",
+  "neurons": [
+    {"id": "s", "source": true},
+    {"id": "box", "network": "inner.network.json", "effect": true, "timeout": 300}
+  ],
+  "links": [
+    {"from": "s", "to": "box"}
+  ]
+}
