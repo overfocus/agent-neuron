@@ -2008,6 +2008,7 @@ impl Engine {
                     }
                 }
                 let re = self.works[work].re;
+                self.send_cancel_line(node, re);
                 // The deadline carries the process generation: a slot
                 // deadline is a decision about ONE call on ONE process (the
                 // process it began on), never about the neuron's next one
