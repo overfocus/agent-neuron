@@ -518,10 +518,14 @@ yet is granted as written under its resolved parent, so a program may create the
 lists, and accept connections only on an `address:port` its `listen` lists. An engine MAY hold a
 named host through a proxy it runs for that neuron: the program can then reach that proxy and no
 other address, the proxy opens a way out only to what the neuron lists, and the program is told
-where it is in `HTTP_PROXY` and `HTTPS_PROXY` (and their lower-case forms). A program that does not
-use the proxy then reaches no named host, and that conforms: the rule is that nothing unlisted is
-reached, not that everything listed is reachable by every program. One neuron MUST NOT be able to
-use what another neuron's `may` grants.
+where it is in `HTTP_PROXY` and `HTTPS_PROXY` (and their lower-case forms). The proxy URL carries a
+fresh, unpredictable per-neuron credential. The proxy MUST authenticate it before opening an
+upstream connection, MUST NOT forward it to the upstream host, and MUST NOT add it to traces or
+refusal messages. Learning another proxy's address, or having a direct loopback grant for its port,
+does not grant its credential or its named hosts. A program that does not use the proxy then reaches
+no named host, and that conforms: the rule is that nothing unlisted is reached, not that everything
+listed is reachable by every program. One neuron MUST NOT be able to use what another neuron's `may`
+grants.
 
 **Nothing is reported.** A confined program that tries what it may not is refused by the platform
 as it would be by any permission, and what follows is the program's own outcome (an `exit` error,
