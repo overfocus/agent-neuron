@@ -9,7 +9,7 @@
 
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 
 use crate::host;
@@ -18,6 +18,10 @@ use crate::host;
 /// mount time, before the first file exists, and one slow server must not hang
 /// a run for ever.
 const READY: Duration = Duration::from_secs(10);
+
+/// Each teardown phase is bounded: the first wait, the SIGTERM grace and the
+/// last SIGKILL reap each get two seconds, for each engine-owned helper.
+const HELPER_GRACE: Duration = Duration::from_secs(2);
 
 pub struct Mount {
     dir: PathBuf,
@@ -58,13 +62,11 @@ pub fn start(uris: &[String], mounter: &Path, root: Option<&Path>) -> Result<Vec
     for (uri, dir) in uris.iter().zip(dirs) {
         if let Some(parent) = dir.parent() {
             if let Err(e) = std::fs::create_dir_all(parent) {
-                teardown(mounts);
-                return Err(format!("the mount directory {} could not be created ({e})", dir.display()));
+                return start_failed(mounts, format!("the mount directory {} could not be created ({e})", dir.display()));
             }
         }
         if let Err(e) = std::fs::create_dir(&dir) {
-            teardown(mounts);
-            return Err(format!("the mount directory {} could not be created ({e})", dir.display()));
+            return start_failed(mounts, format!("the mount directory {} could not be created ({e})", dir.display()));
         }
         let spawned = Command::new(mounter)
             .arg("mount")
@@ -78,20 +80,21 @@ pub fn start(uris: &[String], mounter: &Path, root: Option<&Path>) -> Result<Vec
         let child = match spawned {
             Ok(child) => child,
             Err(e) => {
-                let _ = std::fs::remove_dir(&dir);
-                teardown(mounts);
-                return Err(format!(
+                let mut why = format!(
                     "{} could not start ({e}); a mount needs mcpfs-fusefs on this host (--mcpfs names it)",
                     mounter.display()
-                ));
+                );
+                if let Err(e) = std::fs::remove_dir(&dir) {
+                    why.push_str(&format!("; the fresh mount directory {} could not be removed ({e})", dir.display()));
+                }
+                return start_failed(mounts, why);
             }
         };
         host::register_group(child.id() as i32);
         let mut mount = Mount { dir, child };
         if let Err(why) = wait_ready(&mut mount) {
-            teardown(vec![mount]);
-            teardown(mounts);
-            return Err(why);
+            mounts.push(mount);
+            return start_failed(mounts, why);
         }
         mounts.push(mount);
     }
@@ -124,24 +127,118 @@ fn wait_ready(mount: &mut Mount) -> Result<(), String> {
     }
 }
 
-/// Unmount, stop the mounter, remove the engine-created directory: on the run's
-/// normal end and on its failure. A caller-supplied parent is never removed.
-/// A signal kills the mounter through the group registry; the directory is then
-/// left for the system's temp cleanup.
-pub fn teardown(mounts: Vec<Mount>) {
+fn start_failed(mounts: Vec<Mount>, why: String) -> Result<Vec<Mount>, String> {
+    match teardown(mounts) {
+        Ok(()) => Err(why),
+        Err(cleanup) => Err(format!("{why}; mount cleanup failed: {cleanup}")),
+    }
+}
+
+/// Wait until the direct child is reaped and its whole process group is gone.
+/// A leader can exit while leaving a helper behind, so either fact alone is not
+/// enough to call teardown complete.
+fn wait_stopped(child: &mut Child, gid: i32, status: &mut Option<ExitStatus>, grace: Duration) -> std::io::Result<bool> {
+    let deadline = Instant::now() + grace;
+    loop {
+        if status.is_none() {
+            *status = child.try_wait()?;
+        }
+        if status.is_some() && !host::group_alive(gid) {
+            return Ok(true);
+        }
+        if Instant::now() >= deadline {
+            return Ok(false);
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// Stop one engine-owned helper without ever waiting unboundedly. `first` is
+/// the unmount command's working time; a mounter gets zero because its first
+/// termination step is SIGTERM once unmount has finished.
+fn stop_helper(child: &mut Child, gid: i32, name: &str, dir: &Path, first: Duration) -> Result<ExitStatus, String> {
+    let mut status = None;
+    if matches!(wait_stopped(child, gid, &mut status, first), Ok(true)) {
+        return Ok(status.expect("a stopped helper has a status"));
+    }
+    host::term_group(gid);
+    if matches!(wait_stopped(child, gid, &mut status, HELPER_GRACE), Ok(true)) {
+        return Ok(status.expect("a stopped helper has a status"));
+    }
+    host::kill_group(gid);
+    match wait_stopped(child, gid, &mut status, HELPER_GRACE) {
+        Ok(true) => Ok(status.expect("a stopped helper has a status")),
+        Ok(false) => Err(format!(
+            "{name} for {} was still live or unreaped {}s after SIGKILL; cleanup is incomplete",
+            dir.display(),
+            HELPER_GRACE.as_secs()
+        )),
+        Err(e) => Err(format!(
+            "{name} for {} could not be reaped after SIGKILL ({e}); cleanup is incomplete",
+            dir.display()
+        )),
+    }
+}
+
+/// Unmount, terminate and reap every engine-owned helper, then remove only the
+/// fresh mount directory. Cleanup continues after an error so one broken mount
+/// cannot leave the others running. A caller-supplied parent is never removed.
+/// A signal also kills the mounter and any active unmount through the group
+/// registry; the directory is then left for the system's temp cleanup.
+pub fn teardown(mounts: Vec<Mount>) -> Result<(), String> {
+    let mut failures = Vec::new();
     for mut mount in mounts {
-        host::unregister_group(mount.child.id() as i32);
+        let mounter_gid = mount.child.id() as i32;
         // A real FUSE mount must be unmounted before its daemon dies, or the
-        // kernel keeps the mount point busy and the daemon lingers.
-        let _ = Command::new("fusermount3")
+        // kernel keeps the mount point busy and the daemon lingers. The
+        // unmount helper gets a group of its own so its children are bounded too.
+        let spawned = Command::new("fusermount3")
             .args(["-u", "--"])
             .arg(&mount.dir)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
-            .status();
-        host::kill_group(mount.child.id() as i32);
-        let _ = mount.child.wait();
-        let _ = std::fs::remove_dir_all(&mount.dir);
+            .process_group(0)
+            .spawn();
+        match spawned {
+            Ok(mut unmount) => {
+                let gid = unmount.id() as i32;
+                host::register_group(gid);
+                let stopped = stop_helper(&mut unmount, gid, "fusermount3", &mount.dir, HELPER_GRACE);
+                host::unregister_group(gid);
+                match stopped {
+                    Ok(status) if status.success() => {}
+                    Ok(status) => failures.push(format!(
+                        "fusermount3 for {} ended with {status}; unmount may be incomplete",
+                        mount.dir.display()
+                    )),
+                    Err(why) => failures.push(why),
+                }
+            }
+            // The stand-in lifecycle on a host without FUSE has nothing to
+            // unmount. Other spawn failures are real incomplete cleanup.
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => failures.push(format!(
+                "fusermount3 for {} could not start ({e}); cleanup is incomplete",
+                mount.dir.display()
+            )),
+        }
+        if let Err(why) = stop_helper(&mut mount.child, mounter_gid, "the mounter", &mount.dir, Duration::ZERO) {
+            failures.push(why);
+        }
+        host::unregister_group(mounter_gid);
+        if let Err(e) = std::fs::remove_dir_all(&mount.dir) {
+            if e.kind() != std::io::ErrorKind::NotFound {
+                failures.push(format!(
+                    "the fresh mount directory {} could not be removed ({e})",
+                    mount.dir.display()
+                ));
+            }
+        }
+    }
+    if failures.is_empty() {
+        Ok(())
+    } else {
+        Err(failures.join("; "))
     }
 }

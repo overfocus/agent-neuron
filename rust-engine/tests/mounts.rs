@@ -4,9 +4,14 @@
 // for, its tools/ joins every program's PATH, a neuron calls a mounted tool by
 // name, and the mount is torn down at the run's end.
 use rust_engine::json;
+use std::io::Read;
 use std::os::unix::fs::PermissionsExt;
+use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
+use std::process::{Child, Command, Output, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
 
 static COUNTER: AtomicUsize = AtomicUsize::new(0);
 
@@ -56,11 +61,16 @@ fn engine() -> &'static str {
 /// and waits to be killed. Executable, because the engine starts it.
 const FAKE_MOUNTER: &str = r#"#!/bin/sh
 dir="$2"
+printf '%s\n' "$$" > "$dir.mounter-pid"
 if [ "$3" = "demo://record" ]; then
   printf started > "$dir.started"
 fi
 if [ "$3" = "demo://fail" ]; then
   exit 1
+fi
+if [ "$3" = "demo://never-ready" ]; then
+  trap '' TERM INT
+  while :; do sleep 1; done
 fi
 stage="$dir.stage"
 mkdir -p "$stage/tools"
@@ -74,8 +84,182 @@ chmod +x "$stage/tools/hello"
 mv "$stage/tools" "$dir/tools"
 rmdir "$stage"
 trap 'exit 0' TERM INT
+if [ "$3" = "demo://ignore-term" ]; then
+  trap 'printf received > "$dir.term"' TERM
+fi
 while :; do sleep 1; done
 "#;
+
+const FAKE_UNMOUNT: &str = r#"#!/bin/sh
+printf '%s\n' "$$" > "$3.unmount-pid"
+if [ "$FAKE_UNMOUNT" = "hang" ]; then
+  trap '' TERM INT
+  while :; do sleep 1; done
+fi
+exit 0
+"#;
+
+extern "C" {
+    fn kill(pid: i32, sig: i32) -> i32;
+}
+
+fn signal_group(gid: u32, signal: i32) {
+    unsafe {
+        kill(-(gid as i32), signal);
+    }
+}
+
+fn assert_group_gone(path: String) {
+    let pid: u32 = std::fs::read_to_string(&path)
+        .unwrap_or_else(|e| panic!("read {path}: {e}"))
+        .trim()
+        .parse()
+        .expect("a helper pid");
+    let deadline = Instant::now() + Duration::from_secs(1);
+    while unsafe { kill(-(pid as i32), 0) } == 0 && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_ne!(unsafe { kill(-(pid as i32), 0) }, 0, "process group {pid} is still live");
+}
+
+/// Held by the test, not just by the watchdog: an early assertion failure must
+/// still kill every helper group whose pid a stand-in recorded.
+struct HelperCleanup {
+    mount_root: String,
+}
+
+impl HelperCleanup {
+    fn kill_recorded(&self) {
+        for suffix in ["mounter-pid", "unmount-pid"] {
+            let path = format!("{}.{suffix}", self.mount_root);
+            if let Ok(pid) = std::fs::read_to_string(path) {
+                if let Ok(pid) = pid.trim().parse() {
+                    signal_group(pid, 9);
+                }
+            }
+        }
+    }
+}
+
+impl Drop for HelperCleanup {
+    fn drop(&mut self) {
+        self.kill_recorded();
+    }
+}
+
+enum Pipe {
+    Stdout,
+    Stderr,
+}
+
+/// Reader threads prevent a child blocked on a full pipe from defeating the
+/// watchdog. They are deliberately detached: a bounded recv below decides when
+/// the test gives up, and HelperCleanup then makes the blocked readers finish.
+fn read_pipe<R: Read + Send + 'static>(mut pipe: R, which: Pipe, tx: mpsc::Sender<(Pipe, Vec<u8>)>) {
+    std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        let _ = pipe.read_to_end(&mut bytes);
+        let _ = tx.send((which, bytes));
+    });
+}
+
+fn drain_pipes(rx: &mpsc::Receiver<(Pipe, Vec<u8>)>, limit: Duration) -> (Vec<u8>, Vec<u8>, bool) {
+    let deadline = Instant::now() + limit;
+    let mut stdout = None;
+    let mut stderr = None;
+    for _ in 0..2 {
+        let left = deadline.saturating_duration_since(Instant::now());
+        match rx.recv_timeout(left) {
+            Ok((Pipe::Stdout, bytes)) => stdout = Some(bytes),
+            Ok((Pipe::Stderr, bytes)) => stderr = Some(bytes),
+            Err(_) => break,
+        }
+    }
+    let complete = stdout.is_some() && stderr.is_some();
+    (stdout.unwrap_or_default(), stderr.unwrap_or_default(), complete)
+}
+
+/// A failing engine must not leave this test's own helpers behind or hold the
+/// test open through an inherited output pipe. Every wait, including the
+/// post-watchdog reap and output drain, has a deadline.
+fn output_with_deadline(mut command: Command, mount_root: &str, limit: Duration) -> (Output, HelperCleanup) {
+    command.stdout(Stdio::piped()).stderr(Stdio::piped()).process_group(0);
+    let mut child: Child = command.spawn().expect("the engine starts");
+    let helpers = HelperCleanup {
+        mount_root: mount_root.to_string(),
+    };
+    let engine_gid = child.id();
+    let (tx, rx) = mpsc::channel();
+    read_pipe(child.stdout.take().expect("engine stdout"), Pipe::Stdout, tx.clone());
+    read_pipe(child.stderr.take().expect("engine stderr"), Pipe::Stderr, tx);
+    let deadline = Instant::now() + limit;
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                let (stdout, stderr, drained) = drain_pipes(&rx, Duration::from_secs(2));
+                if !drained {
+                    panic!("the engine exited but a helper held stdout or stderr open for 2s");
+                }
+                return (Output { status, stdout, stderr }, helpers);
+            }
+            Ok(None) => {}
+            Err(e) => {
+                signal_group(engine_gid, 9);
+                let _ = child.kill();
+                helpers.kill_recorded();
+                panic!("poll the engine: {e}");
+            }
+        }
+        if Instant::now() >= deadline {
+            signal_group(engine_gid, 9);
+            let _ = child.kill();
+            helpers.kill_recorded();
+            let reap_deadline = Instant::now() + Duration::from_secs(2);
+            let reaped = loop {
+                match child.try_wait() {
+                    Ok(Some(_)) => break true,
+                    Ok(None) if Instant::now() < reap_deadline => std::thread::sleep(Duration::from_millis(20)),
+                    Ok(None) => break false,
+                    Err(_) => break false,
+                }
+            };
+            let (stdout, stderr, drained) = drain_pipes(&rx, Duration::from_secs(2));
+            panic!(
+                "the engine did not return within {}s (reaped: {reaped}, output drained: {drained})\nstdout: {}\nstderr: {}",
+                limit.as_secs(),
+                String::from_utf8_lossy(&stdout),
+                String::from_utf8_lossy(&stderr)
+            );
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+fn path_with_fake_unmount(temp: &Temp) -> String {
+    temp.executable("fusermount3", FAKE_UNMOUNT);
+    format!("{}:{}", temp.dir.display(), std::env::var("PATH").expect("PATH"))
+}
+
+fn run_with_fake_unmount(temp: &Temp, mounter: &str, mount_root: &str, uri: &str, mode: &str, limit: Duration) -> (Output, HelperCleanup) {
+    let net = temp.write("net.json", &network());
+    let inputs = temp.write("inputs.jsonl", &inputs());
+    let mut command = Command::new(engine());
+    command.args([
+        "run",
+        &net,
+        "--inputs",
+        &inputs,
+        "--mcpfs",
+        mounter,
+        "--mount-root",
+        mount_root,
+        "--mount",
+        uri,
+    ]);
+    let path = path_with_fake_unmount(temp);
+    command.env("PATH", path).env("FAKE_UNMOUNT", mode);
+    output_with_deadline(command, mount_root, limit)
+}
 
 fn network() -> String {
     r#"{
@@ -102,6 +286,7 @@ fn a_mounted_tool_is_a_command_on_path() {
     let net = temp.write("net.json", &network());
     let inputs = temp.write("inputs.jsonl", &inputs());
     let mount_root = temp.path("mount");
+    let path = path_with_fake_unmount(&temp);
 
     let out = std::process::Command::new(engine())
         .args([
@@ -118,6 +303,8 @@ fn a_mounted_tool_is_a_command_on_path() {
             "--trace",
             &temp.path("trace.json"),
         ])
+        .env("PATH", path)
+        .env("FAKE_UNMOUNT", "exit")
         .output()
         .expect("the run starts");
     let stderr = String::from_utf8_lossy(&out.stderr);
@@ -144,10 +331,86 @@ fn a_mounted_tool_is_a_command_on_path() {
     assert!(parsed.get("links").is_some());
 }
 
+#[test]
+fn a_stuck_unmount_is_killed_reaped_and_reported_without_touching_the_callers_parent() {
+    let temp = Temp::new("stuck-unmount");
+    let mounter = temp.executable("fake-mcpfs.sh", FAKE_MOUNTER);
+    let mount_root = temp.path("caller/mount");
+    std::fs::create_dir(temp.path("caller")).expect("caller parent");
+    let keep = temp.write("caller/keep.txt", "keep");
+
+    let (out, _helpers) = run_with_fake_unmount(&temp, &mounter, &mount_root, "demo://server", "hang", Duration::from_secs(10));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "stdout: {}\nstderr: {stderr}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    assert!(
+        stderr.contains("mount cleanup failed") && stderr.contains("fusermount3"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("SIGKILL") && stderr.contains("unmount may be incomplete"),
+        "{stderr}"
+    );
+    assert_eq!(std::fs::read_to_string(keep).expect("the caller's file survives"), "keep");
+    assert_group_gone(format!("{mount_root}.unmount-pid"));
+    assert_group_gone(format!("{mount_root}.mounter-pid"));
+}
+
+#[test]
+fn a_mounter_that_ignores_term_is_killed_and_reaped_but_a_complete_cleanup_still_succeeds() {
+    let temp = Temp::new("stubborn-mounter");
+    let mounter = temp.executable("fake-mcpfs.sh", FAKE_MOUNTER);
+    let mount_root = temp.path("mount");
+
+    let (out, _helpers) = run_with_fake_unmount(&temp, &mounter, &mount_root, "demo://ignore-term", "exit", Duration::from_secs(10));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        out.status.success(),
+        "stdout: {}\nstderr: {stderr}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    assert_eq!(
+        std::fs::read_to_string(format!("{mount_root}.term")).expect("SIGTERM was attempted before SIGKILL"),
+        "received"
+    );
+    assert_group_gone(format!("{mount_root}.unmount-pid"));
+    assert_group_gone(format!("{mount_root}.mounter-pid"));
+    assert!(!std::path::Path::new(&mount_root).exists(), "the fresh mount root was removed");
+}
+
+#[test]
+fn a_ready_timeout_stops_its_helpers_and_preserves_the_callers_parent() {
+    let temp = Temp::new("ready-timeout");
+    let mounter = temp.executable("fake-mcpfs.sh", FAKE_MOUNTER);
+    let mount_root = temp.path("caller/mount");
+    std::fs::create_dir(temp.path("caller")).expect("caller parent");
+    let keep = temp.write("caller/keep.txt", "keep");
+
+    let (out, _helpers) = run_with_fake_unmount(&temp, &mounter, &mount_root, "demo://never-ready", "exit", Duration::from_secs(18));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "stdout: {}\nstderr: {stderr}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    assert!(stderr.contains("did not appear within 10s"), "{stderr}");
+    assert!(!stderr.contains("mount cleanup failed"), "{stderr}");
+    assert_eq!(std::fs::read_to_string(keep).expect("the caller's file survives"), "keep");
+    assert_group_gone(format!("{mount_root}.unmount-pid"));
+    assert_group_gone(format!("{mount_root}.mounter-pid"));
+}
+
 fn run_with_mounts(temp: &Temp, mounter: &str, mount_root: &str, uris: &[&str], extra: &[&str]) -> std::process::Output {
     let net = temp.write("net.json", &network());
     let inputs = temp.write("inputs.jsonl", &inputs());
     let mut command = std::process::Command::new(engine());
+    let path = path_with_fake_unmount(temp);
+    command.env("PATH", path).env("FAKE_UNMOUNT", "exit");
     command.args(["run", &net, "--inputs", &inputs, "--mcpfs", mounter, "--mount-root", mount_root]);
     for uri in uris {
         command.args(["--mount", uri]);
@@ -242,6 +505,8 @@ fn a_later_mount_failure_removes_only_the_fresh_mount_children() {
         !std::path::Path::new(&temp.path("mount/mcp-1")).exists(),
         "mcp-1 outlived the failure"
     );
+    assert_group_gone(temp.path("mount/mcp-0.mounter-pid"));
+    assert_group_gone(temp.path("mount/mcp-1.mounter-pid"));
 }
 
 #[test]
@@ -266,6 +531,8 @@ fn a_failure_after_successful_mounts_removes_only_the_fresh_children() {
         !std::path::Path::new(&temp.path("mount/mcp-1")).exists(),
         "mcp-1 outlived the failure"
     );
+    assert_group_gone(temp.path("mount/mcp-0.mounter-pid"));
+    assert_group_gone(temp.path("mount/mcp-1.mounter-pid"));
 }
 
 #[test]

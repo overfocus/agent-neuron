@@ -121,6 +121,13 @@ fn conform(args: &[String]) {
     std::process::exit(exit);
 }
 
+fn teardown_mounts(mounts: Vec<mounts::Mount>) {
+    if let Err(why) = mounts::teardown(mounts) {
+        eprintln!("mount cleanup failed: {why}");
+        std::process::exit(1);
+    }
+}
+
 fn run(args: &[String]) {
     let flags = parse_flags(args);
     if flags.free.len() != 1 {
@@ -260,7 +267,7 @@ fn run(args: &[String]) {
                 let record = if stream_path.is_some() { Some(&written) } else { None };
                 if let Err(why) = run::write_trace_checked(out, &result.events, &result.network, record) {
                     eprintln!("{}", why);
-                    mounts::teardown(std::mem::take(&mut mounts));
+                    teardown_mounts(std::mem::take(&mut mounts));
                     std::process::exit(1);
                 }
             }
@@ -284,16 +291,16 @@ fn run(args: &[String]) {
                     std::process::exit(1);
                 }
                 if !ok {
-                    mounts::teardown(std::mem::take(&mut mounts));
+                    teardown_mounts(std::mem::take(&mut mounts));
                     std::process::exit(3);
                 }
             }
         }
         Err(why) => {
             eprintln!("{}", why);
-            mounts::teardown(mounts);
+            teardown_mounts(mounts);
             std::process::exit(1);
         }
     }
-    mounts::teardown(mounts);
+    teardown_mounts(mounts);
 }

@@ -92,3 +92,11 @@ do today.
    refused before the mounter starts. With several, the root may already exist
    as a parent, but each `mcp-N` must be fresh; teardown removes only those fresh
    children and leaves the parent and its unrelated contents alone.
+4. Teardown is bounded for each engine-owned helper, including each `fusermount3`:
+   an initial wait of at most 2 seconds (zero for the mounter, which gets SIGTERM
+   as soon as unmount finishes), then 2 seconds after SIGTERM, then 2 seconds
+   after SIGKILL to reap the child and see its process group disappear. A helper
+   stopped and reaped by escalation is cleaned up; one still live or unreaped is
+   reported as `mount cleanup failed` and the run exits 1 rather than hanging or
+   claiming success. A failed unmount is also reported. On a non-FUSE host running
+   the stand-in lifecycle, an absent `fusermount3` remains a no-op.
