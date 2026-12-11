@@ -3644,8 +3644,13 @@ impl Engine {
             other => other,
         };
         if let Some(cw) = self.exit_owner_of(work) {
-            self.composed_exit_replied(work, cw, outcome);
-            return;
+            // An error is not 2.6 step 2's reply. Let the ordinary failure path
+            // report it and arrange the exit neuron's own retry; the composed
+            // call settles under step 3 when no inner work remains.
+            if !matches!(&outcome, Outcome::Fail { .. }) {
+                self.composed_exit_replied(work, cw, outcome);
+                return;
+            }
         }
         let node = self.works[work].node;
         let sig = self.works[work].sig;
@@ -5571,29 +5576,38 @@ impl Engine {
     /// After each wake-up: does some composed call now have an inside with
     /// nothing running, queued or held and no reply from `exit`? (2.6 step 3)
     fn wake_composed_calls(&mut self) {
-        let calls: Vec<usize> = (self.low..self.works.len())
-            .map(|ix| (ix, &self.works[ix]))
-            .filter(|(_, w)| w.kind == WKind::Composed && w.open() && !w.exit_replied)
-            .map(|(ix, _)| ix)
-            .collect();
-        for cw in calls {
-            let Some(root) = self.works[cw].inner_root else { continue };
-            let inner_open = self.works[self.low..].iter().any(|w| w.trace == root && w.open())
-                || self.groups.iter().any(|((_, t), list)| *t == root && !list.is_empty());
-            if inner_open {
-                continue;
+        loop {
+            let calls: Vec<usize> = (self.low..self.works.len())
+                .map(|ix| (ix, &self.works[ix]))
+                .filter(|(_, w)| w.kind == WKind::Composed && w.open() && !w.exit_replied)
+                .map(|(ix, _)| ix)
+                .collect();
+            let mut settled = false;
+            for cw in calls {
+                let Some(root) = self.works[cw].inner_root else { continue };
+                let inner_open = self.works[self.low..].iter().any(|w| w.trace == root && w.open())
+                    || self.groups.iter().any(|((_, t), list)| *t == root && !list.is_empty());
+                if inner_open {
+                    continue;
+                }
+                self.works[cw].exit_replied = true;
+                if self.works[cw].fail_inner {
+                    self.call_replied(
+                        cw,
+                        Outcome::Fail {
+                            code: "inner",
+                            msg: "no answer: an inner neuron failed".to_string(),
+                        },
+                    );
+                } else {
+                    self.call_replied(cw, Outcome::Quiet);
+                }
+                // A nested boundary may have been the only open work of the
+                // next one. Scan again without reversing unrelated calls.
+                settled = true;
             }
-            self.works[cw].exit_replied = true;
-            if self.works[cw].fail_inner {
-                self.call_replied(
-                    cw,
-                    Outcome::Fail {
-                        code: "inner",
-                        msg: "no answer: an inner neuron failed".to_string(),
-                    },
-                );
-            } else {
-                self.call_replied(cw, Outcome::Quiet);
+            if !settled {
+                break;
             }
         }
     }

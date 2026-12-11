@@ -1,0 +1,10 @@
+{
+  "version": 0,
+  "description": "The entry and exit are the same serve neuron.",
+  "neurons": [
+    {"id": "x", "serve": ["neuron-x"]}
+  ],
+  "links": [],
+  "entry": "x",
+  "exit": "x"
+}

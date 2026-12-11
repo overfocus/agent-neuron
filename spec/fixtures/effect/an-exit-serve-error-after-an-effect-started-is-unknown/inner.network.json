@@ -1,0 +1,10 @@
+{
+  "version": 0,
+  "description": "The entry and exit are one started effect serve call.",
+  "neurons": [
+    {"id": "x", "serve": ["neuron-x"], "effect": true}
+  ],
+  "links": [],
+  "entry": "x",
+  "exit": "x"
+}

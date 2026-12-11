@@ -1,0 +1,16 @@
+{
+  "fixture": 0,
+  "description": "The exit serve neuron's own retry runs after its first error. The second attempt answers, and that answer is the composed neuron's reply; neither failed attempt becomes an early inner failure.",
+  "finished": true,
+  "inputs": [
+    {"at":0,"source":"s","payload":1}
+  ],
+  "script": {
+    "box/x": {"calls":[{"after":10,"reply":{"error":"not yet"}},{"after":5,"reply":{"answer":"ok"}}]}
+  },
+  "expect": [
+    {"type":"signal","t":0,"id":"#1","from":"s","to":["box"],"trace":"#1","hops":0,"payload":{"type":"json","data":1}},
+    {"type":"answer","t":35,"id":"#2","from":"box","to":["s"],"trace":"#1","replyTo":"#1","hops":1,"payload":{"type":"text","text":"ok"}},
+    {"type":"finished","t":35,"trace":"#1","status":"done"}
+  ]
+}

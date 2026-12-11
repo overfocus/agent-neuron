@@ -1,0 +1,10 @@
+{
+  "version": 0,
+  "description": "The innermost entry and exit are one serve neuron.",
+  "neurons": [
+    {"id": "x", "serve": ["neuron-x"]}
+  ],
+  "links": [],
+  "entry": "x",
+  "exit": "x"
+}

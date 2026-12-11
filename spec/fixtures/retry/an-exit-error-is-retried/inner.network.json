@@ -1,0 +1,10 @@
+{
+  "version": 0,
+  "description": "The exit serve neuron retries its own error.",
+  "neurons": [
+    {"id": "x", "serve": ["neuron-x"], "retry": {"times": 1, "wait": 20}}
+  ],
+  "links": [],
+  "entry": "x",
+  "exit": "x"
+}
