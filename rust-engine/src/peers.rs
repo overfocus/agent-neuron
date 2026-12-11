@@ -993,7 +993,7 @@ pub fn main(args: &[String]) {
                 // this machine (decision 0020): what a live run's `--stream`
                 // writes. Fail-open, as a run's is (9.1).
                 let sink: Option<crate::run::StreamSink> = stream.as_ref().and_then(|path| match crate::trace::Stream::open(path) {
-                    Ok(mut s) => Some(Box::new(move |ev: &Value| s.emit(ev)) as crate::run::StreamSink),
+                    Ok(mut s) => Some(Box::new(move |ev: Value| s.emit(&ev)) as crate::run::StreamSink),
                     Err(why) => {
                         eprintln!("{}", why);
                         None

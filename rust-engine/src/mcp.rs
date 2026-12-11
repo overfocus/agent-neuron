@@ -1506,7 +1506,7 @@ fn run_route(spec: &RunSpec, live: Option<Live>, eng: &mut Engine, trace_out: Op
         let job = l.job;
         eng.set_stream(Box::new(move |ev| {
             let pushed = core.lock().map(|mut c| {
-                c.events.push(ev.clone());
+                c.events.push(ev);
             });
             if pushed.is_ok() {
                 let _ = notice.send(Notice { job, terminal: false });

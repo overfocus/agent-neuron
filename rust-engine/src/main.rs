@@ -217,15 +217,15 @@ fn run(args: &[String]) {
             Ok(mut s) => {
                 let keep = written.clone();
                 let keep_lines = trace_out.is_some();
-                sink = Some(Box::new(move |ev: &json::Value| {
+                sink = Some(Box::new(move |ev: json::Value| {
                     // Kept only for the trace's self-check; a run with no
                     // trace keeps none (a live run would grow without end).
                     if keep_lines {
                         if let Ok(mut w) = keep.lock() {
-                            w.push(json::write(ev));
+                            w.push(json::write(&ev));
                         }
                     }
-                    s.emit(ev);
+                    s.emit(&ev);
                 }));
             }
             Err(why) => {

@@ -970,7 +970,7 @@ impl Engine {
             return;
         }
         if let Some(stream) = &mut self.stream {
-            stream(&ev);
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| stream(ev.clone())));
         }
         self.observer_sees(&ev);
         self.event_count += 1;

@@ -150,8 +150,16 @@ enum RunFail {
 /// One scripted run: the engine with the fixture's inputs, script and observer
 /// (or no observer), the start-up phase, the run. A harness failure (a call no
 /// script entry matches) is carried out as the panic payload of the engine.
-fn one_run(fx: &Fixture, networks: &(Network, NetFiles), with_observer: bool, base: &Path) -> std::result::Result<RunOutcome, RunFail> {
+fn one_run(
+    fx: &Fixture,
+    networks: &(Network, NetFiles),
+    with_observer: bool,
+    base: &Path,
+) -> std::result::Result<(RunOutcome, Vec<Value>), RunFail> {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let captured = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let consumer_events = captured.clone();
+        let stream_fails = fx.stream_fails;
         let mut eng = Engine::new(
             fx.inputs.clone(),
             fx.script.clone(),
@@ -159,6 +167,17 @@ fn one_run(fx: &Fixture, networks: &(Network, NetFiles), with_observer: bool, ba
             fx.ping_every,
             if with_observer { fx.observer.clone() } else { Vec::new() },
         );
+        eng.set_stream(Box::new(move |mut ev: Value| {
+            let copy = ev.clone();
+            consumer_events.lock().unwrap_or_else(|p| p.into_inner()).push(copy);
+            match &mut ev {
+                Value::Obj(entries) => entries.push(("consumerMutated".into(), Value::Bool(true))),
+                _ => ev = Value::Str("consumerMutated".into()),
+            }
+            if stream_fails {
+                panic!("the conformance stream consumer fails on every event");
+            }
+        }));
         eng.plant(&networks.0, &networks.1, Some(&base.to_path_buf()))
             .map_err(RunFail::Refused)?;
         if let Some(why) = eng.start_serves_err() {
@@ -175,7 +194,8 @@ fn one_run(fx: &Fixture, networks: &(Network, NetFiles), with_observer: bool, ba
                 outcome.kept
             )));
         }
-        Ok(outcome)
+        let streamed = captured.lock().unwrap_or_else(|p| p.into_inner()).clone();
+        Ok((outcome, streamed))
     }))
     .map_err(|payload| {
         RunFail::Harness(
@@ -212,8 +232,8 @@ pub fn run_fixture(_root: &Path, found: &Discovered) -> std::result::Result<(), 
 
     // The run with the scripted observer (of CONFORMANCE 6), if it has one.
     let base = found.dir.clone();
-    let first = match one_run(&fx, &networks, true, &base) {
-        Ok(outcome) => outcome,
+    let (first, first_stream) = match one_run(&fx, &networks, true, &base) {
+        Ok(run) => run,
         Err(RunFail::Refused(why)) => {
             // A refusal passes exactly the fixtures that expect one (4.3).
             return if fx.refuses {
@@ -243,7 +263,7 @@ pub fn run_fixture(_root: &Path, found: &Discovered) -> std::result::Result<(), 
             diff: "the fixture expects a refusal, but the engine started the run".into(),
         });
     }
-    check_stream(&first.events, fx.stream_fails).map_err(|e| Result::Failed {
+    check_stream(&first.events, &first_stream).map_err(|e| Result::Failed {
         diff: format!("the live stream is not the run's events, in order: {}", e),
     })?;
     let mut actual = first.events.clone();
@@ -255,8 +275,8 @@ pub fn run_fixture(_root: &Path, found: &Discovered) -> std::result::Result<(), 
     // SPEC 8.5 / CONFORMANCE 6: the run without the observer (its rules
     // removed), when there is one, or the fixture pins two lists.
     if !fx.observer.is_empty() || fx.expect_without.is_some() {
-        let second = match one_run(&fx, &networks, false, &base) {
-            Ok(outcome) => outcome,
+        let (second, second_stream) = match one_run(&fx, &networks, false, &base) {
+            Ok(run) => run,
             Err(RunFail::Refused(why)) => {
                 return Err(Result::Failed {
                     diff: format!("the run without the observer was refused: {}", why),
@@ -268,7 +288,7 @@ pub fn run_fixture(_root: &Path, found: &Discovered) -> std::result::Result<(), 
                 });
             }
         };
-        check_stream(&second.events, fx.stream_fails).map_err(|e| Result::Failed {
+        check_stream(&second.events, &second_stream).map_err(|e| Result::Failed {
             diff: format!("the second run's live stream is not its events: {}", e),
         })?;
         // Which list belongs to which run (CONFORMANCE 6 rule 2): always
@@ -295,28 +315,15 @@ pub fn run_fixture(_root: &Path, found: &Discovered) -> std::result::Result<(), 
 
 // -- The live stream (SPEC 9.1, CONFORMANCE 3.6) ----------------------------
 
-/// The consumer keeps a copy of each event it is given, then alters the event
-/// it was given (so an engine that hands over its own events fails) and, when
-/// `streamFails`, throws — all swallowed: the stream fails open. The engine
-/// hands a fresh copy per event, so the alteration cannot reach the trace; the
-/// check is that the kept copies are the engine's events, event for event in
-/// the same order, notes and finished included.
-fn check_stream(events: &[Value], stream_fails: bool) -> std::result::Result<(), String> {
-    let mut copies: Vec<Value> = Vec::new();
-    for ev in events {
-        let copy = ev.clone();
-        // Alter the event the engine handed over; it is the runner's own copy.
-        let mut altered = copy.clone();
-        let _ = &mut altered;
-        if stream_fails {
-            // The consumer throws on every event; the engine must not notice.
-        }
-        copies.push(copy);
+/// The consumer in `one_run` keeps a copy of each owned event it is given,
+/// then alters the event and, when `streamFails`, panics. The engine swallows
+/// that panic and owns a separate trace event. Compare the independent copies
+/// event for event, in order, with notes and finished included.
+fn check_stream(events: &[Value], streamed: &[Value]) -> std::result::Result<(), String> {
+    if streamed.len() != events.len() {
+        return Err(format!("{} events, {}", streamed.len(), events.len()));
     }
-    if copies.len() != events.len() {
-        return Err(format!("{} events, {}", copies.len(), events.len()));
-    }
-    for (i, (a, b)) in copies.iter().zip(events.iter()).enumerate() {
+    for (i, (a, b)) in streamed.iter().zip(events.iter()).enumerate() {
         if !a.deep_eq(b) {
             return Err(format!(
                 "event {}: the copy {} differs from the engine's event {}",
@@ -570,4 +577,69 @@ pub fn run_for_debug(fx: &crate::fixture::Fixture, networks: &(Network, NetFiles
             .unwrap_or_else(|| "the engine panicked".to_string())
     })
     .and_then(|r| r)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn test_fixture(relative: &str) -> (Fixture, (Network, NetFiles), PathBuf) {
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../spec/fixtures").join(relative);
+        let fx = fixture::load(&dir.join("fixture.json").to_string_lossy()).expect("fixture loads");
+        let networks = load_networks(&dir, &fx).expect("network loads");
+        (fx, networks, dir)
+    }
+
+    #[test]
+    fn every_run_has_an_independent_live_stream() {
+        let (fx, networks, base) = test_fixture("budget/removing-an-observer-changes-nothing-before-its-injection");
+        for with_observer in [true, false] {
+            let (outcome, streamed) = one_run(&fx, &networks, with_observer, &base)
+                .unwrap_or_else(|_| panic!("the run succeeds with observer = {with_observer}"));
+            assert!(outcome.events.iter().any(|e| e.get("type").and_then(Value::as_str) == Some("note")));
+            assert!(outcome
+                .events
+                .iter()
+                .any(|e| e.get("type").and_then(Value::as_str) == Some("finished")));
+            assert!(outcome.events.iter().all(|e| !e.has("consumerMutated")));
+            assert!(streamed.iter().all(|e| !e.has("consumerMutated")));
+            check_stream(&outcome.events, &streamed).expect("the consumer sees the full trace once, in order");
+        }
+    }
+
+    #[test]
+    fn stream_comparator_rejects_dropped_reordered_extra_and_altered_events() {
+        let events = vec![
+            json::parse(r#"{"type":"signal","t":0}"#).expect("signal"),
+            json::parse(r#"{"type":"note","t":1}"#).expect("note"),
+            json::parse(r#"{"type":"finished","t":2}"#).expect("finished"),
+        ];
+        check_stream(&events, &events).expect("identical independent copies pass");
+
+        let dropped = events[..events.len() - 1].to_vec();
+        assert!(check_stream(&events, &dropped).is_err(), "a dropped event fails");
+
+        let mut reordered = events.clone();
+        reordered.swap(0, 1);
+        assert!(check_stream(&events, &reordered).is_err(), "reordered events fail");
+
+        let mut extra = events.clone();
+        extra.push(events[0].clone());
+        assert!(check_stream(&events, &extra).is_err(), "an extra event fails");
+
+        let mut altered = events.clone();
+        altered[1] = Value::Bool(false);
+        assert!(check_stream(&events, &altered).is_err(), "an altered event fails");
+    }
+
+    #[test]
+    fn stream_fails_panics_on_every_event_without_changing_the_run() {
+        let (fx, networks, base) = test_fixture("stream/a-failing-consumer-changes-nothing");
+        assert!(fx.stream_fails);
+        let (outcome, streamed) = one_run(&fx, &networks, true, &base).unwrap_or_else(|_| panic!("consumer panics stay out of the run"));
+        assert_eq!(outcome.refused, None);
+        assert_eq!(outcome.harness, None);
+        check_stream(&outcome.events, &streamed).expect("every event reaches the panicking consumer");
+        compare(&outcome.events, &fx.expect).expect("consumer panics leave the run events unchanged");
+    }
 }
