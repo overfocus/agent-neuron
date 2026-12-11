@@ -31,7 +31,7 @@
 use crate::engine::{Engine, GraphOut, HostedCall, HostedReq};
 use crate::host::{self, L0Out};
 use crate::json::{self, Obj, Value};
-use crate::net::{Kind, NetFile, Network};
+use crate::net::{Kind, NetFiles, Network};
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream, ToSocketAddrs};
@@ -143,7 +143,7 @@ struct ServeConn {
 /// neuron.
 pub struct Graph {
     net: Network,
-    files: HashMap<String, NetFile>,
+    files: NetFiles,
     base: PathBuf,
     /// The graph's own peers file, when the worker was given one.
     peers: Option<String>,

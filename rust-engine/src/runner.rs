@@ -9,7 +9,7 @@
 use crate::engine::{Engine, RunOutcome};
 use crate::fixture::{self, Fixture};
 use crate::json::{self, Value};
-use crate::net::{self, NetFile, Network};
+use crate::net::{self, NetFiles, Network};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -57,43 +57,62 @@ fn walk(base: &Path, dir: &Path, out: &mut Vec<Discovered>) -> std::io::Result<(
 
 /// The network file's tree: the file itself plus every composed file it
 /// names, each validated (the errors of SPEC 2.7 whose lack is a refusal),
-/// keyed by the string the declaring file wrote, each with its own directory
-/// (a neuron's `cwd` defaults to it, 2.4). Composed paths are relative to the
-/// file that declares the neuron.
-pub fn load_network_tree(path: &Path) -> std::result::Result<(Network, HashMap<String, NetFile>), Vec<String>> {
-    let root = net::load(&path.to_string_lossy(), false)?;
+/// keyed by resolved path, each with its own directory (a neuron's `cwd`
+/// defaults to it, 2.4). Composed paths are relative to the file that declares
+/// the neuron.
+pub fn load_network_tree(path: &Path) -> std::result::Result<(Network, NetFiles), Vec<String>> {
+    let root_key = net::normalized_path(path);
+    let root = net::load(&root_key.to_string_lossy(), false)?;
     let empty = PathBuf::from(".");
-    let base = path.parent().map(Path::to_path_buf).unwrap_or_else(|| empty.clone());
-    let mut files: HashMap<String, NetFile> = HashMap::new();
-    let mut queue: Vec<(PathBuf, String)> = composed_of(&root).into_iter().map(|p| (base.clone(), p)).collect();
-    while let Some((cur_base, declared)) = queue.first().cloned() {
+    let base = root_key.parent().map(Path::to_path_buf).unwrap_or_else(|| empty.clone());
+    let mut files = NetFiles::new();
+    // The ancestors make a repeated file harmless but a repeated ancestor a
+    // cycle. This stays iterative: a bad tree never reaches recursive planting.
+    let mut queue: Vec<(PathBuf, String, Vec<PathBuf>)> = composed_of(&root)
+        .into_iter()
+        .map(|p| (base.clone(), p, vec![root_key.clone()]))
+        .collect();
+    while let Some((cur_base, declared, ancestors)) = queue.first().cloned() {
         queue.remove(0);
-        let file_path = cur_base.join(&declared);
-        if files.contains_key(&declared) {
+        let key = net::composed_path(&cur_base, &declared);
+        if ancestors.contains(&key) {
+            let from = ancestors.last().unwrap_or(&root_key);
+            return Err(vec![format!(
+                "{}: composed file cycle: '{}' reaches '{}'",
+                from.to_string_lossy(),
+                from.to_string_lossy(),
+                declared
+            )]);
+        }
+        if files.contains_key(&key) {
             continue;
         }
+        let file_path = key.clone();
         let the_net = net::load(&file_path.to_string_lossy(), true)?;
         let the_dir = file_path.parent().map(Path::to_path_buf).unwrap_or_else(|| empty.clone());
+        let mut nested = ancestors;
+        nested.push(key.clone());
         for name in composed_of(&the_net) {
-            queue.push((the_dir.clone(), name));
+            queue.push((the_dir.clone(), name, nested.clone()));
         }
         files.insert(
-            declared,
-            NetFile {
+            key,
+            crate::net::NetFile {
                 net: the_net,
                 dir: the_dir,
             },
         );
     }
-    // The fold (SPEC 2.7, decision 0016): every composed neuron of the tree
-    // declares at least what its file's neurons may touch.
-    for net in std::iter::once(&root).chain(files.values().map(|f| &f.net)) {
-        for n in &net.nodes {
+    // The folds (SPEC 2.7): resolve each declaration from its own lexical
+    // directory, using exactly the identity planting will use.
+    for (dir, network) in std::iter::once((&base, &root)).chain(files.values().map(|f| (&f.dir, &f.net))) {
+        for n in &network.nodes {
             if let net::Kind::Network(rel) = &n.kind {
-                if let Some(why) = files.get(rel).and_then(|inner| net::may_fold_error(n, &inner.net)) {
+                let key = net::composed_path(dir, rel);
+                if let Some(why) = files.get(&key).and_then(|inner| net::may_fold_error(n, &inner.net)) {
                     return Err(vec![format!("{}: {}", path.to_string_lossy(), why)]);
                 }
-                if let Some(why) = files.get(rel).and_then(|inner| net::effect_fold_error(n, &inner.net)) {
+                if let Some(why) = files.get(&key).and_then(|inner| net::effect_fold_error(n, &inner.net)) {
                     return Err(vec![format!("{}: {}", path.to_string_lossy(), why)]);
                 }
             }
@@ -102,7 +121,7 @@ pub fn load_network_tree(path: &Path) -> std::result::Result<(Network, HashMap<S
     Ok((root, files))
 }
 
-fn load_networks(dir: &Path, fx: &Fixture) -> std::result::Result<(Network, HashMap<String, NetFile>), Vec<String>> {
+fn load_networks(dir: &Path, fx: &Fixture) -> std::result::Result<(Network, NetFiles), Vec<String>> {
     load_network_tree(&dir.join(&fx.network_path))
 }
 
@@ -131,12 +150,7 @@ enum RunFail {
 /// One scripted run: the engine with the fixture's inputs, script and observer
 /// (or no observer), the start-up phase, the run. A harness failure (a call no
 /// script entry matches) is carried out as the panic payload of the engine.
-fn one_run(
-    fx: &Fixture,
-    networks: &(Network, HashMap<String, NetFile>),
-    with_observer: bool,
-    base: &Path,
-) -> std::result::Result<RunOutcome, RunFail> {
+fn one_run(fx: &Fixture, networks: &(Network, NetFiles), with_observer: bool, base: &Path) -> std::result::Result<RunOutcome, RunFail> {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let mut eng = Engine::new(
             fx.inputs.clone(),
@@ -532,10 +546,7 @@ impl Engine {
 
 /// The runner's `one_run`, exposed for the scratch harness while debugging.
 #[doc(hidden)]
-pub fn run_for_debug(
-    fx: &crate::fixture::Fixture,
-    networks: &(Network, HashMap<String, NetFile>),
-) -> std::result::Result<RunOutcome, String> {
+pub fn run_for_debug(fx: &crate::fixture::Fixture, networks: &(Network, NetFiles)) -> std::result::Result<RunOutcome, String> {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let mut eng = Engine::new(
             fx.inputs.clone(),

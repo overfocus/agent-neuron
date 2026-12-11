@@ -1,0 +1,11 @@
+{
+  "version": 0,
+  "name": "refuses-a-composition-cycle",
+  "description": "The inner composed file reaches this root again, which is a composition cycle.",
+  "neurons": [
+    {
+      "id": "box",
+      "network": "inner.json"
+    }
+  ]
+}

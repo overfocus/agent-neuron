@@ -130,6 +130,29 @@ fn count(hay: &str, needle: &str) -> usize {
 // -- Level 0 (SPEC 3.1) ------------------------------------------------------
 
 #[test]
+fn root_lexical_spelling_governs_default_cwd() {
+    let temp = Temp::new("root-spelling-cwd");
+    let root = temp.path("root");
+    std::fs::create_dir_all(root.join("target/nested")).unwrap();
+    std::fs::write(root.join("answer.sh"), "#!/bin/sh\necho '{\"cwd\":\"lexical\"}'\n").unwrap();
+    std::fs::write(root.join("target/answer.sh"), "#!/bin/sh\necho '{\"cwd\":\"kernel\"}'\n").unwrap();
+    {
+        use std::os::unix::fs::PermissionsExt;
+        for path in [root.join("answer.sh"), root.join("target/answer.sh")] {
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+    }
+    std::os::unix::fs::symlink("target/nested", root.join("link")).unwrap();
+    temp.write("root/network.json", &network("", &[("r", "\"run\"", "[\"./answer.sh\"]", "")]));
+    let spelled = root.join("link/../network.json");
+    let inputs = inputs_file(&temp, &[("0", "src", "{}")]);
+
+    let out = run_cli(&temp, &spelled, &inputs, &[]);
+    assert!(out.status.success(), "stderr: {}", stderr(&out));
+    assert_eq!(stdout(&out).trim(), "{\"cwd\":\"lexical\"}");
+}
+
+#[test]
 fn l0_answer() {
     let temp = Temp::new("l0-answer");
     let net = temp.write(

@@ -3,9 +3,8 @@
 use crate::engine::Engine;
 use crate::fixture;
 use crate::json::{self, Value};
-use crate::net::{NetFile, Network};
+use crate::net::{NetFiles, Network};
 use crate::trace;
-use std::collections::HashMap;
 use std::io::Write as _;
 use std::path::Path;
 
@@ -27,7 +26,7 @@ pub struct RunResult {
     /// run, which keeps none.
     pub event_count: u64,
     pub network: Network,
-    pub files: HashMap<String, NetFile>,
+    pub files: NetFiles,
     /// The run-level result (decision 0022) and whether no call ended in an
     /// error or an unknown; `None` unless the run asked for one.
     pub result: Option<(Value, bool)>,

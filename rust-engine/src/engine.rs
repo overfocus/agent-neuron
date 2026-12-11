@@ -27,7 +27,7 @@
 use crate::fixture::{CallEntry, Input, Prog, Rule, Units};
 use crate::host::{self, Host, Line};
 use crate::json::{self, Obj, Value};
-use crate::net::{Ground, Kind, NetFile, Network};
+use crate::net::{Ground, Kind, NetFiles, Network};
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BinaryHeap, HashMap, HashSet};
 use std::path::PathBuf;
@@ -624,7 +624,6 @@ pub struct Engine {
     obs_fired: Vec<bool>,
 
     insts: Vec<Inst>,
-    next_inst: u32,
     nodes: Vec<INode>,
     inner_inst_of: HashMap<usize, u32>, // composed node -> inner instance
     serves: HashMap<usize, Serve>,      // serve node -> the server state
@@ -780,7 +779,6 @@ impl Engine {
             obs_fired: vec![false; observer.len()],
             observer,
             insts: Vec::new(),
-            next_inst: 1,
             nodes: Vec::new(),
             inner_inst_of: HashMap::new(),
             serves: HashMap::new(),
@@ -1028,8 +1026,12 @@ impl Engine {
     /// std-only engine has no TLS. A `human` neuron runs for real: the desk
     /// of decision 0008 is opened here, one page for the run, on 127.0.0.1
     /// only, and the run's stderr carries its address.
-    pub fn plant(&mut self, outer: &Network, files: &HashMap<String, NetFile>, base: Option<&PathBuf>) -> Result<(), String> {
-        self.plant_net(outer, files, 0, None, "", base.map(PathBuf::from).unwrap_or_default())?;
+    pub fn plant(&mut self, outer: &Network, files: &NetFiles, base: Option<&PathBuf>) -> Result<(), String> {
+        // The normalized lexical declaring directory governs default cwd too.
+        // An absent or empty base means the current directory, as before.
+        let base = base.map(PathBuf::from).unwrap_or_default();
+        let base = crate::net::normalized_path(&base);
+        self.plant_net(outer, files, 0, None, "", base)?;
         // Placement, checked against the tree this engine planted (P2): a key
         // is a node path (`audit` at the top, `review/wrap` inside a composed
         // one), and only `run` neurons and whole networks travel. A composed
@@ -1118,10 +1120,9 @@ impl Engine {
     /// `exit` the answer, the rest of that call's work cut), and what the
     /// caller is told stays sealed while the worker's own stream shows its
     /// file at work.
-    pub fn plant_hosted(&mut self, net: &Network, files: &HashMap<String, NetFile>, base: Option<&PathBuf>) -> Result<(), String> {
+    pub fn plant_hosted(&mut self, net: &Network, files: &NetFiles, base: Option<&PathBuf>) -> Result<(), String> {
         self.plant(net, files, base)?;
         let inst = self.insts.len() as u32;
-        self.next_inst = self.next_inst.max(inst + 1);
         let node = self.nodes.len();
         self.insts.push(Inst {
             nodes: vec![node],
@@ -1161,7 +1162,7 @@ impl Engine {
     fn plant_net(
         &mut self,
         net: &Network,
-        files: &HashMap<String, NetFile>,
+        files: &NetFiles,
         inst: u32,
         _owner: Option<usize>,
         prefix: &str,
@@ -1188,15 +1189,6 @@ impl Engine {
             // hosted graph can be placed too — nesting all the way down.
             let prog = format!("{}{}", prefix, n.id);
             let peer = self.peers.as_ref().and_then(|p| p.placement.get(&prog).copied());
-            if let Kind::Network(_) = &n.kind {
-                // Each `network` entry is its own instance (2.6), numbered
-                // before this file's other composed nodes plant. A placed one
-                // is planted by its peer and gets no instance here (0013).
-                if peer.is_none() {
-                    self.inner_inst_of.insert(node, self.next_inst);
-                    self.next_inst += 1;
-                }
-            }
             let (cmd, env) = match &n.kind {
                 Kind::Run(cmd) | Kind::Serve(cmd) => (cmd.clone(), n.opts.env.clone()),
                 _ => (Vec::new(), Vec::new()),
@@ -1262,8 +1254,13 @@ impl Engine {
                     // (0013). The peer holds the file tree and plants it.
                     continue;
                 }
-                let inner_inst = self.inner_inst_of[&node];
-                let file = files.get(p).ok_or_else(|| format!("the composed file '{}' is not loaded", p))?;
+                // Each entry gets the next vector slot immediately before its
+                // depth-first plant, so a nested child cannot jump past an
+                // unplanted sibling (SPEC 2.6: one instance per entry).
+                let inner_inst = self.insts.len() as u32;
+                self.inner_inst_of.insert(node, inner_inst);
+                let key = crate::net::composed_path(&dir, p);
+                let file = files.get(&key).ok_or_else(|| format!("the composed file '{}' is not loaded", p))?;
                 let (inner, inner_dir) = (file.net.clone(), file.dir.clone());
                 self.plant_net(
                     &inner,
