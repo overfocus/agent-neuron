@@ -4,13 +4,14 @@
 // `may.connect` names a host is given one loopback port to reach — this
 // proxy's — and the proxy opens a way out only to a `host:port` the neuron
 // listed. One listener per neuron: the list a port enforces is that neuron's
-// and nobody else's, and no other neuron's sandbox can reach the port.
+// and nobody else's, and its fresh credential stops a direct loopback grant
+// from borrowing another neuron's proxy.
 //
 // It speaks the two forms a proxy-aware program uses: `CONNECT host:port`
 // (a tunnel, which is how TLS passes through untouched — the engine reads
 // none of it) and a request with an absolute `http://` target, which is sent
-// on as an ordinary request for the path, one request per connection. Anything else, and anything not listed, is refused. Standard library
-// only.
+// on as an ordinary request for the path, one request per connection. Anything
+// else, and anything not listed, is refused. Standard library only.
 use std::io::{Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream, ToSocketAddrs};
 use std::time::Duration;
@@ -20,8 +21,10 @@ const PATIENCE: Duration = Duration::from_secs(10);
 
 /// Start the proxy of one neuron: a loopback listener that lives as long as
 /// the engine, enforcing `allow` (entries `host:port`, as the `may` wrote
-/// them). Returns its port.
-pub fn start(neuron: &str, allow: Vec<String>) -> Result<u16, String> {
+/// them). Returns its port and a fresh credential.
+pub fn start(neuron: &str, allow: Vec<String>) -> Result<(u16, String), String> {
+    let credential = fresh_credential()?;
+    let authorization = base64(format!("neuron:{credential}").as_bytes());
     let listener = TcpListener::bind("127.0.0.1:0").map_err(|e| format!("the proxy of '{}' cannot listen ({})", neuron, e))?;
     let port = listener
         .local_addr()
@@ -32,22 +35,26 @@ pub fn start(neuron: &str, allow: Vec<String>) -> Result<u16, String> {
         .name(format!("proxy-{}", neuron))
         .spawn(move || {
             for client in listener.incoming().flatten() {
-                let (neuron, allow) = (neuron.clone(), allow.clone());
+                let (neuron, allow, authorization) = (neuron.clone(), allow.clone(), authorization.clone());
                 let _ = std::thread::Builder::new()
                     .name("proxy-conn".into())
-                    .spawn(move || serve(client, &neuron, &allow));
+                    .spawn(move || serve(client, &neuron, &allow, &authorization));
             }
         })
         .map_err(|e| format!("a proxy cannot start ({})", e))?;
-    Ok(port)
+    Ok((port, credential))
 }
 
 /// One connection from the confined program.
-fn serve(mut client: TcpStream, neuron: &str, allow: &[String]) {
+fn serve(mut client: TcpStream, neuron: &str, allow: &[String], authorization: &str) {
     let _ = client.set_read_timeout(Some(PATIENCE));
     let Some(head) = read_head(&mut client) else {
         return refuse(&mut client, "400 Bad Request");
     };
+    if !authorized(&head, authorization) {
+        let _ = writeln!(std::io::stderr(), "confine: '{neuron}' refused a proxy request: bad credentials");
+        return refuse(&mut client, "407 Proxy Authentication Required");
+    }
     let line = String::from_utf8_lossy(&head).lines().next().unwrap_or("").to_string();
     let mut parts = line.split(' ');
     let (method, target) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""));
@@ -145,7 +152,7 @@ fn origin_form(head: &[u8]) -> Vec<u8> {
     let mut out = format!("{} {} {}\r\n", method, path, version);
     for line in lines.filter(|l| !l.is_empty()) {
         let name = line.split(':').next().unwrap_or("").to_ascii_lowercase();
-        if name != "connection" && name != "proxy-connection" {
+        if name != "connection" && name != "proxy-connection" && name != "proxy-authorization" {
             out.push_str(line);
             out.push_str("\r\n");
         }
@@ -164,6 +171,131 @@ fn dial(wanted: &str) -> Option<TcpStream> {
 }
 
 fn refuse(client: &mut TcpStream, status: &str) {
-    let _ = client.write_all(format!("HTTP/1.1 {}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n", status).as_bytes());
+    let challenge = if status == "407 Proxy Authentication Required" {
+        "Proxy-Authenticate: Basic realm=\"agent-neuron\"\r\n"
+    } else {
+        ""
+    };
+    let _ = client.write_all(format!("HTTP/1.1 {status}\r\n{challenge}Content-Length: 0\r\nConnection: close\r\n\r\n").as_bytes());
     let _ = client.shutdown(Shutdown::Both);
+}
+
+/// A standard Basic proxy credential, compared without revealing where a
+/// wrong value differs. No credential is ever included in a refusal.
+fn authorized(head: &[u8], expected: &str) -> bool {
+    let end = head.windows(4).position(|w| w == b"\r\n\r\n").unwrap_or(head.len());
+    String::from_utf8_lossy(&head[..end]).split("\r\n").skip(1).any(|line| {
+        let Some((name, value)) = line.split_once(':') else {
+            return false;
+        };
+        if !name.eq_ignore_ascii_case("proxy-authorization") {
+            return false;
+        }
+        let Some((scheme, credential)) = value.trim().split_once(' ') else {
+            return false;
+        };
+        scheme.eq_ignore_ascii_case("basic") && ct_eq(credential.trim_start_matches(' ').as_bytes(), expected.as_bytes())
+    })
+}
+
+fn ct_eq(a: &[u8], b: &[u8]) -> bool {
+    let mut diff = (a.len() ^ b.len()) as u32;
+    for i in 0..a.len().max(b.len()) {
+        diff |= (a.get(i).copied().unwrap_or(0) ^ b.get(i).copied().unwrap_or(0)) as u32;
+    }
+    diff == 0
+}
+
+/// Proxy credentials require fresh OS entropy: failure refuses the plant.
+fn fresh_credential() -> Result<String, String> {
+    let mut bytes = [0u8; 16];
+    std::fs::File::open("/dev/urandom")
+        .and_then(|mut file| file.read_exact(&mut bytes))
+        .map_err(|e| format!("a proxy credential cannot be made ({e})"))?;
+    Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
+}
+
+fn base64(bytes: &[u8]) -> String {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let n = (chunk[0] as u32) << 16 | (chunk.get(1).copied().unwrap_or(0) as u32) << 8 | chunk.get(2).copied().unwrap_or(0) as u32;
+        out.push(ALPHABET[((n >> 18) & 63) as usize] as char);
+        out.push(ALPHABET[((n >> 12) & 63) as usize] as char);
+        out.push(if chunk.len() > 1 {
+            ALPHABET[((n >> 6) & 63) as usize] as char
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            ALPHABET[(n & 63) as usize] as char
+        } else {
+            '='
+        });
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn basic_credentials_use_standard_base64_and_must_match() {
+        assert_eq!(base64(b"f"), "Zg==");
+        assert_eq!(base64(b"fo"), "Zm8=");
+        assert_eq!(base64(b"foo"), "Zm9v");
+        let head = b"GET http://example.local/ HTTP/1.1\r\npRoXy-AuThOrIzAtIoN: basic Zm9v\r\n\r\n";
+        assert!(authorized(head, "Zm9v"));
+        let spaced = b"GET http://example.local/ HTTP/1.1\r\nProxy-Authorization: Basic   Zm9v\r\n\r\n";
+        assert!(authorized(spaced, "Zm9v"));
+        assert!(!authorized(head, "Zm9v="));
+        assert!(!authorized(b"GET http://example.local/ HTTP/1.1\r\n\r\n", "Zm9v"));
+    }
+
+    #[test]
+    fn authorization_in_a_plain_request_body_is_not_a_header() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+
+        let upstream = TcpListener::bind("127.0.0.1:0").expect("upstream listener");
+        let upstream_port = upstream.local_addr().expect("upstream address").port();
+        let hits = Arc::new(AtomicUsize::new(0));
+        let counted = Arc::clone(&hits);
+        std::thread::spawn(move || {
+            for stream in upstream.incoming().flatten() {
+                counted.fetch_add(1, Ordering::SeqCst);
+                let mut stream = stream;
+                let mut buf = [0u8; 2048];
+                let _ = stream.read(&mut buf);
+                let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+            }
+        });
+        let (proxy_port, credential) = start("a", vec![format!("127.0.0.1:{upstream_port}")]).expect("proxy");
+        let body = format!(
+            "Proxy-Authorization: Basic {}\r\n",
+            base64(format!("neuron:{credential}").as_bytes())
+        );
+        let request = format!(
+            "POST http://127.0.0.1:{upstream_port}/ HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        );
+        let mut client = TcpStream::connect(("127.0.0.1", proxy_port)).expect("proxy connection");
+        client.write_all(request.as_bytes()).expect("request");
+        client.shutdown(Shutdown::Write).expect("request finished");
+        let mut response = String::new();
+        client.read_to_string(&mut response).expect("proxy response");
+        assert!(response.starts_with("HTTP/1.1 407 "), "{response}");
+        assert_eq!(hits.load(Ordering::SeqCst), 0, "a body credential never reached upstream");
+    }
+
+    #[test]
+    fn origin_requests_do_not_forward_proxy_credentials() {
+        let head = b"POST http://example.local/path HTTP/1.1\r\nHost: example.local\r\nProxy-Authorization: Basic secret\r\nContent-Length: 4\r\n\r\nbody";
+        let out = String::from_utf8(origin_form(head)).expect("origin request");
+        assert_eq!(
+            out,
+            "POST /path HTTP/1.1\r\nHost: example.local\r\nContent-Length: 4\r\nConnection: close\r\n\r\nbody"
+        );
+    }
 }

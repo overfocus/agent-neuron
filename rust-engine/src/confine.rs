@@ -83,13 +83,13 @@ impl Confine {
         };
         let (profile, proxy) = self.profile(id, cwd, may)?;
         let mut out = vec![SANDBOX_EXEC.to_string(), "-p".to_string(), profile];
-        if let Some(port) = proxy {
-            // The program is told where its proxy is, in the variables a
-            // proxy-aware program reads (both cases: tools differ). One that
-            // ignores them reaches no named host at all. The host's spawn
-            // clears the environment, so they are set by `env`, which then
-            // becomes the program.
-            let url = format!("http://127.0.0.1:{}", port);
+        if let Some((port, credential)) = proxy {
+            // The program is told where its proxy is, with its own fresh Basic
+            // credential, in the variables a proxy-aware program reads (both
+            // cases: tools differ). One that ignores them reaches no named
+            // host at all. The host's spawn clears the environment, so they
+            // are set by `env`, which then becomes the program.
+            let url = format!("http://neuron:{credential}@127.0.0.1:{port}");
             out.push("/usr/bin/env".to_string());
             for name in ["HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"] {
                 out.push(format!("{}={}", name, url));
@@ -104,7 +104,7 @@ impl Confine {
     /// The sandbox profile of one neuron: the baseline of 0018 point 4, then
     /// what its `may` names. With a named host in `connect`, the neuron's
     /// proxy is started and its port returned beside the profile.
-    fn profile(&self, id: &str, cwd: &Path, may: Option<&May>) -> Result<(String, Option<u16>), String> {
+    fn profile(&self, id: &str, cwd: &Path, may: Option<&May>) -> Result<(String, Option<(u16, String)>), String> {
         // The baseline: the system's own base profile, the right to start
         // processes and to signal the ones it started (a program that cannot
         // stop its own child leaves it running), metadata of any path (never
@@ -167,9 +167,9 @@ impl Confine {
         let proxy = if named.is_empty() {
             None
         } else {
-            let port = crate::proxy::start(id, named)?;
+            let (port, credential) = crate::proxy::start(id, named)?;
             p.push_str(&format!("(allow network-outbound (remote tcp \"localhost:{}\"))", port));
-            Some(port)
+            Some((port, credential))
         };
         Ok((p, proxy))
     }

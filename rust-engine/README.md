@@ -635,16 +635,21 @@ groups and the 6.1 failures are untouched.
   neuron. The sandbox lets the neuron reach its own proxy and no other port; the proxy opens a way
   out only to a `host:port` the neuron's `may` lists (a `CONNECT` tunnel, so TLS passes through
   unread, or a plain `http://` request sent on by its path), and writes one line on stderr for a
-  refusal. The program is given `HTTP_PROXY`, `HTTPS_PROXY` (both cases) and
-  `NODE_USE_ENV_PROXY=1`; one that ignores them, or does not speak HTTP, reaches no named host.
+  refusal. Its URL carries a fresh 128-bit per-neuron Basic credential: a direct loopback grant for
+  another proxy's port does not lend its hosts, a missing, wrong or borrowed credential is refused
+  before any upstream connection, and the authorization header is not forwarded. The program is
+  given `HTTP_PROXY`, `HTTPS_PROXY` (both cases) and `NODE_USE_ENV_PROXY=1`; one that ignores them,
+  or does not speak HTTP, reaches no named host.
 - **It fails closed.** A platform other than macOS, a `may` entry the sandbox cannot hold, or
   `--peers` beside `--confine` refuses the run before any process starts.
 - A denied operation is the program's own failure (an `exit` error, say); nothing new is reported.
-- Covered by `tests/confine.rs` (20, macOS only): each member granting what it names and no more, a
+- Covered by `tests/confine.rs` (24, macOS only): each member granting what it names and no more, a
   neuron with no `may`, a child process, a `serve` neuron, the `tools`, a missing executable still
   `exit 127`, the refusals, and the proxy (a listed host both ways a program asks, an unlisted one,
-  a program that ignores the proxy, another neuron's proxy). Its programs are inline `/bin/sh` scripts, so the tests name no
-  path of the machine they run on.
+  a program that ignores the proxy, another neuron's proxy without and with a direct loopback grant,
+  fresh per-neuron credentials, wrong and borrowed credentials, and credentials absent from traces
+  and refusal logs). Its programs are inline `/bin/sh` scripts, so the tests name no path of the
+  machine they run on.
 
 ## A neuron's own settings — `.env` beside the file that declares it (decision 0022, S6)
 

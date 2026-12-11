@@ -12,6 +12,7 @@ use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
 
 static COUNTER: AtomicUsize = AtomicUsize::new(0);
 
@@ -389,11 +390,18 @@ fn a_confine_file_with_an_unknown_field_is_refused() {
 /// to a request for a path, and 404 to one whose target is anything else, as
 /// a strict server does: the proxy must hand it the path, not the whole URL.
 fn http_server() -> u16 {
+    counting_http_server().0
+}
+
+fn counting_http_server() -> (u16, Arc<AtomicUsize>) {
     use std::io::Read as _;
     let l = TcpListener::bind("127.0.0.1:0").expect("bind");
     let port = l.local_addr().expect("addr").port();
+    let hits = Arc::new(AtomicUsize::new(0));
+    let counted = Arc::clone(&hits);
     std::thread::spawn(move || {
         for c in l.incoming().flatten() {
+            counted.fetch_add(1, Ordering::SeqCst);
             std::thread::spawn(move || {
                 let mut c = c;
                 let mut buf = [0u8; 2048];
@@ -408,7 +416,7 @@ fn http_server() -> u16 {
             });
         }
     });
-    port
+    (port, hits)
 }
 
 /// A script that fetches `url` with curl (extra flags first) and says what it
@@ -501,6 +509,126 @@ fn a_neuron_cannot_use_another_neurons_proxy() {
     // 7: `b` could not connect to the proxy at all. The proxy never saw it.
     assert_eq!(r.stdout().trim(), "curl:7", "{}", r.stderr());
     assert!(!r.stderr().contains("was refused a connection"), "{}", r.stderr());
+}
+
+/// Run one wrapped command directly, after the previous neuron has disclosed
+/// its dynamically allocated proxy address. The engine's network files are
+/// fixed before planting, so this is how a test grants that address directly.
+fn confined_command(temp: &Temp, id: &str, script: &str, connect: Vec<String>) -> Output {
+    let file = temp.write("direct-confine.json", "{\"version\": 0, \"tools\": []}");
+    let confine = rust_engine::confine::Confine::load(file.to_str().unwrap()).expect("confine file");
+    let may = rust_engine::net::May {
+        connect,
+        ..Default::default()
+    };
+    let cmd = vec!["/bin/sh".to_string(), "-c".to_string(), script.to_string()];
+    let wrapped = confine.wrap(id, &cmd, &temp.dir, Some(&may)).expect("wrapped command");
+    Command::new(&wrapped[0])
+        .args(&wrapped[1..])
+        .current_dir(&temp.dir)
+        .env_clear()
+        .output()
+        .expect("confined command runs")
+}
+
+#[test]
+fn a_loopback_grant_does_not_lend_another_neurons_named_host_grant() {
+    let temp = Temp::new("proxy-other-loopback");
+    let (port, hits) = counting_http_server();
+    let a = confined_command(&temp, "a", "echo \"$http_proxy\"", vec![format!("neuron.localhost:{port}")]);
+    assert!(a.status.success(), "{}", String::from_utf8_lossy(&a.stderr));
+    let disclosed = String::from_utf8_lossy(&a.stdout).trim().to_string();
+    // A discloses its proxy's location, not any credential in its URL.
+    let address = disclosed.strip_prefix("http://").expect("proxy URL");
+    let address = address.rsplit_once('@').map_or(address, |(_, address)| address);
+    let proxy_port = address.rsplit_once(':').expect("proxy port").1;
+    let b = confined_command(
+        &temp,
+        "b",
+        &fetch(&format!("-x http://{address}"), &format!("http://neuron.localhost:{port}/")),
+        vec![format!("127.0.0.1:{proxy_port}")],
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&b.stdout).trim(),
+        "\"curl:22\"",
+        "{}",
+        String::from_utf8_lossy(&b.stderr)
+    );
+    assert_eq!(hits.load(Ordering::SeqCst), 0, "the upstream host was not reached");
+}
+
+fn proxy_parts(url: &str) -> (&str, &str) {
+    let authority = url.strip_prefix("http://").expect("proxy URL");
+    let (userinfo, address) = authority.rsplit_once('@').expect("proxy credential");
+    let (user, credential) = userinfo.split_once(':').expect("Basic user and password");
+    assert_eq!(user, "neuron");
+    assert_eq!(credential.len(), 32);
+    assert!(credential.bytes().all(|b| b.is_ascii_hexdigit()));
+    (credential, address)
+}
+
+#[test]
+fn proxy_credentials_are_fresh_per_neuron_and_refuse_wrong_or_borrowed_secrets() {
+    let temp = Temp::new("proxy-credentials");
+    let (port, hits) = counting_http_server();
+    let grant = vec![format!("neuron.localhost:{port}")];
+    let url = format!("http://neuron.localhost:{port}/");
+    let a = confined_command(&temp, "a", &format!("echo \"$http_proxy\"; {}", fetch("", &url)), grant.clone());
+    let a_stdout = String::from_utf8_lossy(&a.stdout);
+    let mut a_lines = a_stdout.lines();
+    let a_url = a_lines.next().expect("A's proxy URL");
+    assert_eq!(a_lines.next(), Some("\"got:ok\""), "A uses its own proxy");
+    assert_eq!(hits.load(Ordering::SeqCst), 1);
+    let (a_credential, a_address) = proxy_parts(a_url);
+
+    let c = confined_command(&temp, "c", "echo \"$http_proxy\"", grant.clone());
+    let c_stdout = String::from_utf8_lossy(&c.stdout);
+    let (c_credential, c_address) = proxy_parts(c_stdout.trim());
+    assert_ne!(a_credential, c_credential, "each neuron gets its own credential");
+    let a_again = confined_command(&temp, "a", "echo \"$http_proxy\"", grant);
+    let a_again_stdout = String::from_utf8_lossy(&a_again.stdout);
+    assert_ne!(a_credential, proxy_parts(a_again_stdout.trim()).0, "each plant gets fresh entropy");
+
+    for (address, credential) in [(a_address, "wrong"), (a_address, c_credential), (c_address, a_credential)] {
+        let proxy = format!("http://neuron:{credential}@{address}");
+        let b = confined_command(&temp, "b", &fetch(&format!("-x {proxy}"), &url), vec![address.to_string()]);
+        let stderr = String::from_utf8_lossy(&b.stderr);
+        assert_eq!(String::from_utf8_lossy(&b.stdout).trim(), "\"curl:22\"", "{stderr}");
+        assert!(
+            !stderr.contains(credential),
+            "the submitted credential stayed out of the refusal: {stderr}"
+        );
+        assert!(
+            !stderr.contains(a_credential) && !stderr.contains(c_credential),
+            "no proxy credential leaked: {stderr}"
+        );
+        assert_eq!(hits.load(Ordering::SeqCst), 1, "a refused request never reached upstream");
+    }
+    proxy_credentials_stay_out_of_traces_and_refusal_logs();
+}
+
+fn proxy_credentials_stay_out_of_traces_and_refusal_logs() {
+    let temp = Temp::new("proxy-credential-trace");
+    let listed = http_server();
+    let script = format!(
+        "echo \"$http_proxy\" > proxy.txt; address=$(echo \"$http_proxy\" | /usr/bin/sed 's/.*@//'); {}",
+        fetch("-x http://neuron:wrong@$address", &format!("http://neuron.localhost:{listed}/"))
+    );
+    let may = format!("\"may\": {{\"connect\": [\"neuron.localhost:{listed}\"], \"write\": [\"proxy.txt\"]}}");
+    let trace = temp.path("trace.json");
+    let r = run(
+        &temp,
+        &network(&[("a", "run", &script, &may)]),
+        Some(&[]),
+        &["--trace", &trace.to_string_lossy()],
+    );
+    assert_eq!(r.stdout().trim(), "curl:22", "{}", r.stderr());
+    let proxy = std::fs::read_to_string(temp.path("proxy.txt")).expect("the program saved its proxy URL");
+    let (credential, _) = proxy_parts(proxy.trim());
+    assert!(r.stderr().contains("bad credentials"), "{}", r.stderr());
+    assert!(!r.stderr().contains(credential), "refusal stderr: {}", r.stderr());
+    let trace = std::fs::read_to_string(trace).expect("trace");
+    assert!(!trace.contains(credential), "trace: {trace}");
 }
 
 // -- A neuron named by its own file (SPEC 2.10, decision 0019) ----------------
