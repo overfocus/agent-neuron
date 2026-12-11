@@ -299,12 +299,37 @@ pub fn write_trace_checked(
     outer: &Network,
     written: Option<&std::sync::Arc<std::sync::Mutex<Vec<String>>>>,
 ) -> Result<(), String> {
+    write_trace_checked_inner(out, events, outer, written, false)
+}
+
+/// MCP-managed traces never replace an existing path; the CLI keeps the
+/// overwriting writer above.
+pub fn write_trace_new_checked(
+    out: &str,
+    events: &[json::Value],
+    outer: &Network,
+    written: Option<&std::sync::Arc<std::sync::Mutex<Vec<String>>>>,
+) -> Result<(), String> {
+    write_trace_checked_inner(out, events, outer, written, true)
+}
+
+fn write_trace_checked_inner(
+    out: &str,
+    events: &[json::Value],
+    outer: &Network,
+    written: Option<&std::sync::Arc<std::sync::Mutex<Vec<String>>>>,
+    exclusive: bool,
+) -> Result<(), String> {
     let fallback = Path::new(out)
         .file_stem()
         .map(|s| s.to_string_lossy().to_string())
         .unwrap_or_default();
     let demo = if outer.name.is_empty() { fallback } else { outer.name.clone() };
-    trace::write_trace(out, outer, &demo, events)?;
+    if exclusive {
+        trace::write_trace_new(out, outer, &demo, events)?;
+    } else {
+        trace::write_trace(out, outer, &demo, events)?;
+    }
     // The header's `ids` is written with the trace; the read-back carries it
     // whole (the ids the file declares are the ids the run assigned).
     let ids = trace::read_ids(out)?;

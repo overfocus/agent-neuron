@@ -167,6 +167,21 @@ pub fn write_trace(path: &str, net: &Network, demo_fallback: &str, events: &[Val
     std::fs::write(path, text).map_err(|e| format!("{}: cannot write ({})", path, e))
 }
 
+/// A server-managed trace: create a new owner-only file, never following or
+/// replacing an existing path. The CLI's `write_trace` above keeps its
+/// overwrite semantics.
+pub fn write_trace_new(path: &str, net: &Network, demo_fallback: &str, events: &[Value]) -> Result<(), String> {
+    let text = build(net, demo_fallback, events);
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(path)
+        .map_err(|e| format!("{}: cannot write ({})", path, e))?;
+    file.write_all(text.as_bytes())
+        .map_err(|e| format!("{}: cannot write ({})", path, e))
+}
+
 /// The events a trace file on disk holds, parsed back (only for the run's
 /// events-vs-trace self-check; the format's own readers do not need this).
 pub fn read_events(path: &str) -> Result<Vec<Value>, String> {

@@ -21,6 +21,7 @@ use crate::{check, engine::Engine, runner};
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Condvar, Mutex};
@@ -93,7 +94,7 @@ struct Shared {
     next_trace: AtomicU64,
     sync_traces: Mutex<HashMap<String, String>>, // trace://sync/{n} -> path
     notice: Mutex<mpsc::Sender<Notice>>,
-    temp: PathBuf,
+    temp: Option<PathBuf>,
     initialized: Arc<AtomicBool>,
 }
 
@@ -184,13 +185,35 @@ pub fn serve() {
     // end needs a process to keep waiting — there is none after the exit),
     // the trace directory goes, and the process leaves.
     host::kill_live_groups();
-    let _ = std::fs::remove_dir_all(&server.shared.temp);
+    if let Some(temp) = &server.shared.temp {
+        let _ = std::fs::remove_dir_all(temp);
+    }
     eprintln!("mcp: the client is gone; the server closed");
     std::process::exit(0);
 }
 
-fn temp_dir() -> PathBuf {
-    std::env::temp_dir().join(format!("agent-neuron-mcp-{}", std::process::id()))
+fn temp_dir() -> Option<PathBuf> {
+    for _ in 0..16 {
+        let mut random = [0_u8; 16];
+        if let Err(e) = std::fs::File::open("/dev/urandom").and_then(|mut file| file.read_exact(&mut random)) {
+            eprintln!("mcp: a random trace directory name could not be made ({e}); keep_trace will fail");
+            return None;
+        }
+        let token = random.iter().map(|b| format!("{b:02x}")).collect::<String>();
+        let temp = std::env::temp_dir().join(format!("agent-neuron-mcp-{}-{token}", std::process::id()));
+        // Atomic creation with no inherited or pre-existing directory: an
+        // existing path (including a symlink) is never a trace destination.
+        match std::fs::DirBuilder::new().mode(0o700).create(&temp) {
+            Ok(()) => return Some(temp),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => {
+                eprintln!("mcp: the trace directory {temp:?} could not be created ({e}); keep_trace will fail");
+                return None;
+            }
+        }
+    }
+    eprintln!("mcp: a fresh trace directory could not be created; keep_trace will fail");
+    None
 }
 
 /// The state one server process shares across its transport: the jobs, the
@@ -199,9 +222,6 @@ fn temp_dir() -> PathBuf {
 /// writes them and the HTTP one has no unsolicited stream to write them on.
 fn new_shared() -> (Arc<Shared>, mpsc::Receiver<Notice>) {
     let temp = temp_dir();
-    if let Err(e) = std::fs::create_dir_all(&temp) {
-        eprintln!("mcp: the trace directory {temp:?} could not be created ({e}); keep_trace will fail");
-    }
     let (notice, notices) = mpsc::channel::<Notice>();
     let shared = Arc::new(Shared {
         out: Mutex::new(std::io::stdout()),
@@ -828,7 +848,8 @@ impl Server {
         };
         let n = self.shared.next_trace.fetch_add(1, Ordering::SeqCst);
         let mut eng = route_engine(&spec);
-        let executed = run_route(&spec, None, &mut eng, self.shared.temp.join(format!("trace-sync-{n}.json")));
+        let trace_out = self.shared.temp.as_ref().map(|temp| temp.join(format!("trace-sync-{n}.json")));
+        let executed = run_route(&spec, None, &mut eng, trace_out);
         if let Some(path) = executed.trace_path.clone() {
             let mut syncs = self.shared.sync_traces.lock().unwrap_or_else(|e| e.into_inner());
             syncs.insert(format!("trace://sync/{n}"), path);
@@ -1478,7 +1499,7 @@ fn route_engine(spec: &RunSpec) -> Engine {
 /// `run_with_stream`, with the MCP route's difference (no desk, a hard
 /// deadline) carried in `eng`. The result is a body in the run result's own
 /// shape, plus the trace path when `keep_trace` kept one.
-fn run_route(spec: &RunSpec, live: Option<Live>, eng: &mut Engine, trace_out: PathBuf) -> Executed {
+fn run_route(spec: &RunSpec, live: Option<Live>, eng: &mut Engine, trace_out: Option<PathBuf>) -> Executed {
     if let Some(l) = live {
         let core = l.core.clone();
         let notice = l.notice.clone();
@@ -1566,9 +1587,12 @@ fn run_route(spec: &RunSpec, live: Option<Live>, eng: &mut Engine, trace_out: Pa
         // the run's), as the run command writes its trace with. A trace the
         // check refuses is the tool's error: a trace was promised and none
         // was delivered.
-        let out = trace_out.to_string_lossy().to_string();
-        match run::write_trace_checked(&out, &events, &outer, None) {
-            Ok(()) => {
+        let written = trace_out
+            .map(|path| path.to_string_lossy().to_string())
+            .ok_or_else(|| "the server's trace directory is unavailable".to_string())
+            .and_then(|out| run::write_trace_new_checked(&out, &events, &outer, None).map(|()| out));
+        match written {
+            Ok(out) => {
                 if let Value::Obj(list) = &mut executed.result {
                     list.push(("trace_path".to_string(), Value::Str(out.clone())));
                 }
@@ -1614,11 +1638,11 @@ fn shown_events(events: &[Value]) -> (Value, usize) {
 
 /// A job: one run in the job's own thread, its state shared so the resource
 /// and `poll_run` read it.
-fn job_body(spec: RunSpec, id: String, live: Live, core: Arc<Mutex<JobCore>>, ended: Arc<(Mutex<bool>, Condvar)>, temp: PathBuf) {
+fn job_body(spec: RunSpec, id: String, live: Live, core: Arc<Mutex<JobCore>>, ended: Arc<(Mutex<bool>, Condvar)>, temp: Option<PathBuf>) {
     let n = id.parse::<u64>().unwrap_or(0);
     let _ = live.notice.send(Notice { job: n, terminal: false });
     let terminal = live.notice.clone();
-    let trace_out = temp.join(format!("trace-{id}.json"));
+    let trace_out = temp.map(|temp| temp.join(format!("trace-{id}.json")));
     let mut eng = route_engine(&spec);
     // A harness failure (a call the engine cannot match, say) unwinds the
     // engine: caught here — its processes stopped, its desk closed — and the
