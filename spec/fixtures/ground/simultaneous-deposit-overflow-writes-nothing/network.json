@@ -1,0 +1,40 @@
+{
+  "version": 0,
+  "name": "simultaneous-deposit-overflow-writes-nothing",
+  "description": "A deposit whose aged sum is not finite deposits nothing (SPEC 4.5).",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "r",
+      "run": [
+        "neuron-r"
+      ]
+    },
+    {
+      "id": "b",
+      "run": [
+        "neuron-b"
+      ]
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "r"
+    },
+    {
+      "from": "r",
+      "to": "b"
+    }
+  ],
+  "ground": {
+    "deposit": {
+      "on": "place",
+      "add": "amount"
+    },
+    "evaporate": 1e308
+  }
+}

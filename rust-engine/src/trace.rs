@@ -94,7 +94,7 @@ pub fn number(v: f64) -> Value {
     if v.fract() == 0.0 && v.abs() < 9.0e15 {
         Value::Int(v as i64)
     } else {
-        Value::Float(v)
+        Value::float(v).expect("network positions are finite")
     }
 }
 

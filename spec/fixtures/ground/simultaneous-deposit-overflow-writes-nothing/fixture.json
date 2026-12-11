@@ -1,0 +1,17 @@
+{
+  "fixture": 0,
+  "description": "Two finite simultaneous deposits of 1e308 have an aged sum outside the finite range. The first writes its place; the second deposits nothing and emits no ground event, so no non-finite value can enter the trace or stream (SPEC 4.5).",
+  "inputs": [{"at":0,"source":"s","payload":{"n":1}}, {"at":0,"source":"s","payload":{"n":2}}],
+  "script": {"r": {"calls":[{"when":{"n":1},"reply":{"answer":{"place":"b","amount":1e308}}},{"when":{"n":2},"reply":{"answer":{"place":"b","amount":1e308}}}]}, "b": {"calls":[{"reply":{"quiet":true}},{"reply":{"quiet":true}}]}},
+  "expect": [
+    {"type":"signal","t":0,"id":"#1","from":"s","to":["r"],"trace":"#1","hops":0,"payload":{"type":"json","data":{"n":1}}},
+    {"type":"signal","t":0,"id":"#2","from":"s","to":["r"],"trace":"#2","hops":0,"payload":{"type":"json","data":{"n":2}}},
+    {"type":"answer","t":0,"id":"#3","from":"r","to":["s"],"trace":"#1","replyTo":"#1","hops":1,"payload":{"type":"json","data":{"place":"b","amount":1e308}}},
+    {"type":"ground","t":0,"place":"b","v":1e308,"cause":"#3"},
+    {"type":"signal","t":0,"id":"#4","from":"r","to":["b"],"trace":"#1","cause":"#3","hops":2,"payload":{"type":"json","data":{"place":"b","amount":1e308}}},
+    {"type":"answer","t":0,"id":"#5","from":"r","to":["s"],"trace":"#2","replyTo":"#2","hops":1,"payload":{"type":"json","data":{"place":"b","amount":1e308}}},
+    {"type":"signal","t":0,"id":"#6","from":"r","to":["b"],"trace":"#2","cause":"#5","hops":2,"payload":{"type":"json","data":{"place":"b","amount":1e308}}},
+    {"type":"quiet","t":0,"id":"#7","from":"b","to":["r"],"trace":"#1","replyTo":"#4","hops":3},
+    {"type":"quiet","t":0,"id":"#8","from":"b","to":["r"],"trace":"#2","replyTo":"#6","hops":3}
+  ]
+}

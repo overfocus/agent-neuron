@@ -819,6 +819,7 @@ composed network's inner file MUST NOT declare one; the scope question waits.
   Both present, and `deposit.by` absent or the replying neuron: one write —
   entry present: `v := v·exp(-evaporate·(t − at)/1000) + add`; entry absent:
   `v := add`; `at := t`. A negative `add` lowers a place (a trail marked dead).
+  If the aged sum is not finite, the write deposits nothing and emits no event.
   `evaporate` is a per-second rate; 0 when absent. Every write is one `ground`
   event (7.2), emitted immediately after its answer's event; a payload missing
   either field deposits nothing, and a reply deposits at most one place.
