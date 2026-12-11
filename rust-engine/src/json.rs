@@ -6,6 +6,10 @@
 // the text has one.
 use std::fmt::Write as _;
 
+/// The most arrays and objects, in any combination, that one JSON value nests.
+/// The bound keeps parsing and dropping an accepted value within the stack.
+const MAX_DEPTH: usize = 128;
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Value {
     Null,
@@ -98,7 +102,7 @@ pub fn parse(text: &str) -> Result<Value, String> {
         pos: 0,
     };
     p.skip_ws();
-    let v = p.value()?;
+    let v = p.value(0)?;
     p.skip_ws();
     if p.pos != p.bytes.len() {
         return Err(format!("trailing bytes at byte {}", p.pos));
@@ -139,10 +143,13 @@ impl<'a> Parser<'a> {
             Err(format!("bad literal at byte {}", self.pos))
         }
     }
-    fn value(&mut self) -> Result<Value, String> {
+    fn value(&mut self, depth: usize) -> Result<Value, String> {
+        if depth >= MAX_DEPTH && matches!(self.peek(), Some(b'{') | Some(b'[')) {
+            return Err(format!("nesting limit of {MAX_DEPTH} exceeded at byte {}", self.pos));
+        }
         match self.peek() {
-            Some(b'{') => self.object(),
-            Some(b'[') => self.array(),
+            Some(b'{') => self.object(depth),
+            Some(b'[') => self.array(depth),
             Some(b'"') => Ok(Value::Str(self.string()?)),
             Some(b't') => self.literal("true", Value::Bool(true)),
             Some(b'f') => self.literal("false", Value::Bool(false)),
@@ -151,7 +158,7 @@ impl<'a> Parser<'a> {
             _ => Err(format!("unexpected byte at {}", self.pos)),
         }
     }
-    fn object(&mut self) -> Result<Value, String> {
+    fn object(&mut self, depth: usize) -> Result<Value, String> {
         self.eat(b'{')?;
         let mut entries: Vec<(String, Value)> = Vec::new();
         self.skip_ws();
@@ -165,7 +172,7 @@ impl<'a> Parser<'a> {
             self.skip_ws();
             self.eat(b':')?;
             self.skip_ws();
-            let v = self.value()?;
+            let v = self.value(depth + 1)?;
             entries.push((key, v));
             self.skip_ws();
             match self.peek() {
@@ -178,7 +185,7 @@ impl<'a> Parser<'a> {
             }
         }
     }
-    fn array(&mut self) -> Result<Value, String> {
+    fn array(&mut self, depth: usize) -> Result<Value, String> {
         self.eat(b'[')?;
         let mut items = Vec::new();
         self.skip_ws();
@@ -188,7 +195,7 @@ impl<'a> Parser<'a> {
         }
         loop {
             self.skip_ws();
-            items.push(self.value()?);
+            items.push(self.value(depth + 1)?);
             self.skip_ws();
             match self.peek() {
                 Some(b',') => self.pos += 1,
@@ -411,5 +418,33 @@ impl Obj {
 impl Default for Obj {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse;
+
+    fn nested(depth: usize, containers: &[(&str, &str)]) -> String {
+        let mut text = String::new();
+        for i in 0..depth {
+            text.push_str(containers[i % containers.len()].0);
+        }
+        text.push_str("null");
+        for i in (0..depth).rev() {
+            text.push_str(containers[i % containers.len()].1);
+        }
+        text
+    }
+
+    #[test]
+    fn nesting_limit_accepts_the_boundary_and_rejects_one_deeper() {
+        for containers in [&[("[", "]")][..], &[("{\"key\":", "}")][..], &[("[", "]"), ("{\"key\":", "}")][..]] {
+            assert!(parse(&nested(128, containers)).is_ok());
+            let deep = nested(129, containers);
+            let first = parse(&deep).unwrap_err();
+            assert!(first.contains("nesting limit of 128 exceeded"), "{first}");
+            assert_eq!(parse(&deep).unwrap_err(), first, "the same input has the same error");
+        }
     }
 }

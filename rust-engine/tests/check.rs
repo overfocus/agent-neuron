@@ -494,6 +494,27 @@ fn check_command_exits() {
     assert_eq!(code, Some(2));
 }
 
+#[test]
+fn check_rejects_deep_json_without_aborting() {
+    let dir = tempfile();
+    let path = dir.path().join("deep.json");
+    let deep = format!("{}null{}", "[".repeat(100_000), "]".repeat(100_000));
+    std::fs::write(
+        &path,
+        format!(r#"{{"version":0,"name":"deep","neurons":[],"links":[],"unknown":{deep}}}"#),
+    )
+    .unwrap();
+    let engine = env!("CARGO_BIN_EXE_neuron-engine");
+    let run = || Command::new(engine).arg("check").arg(&path).output().unwrap();
+    let first = run();
+    assert_eq!(first.status.code(), Some(1), "the process did not exit cleanly");
+    let out = String::from_utf8_lossy(&first.stdout);
+    assert!(out.contains("nesting limit of 128 exceeded"), "{out}");
+    let second = run();
+    assert_eq!(second.status.code(), Some(1));
+    assert_eq!(second.stdout, first.stdout, "the same file has the same diagnostic");
+}
+
 // -- A scratch directory the files above are written to -------------------
 
 struct Temp {

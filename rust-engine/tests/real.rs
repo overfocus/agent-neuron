@@ -875,6 +875,37 @@ fn run_refuses_a_file_that_does_not_check() {
 }
 
 #[test]
+fn deep_input_json_is_refused_without_aborting() {
+    let temp = Temp::new("deep-input");
+    let net = temp.write("network.json", &network("", &[]));
+    let deep = format!("{}null{}", "[".repeat(100_000), "]".repeat(100_000));
+    let inputs = inputs_file(&temp, &[("0", "src", &deep)]);
+    let out = run_cli(&temp, &net, &inputs, &[]);
+    assert_eq!(out.status.code(), Some(1), "the process did not exit cleanly");
+    let err = stderr(&out);
+    assert!(has(&err, "line 1: not JSON") && has(&err, "nesting limit of 128 exceeded"), "{err}");
+}
+
+#[test]
+fn deep_process_output_is_junk_without_aborting() {
+    let temp = Temp::new("deep-output");
+    let deep = format!("{}null{}", "[".repeat(100_000), "]".repeat(100_000));
+    let script = temp.write("deep.sh", &format!("#!/bin/sh\nprintf '%s' '{deep}'\n"));
+    let net = temp.write(
+        "network.json",
+        &network("", &[("j", "\"run\"", &format!("[\"sh\", \"{}\"]", script.to_string_lossy()), "")]),
+    );
+    let inputs = inputs_file(&temp, &[("0", "src", "{}")]);
+    let out = run_cli(&temp, &net, &inputs, &["--trace", &temp.path("t.json").to_string_lossy()]);
+    assert!(out.status.success(), "the engine survived: {}", stderr(&out));
+    let trace = std::fs::read_to_string(temp.path("t.json")).unwrap();
+    assert!(
+        has(&trace, "\"code\":\"junk\"") && count(&trace, "\"type\":\"error\"") == 1,
+        "{trace}"
+    );
+}
+
+#[test]
 fn run_resolves_a_file_named_bare_against_the_callers_cwd() {
     // The declaring file's directory is the working directory of its neurons
     // (2.4); a file named bare (no directory in the argument) sits in the

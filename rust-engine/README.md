@@ -32,6 +32,12 @@ of my own, written into a scratch directory outside the repository.
 - `check`-strength validation of network files (the errors of 2.7, needed for
   the refusal fixtures); a file failing them, or a network with an `http`
   neuron, refuses to run.
+- Every JSON ingress uses the one parser in `src/json.rs`, with a nesting limit
+  of 128 arrays and objects in any combination. A value at the boundary is
+  accepted; one container deeper returns a parse error at that container's byte
+  offset. The limit covers network and side files, inputs, process and HTTP
+  output, MCP and peer wire input, so deeply nested JSON cannot abort the engine
+  with a stack overflow.
 
 ## M1 — the process layer
 
