@@ -6,7 +6,8 @@
 // processes and real deadlines are timing-sensitive), and so do these.
 use rust_engine::json::{self, Value};
 use std::io::{BufRead, Write as _};
-use std::path::Path;
+use std::os::unix::fs::{symlink, PermissionsExt};
+use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
@@ -25,8 +26,19 @@ struct Client {
 
 impl Client {
     fn start() -> Client {
-        let mut child = Command::new(engine())
-            .arg("mcp")
+        let mut command = Command::new(engine());
+        command.arg("mcp");
+        Self::start_command(&mut command)
+    }
+
+    fn start_in(tmp: &Path) -> Client {
+        let mut command = Command::new(engine());
+        command.arg("mcp").env("TMPDIR", tmp);
+        Self::start_command(&mut command)
+    }
+
+    fn start_command(command: &mut Command) -> Client {
+        let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -144,6 +156,12 @@ impl Client {
         let (body, _) = self.tool_body(reply);
         body.get("job_id").and_then(|j| j.as_str()).expect("job_id").to_string()
     }
+
+    fn stop(&mut self) {
+        self.stdin.take();
+        let status = self.child.wait().expect("the server exits");
+        assert!(status.success(), "the server exit status is {status}");
+    }
 }
 
 fn engine() -> &'static str {
@@ -205,6 +223,38 @@ impl Drop for Temp {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.dir);
     }
+}
+
+fn trace_dir(temp: &Temp) -> PathBuf {
+    let dirs = std::fs::read_dir(&temp.dir)
+        .expect("read the scratch temp directory")
+        .map(|entry| entry.expect("temp entry").path())
+        .filter(|path| {
+            path.file_name()
+                .is_some_and(|name| name.to_string_lossy().starts_with("agent-neuron-mcp-"))
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(dirs.len(), 1, "one server-owned trace directory: {dirs:?}");
+    dirs.into_iter().next().expect("the trace directory")
+}
+
+fn mode(path: &Path) -> u32 {
+    std::fs::metadata(path).expect("file metadata").permissions().mode() & 0o777
+}
+
+fn resource_text(client: &mut Client, id: u64, uri: &str) -> String {
+    let reply = client.rpc(
+        id,
+        &format!(r#"{{"jsonrpc":"2.0","id":"ID","method":"resources/read","params":{{"uri":"{uri}"}}}}"#),
+    );
+    let contents = client
+        .result_of(&reply)
+        .get("contents")
+        .and_then(|c| c.as_arr())
+        .expect("resource contents")
+        .to_vec();
+    assert_eq!(contents.len(), 1);
+    contents[0].get("text").and_then(|t| t.as_str()).expect("resource text").to_string()
 }
 
 fn spec_examples() -> String {
@@ -1212,6 +1262,115 @@ fn subscribe_sees_the_runs_updates() {
         &format!(r#"{{"jsonrpc":"2.0","id":"ID","method":"resources/unsubscribe","params":{{"uri":"run://{job}"}}}}"#),
     );
     assert!(c.result_of(&reply).keys().is_empty());
+}
+
+#[test]
+fn kept_traces_use_a_fresh_private_directory_and_cleanup_preserves_preexisting_paths() {
+    let temp = Temp::new("trace-private");
+    let target = temp.write("target.txt", "untouched");
+    // `exec` keeps the shell's pid, so this plants the issue's predictable
+    // directory and first synchronous trace symlink before the server starts.
+    let mut command = Command::new("sh");
+    command
+        .arg("-c")
+        .arg(r#"dir="$1/agent-neuron-mcp-$$"; mkdir "$dir" && ln -s "$2" "$dir/trace-sync-1.json" && exec "$3" mcp"#)
+        .arg("sh")
+        .arg(&temp.dir)
+        .arg(&target)
+        .arg(engine())
+        .env("TMPDIR", &temp.dir);
+    let mut c = Client::start_command(&mut command);
+    let legacy = temp.dir.join(format!("agent-neuron-mcp-{}", c.child.id()));
+    handshake(&mut c);
+    let net = temp.write("net.json", &network("private", &[("e", "\"run\"", r#"["cat"]"#, "")]));
+
+    let reply = c.rpc(3, &run_call(&net, plain_inputs(), r#","keep_trace":true"#));
+    let (body, is_error) = c.tool_body(&reply);
+    assert!(!is_error, "{}", json::write(&body));
+    let sync_trace = PathBuf::from(body.get("trace_path").and_then(|p| p.as_str()).expect("sync trace path"));
+    let owned = sync_trace.parent().expect("trace parent").to_path_buf();
+    assert_ne!(owned, legacy, "a pre-existing predictable directory is never reused");
+    assert_eq!(mode(&owned), 0o700);
+    assert_eq!(mode(&sync_trace), 0o600);
+    assert_eq!(std::fs::read_to_string(&target).expect("target"), "untouched");
+    assert_eq!(
+        resource_text(&mut c, 4, "trace://sync/1"),
+        std::fs::read_to_string(&sync_trace).expect("sync trace")
+    );
+
+    let reply = c.rpc(5, &start_call(&net, plain_inputs()));
+    let job = c.job_of(&reply);
+    let reply = c.rpc(6, &poll_call(&job, 10_000));
+    let (body, is_error) = c.tool_body(&reply);
+    assert!(!is_error, "{}", json::write(&body));
+    let async_trace = PathBuf::from(body.get("trace_path").and_then(|p| p.as_str()).expect("async trace path"));
+    assert_eq!(async_trace.parent(), Some(owned.as_path()));
+    assert_eq!(mode(&async_trace), 0o600);
+    assert_eq!(
+        resource_text(&mut c, 7, &format!("trace://{job}")),
+        std::fs::read_to_string(&async_trace).expect("async trace")
+    );
+
+    c.stop();
+    assert!(!owned.exists(), "the server removes only the directory it created");
+    assert!(legacy.exists(), "the pre-existing directory survives server cleanup");
+    assert!(legacy
+        .join("trace-sync-1.json")
+        .symlink_metadata()
+        .expect("legacy symlink")
+        .file_type()
+        .is_symlink());
+    assert_eq!(std::fs::read_to_string(target).expect("target after cleanup"), "untouched");
+}
+
+#[test]
+fn managed_trace_files_refuse_existing_files_and_symlinks() {
+    let temp = Temp::new("trace-exclusive");
+    let mut c = Client::start_in(&temp.dir);
+    handshake(&mut c);
+    let net = temp.write("net.json", &network("exclusive", &[("e", "\"run\"", r#"["cat"]"#, "")]));
+    let dir = trace_dir(&temp);
+    let target = temp.write("target.txt", "untouched");
+    symlink(&target, dir.join("trace-sync-1.json")).expect("plant trace symlink");
+
+    let reply = c.rpc(3, &run_call(&net, plain_inputs(), r#","keep_trace":true"#));
+    let (body, is_error) = c.tool_body(&reply);
+    assert!(is_error, "{}", json::write(&body));
+    assert!(body.get("trace_error").and_then(|e| e.as_str()).is_some());
+    assert!(body.get("trace_path").is_none());
+    assert_eq!(std::fs::read_to_string(&target).expect("symlink target"), "untouched");
+
+    let existing = dir.join("trace-sync-2.json");
+    std::fs::write(&existing, "existing").expect("plant existing trace");
+    let reply = c.rpc(4, &run_call(&net, plain_inputs(), r#","keep_trace":true"#));
+    let (body, is_error) = c.tool_body(&reply);
+    assert!(is_error, "{}", json::write(&body));
+    assert_eq!(std::fs::read_to_string(existing).expect("existing trace"), "existing");
+    c.stop();
+}
+
+#[test]
+fn an_unwritable_trace_parent_makes_keep_trace_a_tool_error() {
+    let uid = Command::new("id").arg("-u").output().expect("query the effective user id");
+    assert!(uid.status.success(), "id -u succeeds");
+    if String::from_utf8_lossy(&uid.stdout).trim() == "0" {
+        eprintln!("skipping the permission-denial assertion: root can create a trace directory inside a mode-0500 parent");
+        return;
+    }
+    let temp = Temp::new("trace-denied");
+    let blocked = temp.dir.join("blocked");
+    std::fs::create_dir(&blocked).expect("blocked temp directory");
+    std::fs::set_permissions(&blocked, std::fs::Permissions::from_mode(0o500)).expect("deny trace directory creation");
+    let net = temp.write("net.json", &network("denied", &[("e", "\"run\"", r#"["cat"]"#, "")]));
+    let mut c = Client::start_in(&blocked);
+    handshake(&mut c);
+    let reply = c.rpc(3, &run_call(&net, plain_inputs(), r#","keep_trace":true"#));
+    let (body, is_error) = c.tool_body(&reply);
+    assert!(is_error, "{}", json::write(&body));
+    assert!(body.get("trace_error").and_then(|e| e.as_str()).is_some());
+    assert_eq!(std::fs::read_dir(&blocked).expect("blocked directory").count(), 0);
+    c.stop();
+    std::fs::set_permissions(&blocked, std::fs::Permissions::from_mode(0o700)).expect("restore temp permissions");
 }
 
 #[test]
