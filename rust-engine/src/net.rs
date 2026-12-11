@@ -19,7 +19,7 @@
 use crate::fixture::Units;
 use crate::json::{parse, Value};
 use std::collections::{HashMap, HashSet};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 pub const MAX_I: i64 = 9_007_199_254_740_991; // 2^53 - 1
 
@@ -178,6 +178,32 @@ pub struct Link {
 pub struct NetFile {
     pub net: Network,
     pub dir: PathBuf,
+}
+
+/// Every composed file of a tree, keyed by its absolute lexical path. A
+/// relative spelling is not an identity: two parents may declare the same one
+/// (2.6). Symlinks are deliberately not collapsed.
+pub type NetFiles = HashMap<PathBuf, NetFile>;
+
+/// Normalize a path lexically, without resolving its symlinks (SPEC 2.6).
+pub fn normalized_path(path: &Path) -> PathBuf {
+    let absolute = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    let mut out = PathBuf::new();
+    for part in absolute.components() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            _ => out.push(part.as_os_str()),
+        }
+    }
+    out
+}
+
+/// The identity of a composed file, shared by loading, folds and planting.
+pub fn composed_path(dir: &Path, declared: &str) -> PathBuf {
+    normalized_path(&dir.join(declared))
 }
 
 #[derive(Debug, Clone)]

@@ -1,0 +1,7 @@
+{
+  "fixture": 0,
+  "description": "A cycle of composed files has no finite forest of instances: check reports the closing network key, and the engine refuses to start instead of recursing at plant.",
+  "refuses": true,
+  "inputs": [],
+  "expect": []
+}

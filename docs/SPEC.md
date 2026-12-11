@@ -371,6 +371,13 @@ own entry in the trace (7.1). Strength is not a link field (see appendix B).
 that whole network one neuron. The named file MUST have `entry` and `exit`,
 MUST NOT contain a `source`, and `exit` MUST NOT have outgoing links.
 
+A composed path's identity is its absolute **lexical** path: `.` and `..` are
+normalized without resolving symlinks. Equal lexical paths name one loaded file;
+a symlink spelling and its direct path remain distinct, and each declaring
+path's normalized directory is the base for its nested composed paths and its
+neurons' default working directories. A cycle of composed files is an error
+(2.7): it cannot plant a finite forest of instances.
+
 **One shared inner network per instance.** The inner network is started when
 the engine starts and is shared by every call to that instance: its level 1
 processes, their `maxInflight` slots and their state are shared; level 0
@@ -423,7 +430,8 @@ with file, line and column where it can, and exit non-zero on any error:
 schema violations; duplicate ids; a link naming an unknown id (SHOULD suggest
 the nearest id); a duplicated link; a link into a source; a `network` file that
 is missing, invalid, lacks `entry`/`exit`, has a source or an `exit` with
-outgoing links (errors); a cycle in which no neuron has `maxHops` (error); a `budget`
+outgoing links (errors); a cycle of composed files (2.6), reported at the `network`
+key that closes it (error); a cycle in which no neuron has `maxHops` (error); a `budget`
 or `cost` amount that is not a whole number from 0 to 2^53 - 1, a `cost` naming a unit the
 file's `budget` lacks, an empty `budget` or `cost`, or a non-source neuron with no `cost` in a file that
 has a `budget` (10.1) (errors); a `network` neuron that does not state `effect` and whose file contains a neuron with `effect`, or one that states it and whose file contains none (11.5) (errors); a `cost` above the file's ceiling in some unit (the neuron can never run),

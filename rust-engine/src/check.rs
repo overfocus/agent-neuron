@@ -19,12 +19,12 @@ pub fn main(args: &[String]) {
         eprintln!("usage: neuron-engine check <file>");
         std::process::exit(2);
     }
-    let path = Path::new(&args[0]);
+    let path = net::normalized_path(Path::new(&args[0]));
     if !path.is_file() {
         eprintln!("{}: cannot read (the file does not exist or is not a file)", args[0]);
         std::process::exit(2);
     }
-    let diags = tree(&args[0]);
+    let diags = tree_at(&path, &args[0]);
     for d in &diags {
         println!("{}", d.line_of());
     }
@@ -36,31 +36,38 @@ pub fn main(args: &[String]) {
 
 /// The findings of the whole tree one file starts, errors before the run.
 pub fn tree(path: &str) -> Vec<Diag> {
+    let normalized = net::normalized_path(Path::new(path));
+    tree_at(&normalized, path)
+}
+
+/// `path` is normalized once and used for every read and walk; `name` retains
+/// the requested spelling for diagnostics where that is useful.
+fn tree_at(path: &Path, name: &str) -> Vec<Diag> {
     let mut out = Vec::new();
     let mut seen: HashSet<PathBuf> = HashSet::new();
-    visit(Path::new(path), false, &mut out, &mut seen);
+    let mut visiting: HashSet<PathBuf> = HashSet::new();
+    visit(path, name, false, &mut out, &mut seen, &mut visiting);
     out
 }
 
 /// One file: its errors and warnings, then its composed files. A file already
-/// visited (a tree that loops back on itself) is not visited again: its rules
-/// do not change, so a second report would repeat one honest finding.
-fn visit(path: &Path, composed: bool, out: &mut Vec<Diag>, seen: &mut HashSet<PathBuf>) {
-    let name = path.to_string_lossy().to_string();
-    if let Ok(real) = std::fs::canonicalize(path) {
-        if !seen.insert(real) {
-            return;
-        }
+/// visited is not visited again; one already on the active stack closes a
+/// composition cycle, reported at the `network` key that closes it (2.6).
+fn visit(path: &Path, name: &str, composed: bool, out: &mut Vec<Diag>, seen: &mut HashSet<PathBuf>, visiting: &mut HashSet<PathBuf>) {
+    if !seen.insert(path.to_path_buf()) {
+        return;
     }
+    visiting.insert(path.to_path_buf());
     let text = match std::fs::read_to_string(path) {
         Ok(t) => t,
         Err(e) => {
             out.push(Diag {
                 error: true,
-                file: Some(name.clone()),
+                file: Some(name.to_string()),
                 pos: None,
                 message: format!("cannot read ({})", e),
             });
+            visiting.remove(path);
             return;
         }
     };
@@ -69,11 +76,11 @@ fn visit(path: &Path, composed: bool, out: &mut Vec<Diag>, seen: &mut HashSet<Pa
     let net = net::check_text(&text, Some(&dir_of(path)), composed, &mut found);
     for d in &mut found {
         if d.file.is_none() {
-            d.file = Some(name.clone());
+            d.file = Some(name.to_string());
         }
     }
     out.append(&mut found);
-    out.append(&mut warnings(&net, &scan, &name, &dir_of(path)));
+    out.append(&mut warnings(&net, &scan, name, &dir_of(path)));
     // The composed files (the declaration is a name relative to this file).
     let neuron_spans = scan.array_spans("neurons");
     for (i, n) in net.nodes.iter().enumerate() {
@@ -81,14 +88,15 @@ fn visit(path: &Path, composed: bool, out: &mut Vec<Diag>, seen: &mut HashSet<Pa
             crate::net::Kind::Network(rel) => rel.clone(),
             _ => continue,
         };
-        let inner_path = dir_of(path).join(&inner);
+        let inner_path = net::composed_path(&dir_of(path), &inner);
+        let inner_name = inner_path.to_string_lossy().to_string();
         if !inner_path.is_file() {
             // 2.7: a `network` file that is missing is an error, at the key
             // that names it.
             let span = neuron_spans.get(i).copied().unwrap_or(NONE_SPAN);
             out.push(Diag {
                 error: true,
-                file: Some(name.clone()),
+                file: Some(name.to_string()),
                 pos: scan.at(span, "network"),
                 message: format!("the network file '{}' is missing", inner),
             });
@@ -106,7 +114,7 @@ fn visit(path: &Path, composed: bool, out: &mut Vec<Diag>, seen: &mut HashSet<Pa
                     let key = if n.opts.may.is_some() { "may" } else { "network" };
                     out.push(Diag {
                         error: true,
-                        file: Some(name.clone()),
+                        file: Some(name.to_string()),
                         pos: scan.at(span, key),
                         message: why,
                     });
@@ -118,15 +126,26 @@ fn visit(path: &Path, composed: bool, out: &mut Vec<Diag>, seen: &mut HashSet<Pa
                     let key = if n.opts.effect { "effect" } else { "network" };
                     out.push(Diag {
                         error: true,
-                        file: Some(name.clone()),
+                        file: Some(name.to_string()),
                         pos: scan.at(span, key),
                         message: why,
                     });
                 }
             }
         }
-        visit(&inner_path, true, out, seen);
+        if visiting.contains(&inner_path) {
+            let span = neuron_spans.get(i).copied().unwrap_or(NONE_SPAN);
+            out.push(Diag {
+                error: true,
+                file: Some(name.to_string()),
+                pos: scan.at(span, "network"),
+                message: format!("composed file cycle: '{}' reaches '{}' (2.6)", name, inner),
+            });
+            continue;
+        }
+        visit(&inner_path, &inner_name, true, out, seen, visiting);
     }
+    visiting.remove(path);
 }
 
 /// The warnings of 2.7 one file's tree carries (errors are net.rs's own).
@@ -191,7 +210,7 @@ fn warnings(net: &crate::net::Network, scan: &Scan, file: &str, dir: &Path) -> V
         // A composed file with neurons costing a unit the declaring neuron's
         // cost does not name: those calls are always refused (10.5).
         if let crate::net::Kind::Network(rel) = &n.kind {
-            let inner_units = units_of_files(&dir.join(rel), &mut HashSet::new());
+            let inner_units = units_of_files(&net::composed_path(dir, rel), &mut HashSet::new());
             if let (Some(cost), Some(units)) = (&n.opts.cost, inner_units) {
                 let lacks: Vec<String> = units.iter().filter(|u| !cost.iter().any(|(cu, _)| cu == *u)).cloned().collect();
                 if !lacks.is_empty() {
@@ -249,10 +268,8 @@ fn findable(name: &str, cwd: Option<&str>, dir: &Path) -> bool {
 /// be refused (10.5). A file that cannot be read or does not parse
 /// contributes nothing (its errors are reported on their own).
 fn units_of_files(path: &Path, seen: &mut HashSet<PathBuf>) -> Option<Vec<String>> {
-    if let Ok(real) = std::fs::canonicalize(path) {
-        if !seen.insert(real) {
-            return None;
-        }
+    if !seen.insert(path.to_path_buf()) {
+        return None;
     }
     let text = std::fs::read_to_string(path).ok()?;
     let mut diags = Vec::new();
@@ -270,7 +287,7 @@ fn units_of_files(path: &Path, seen: &mut HashSet<PathBuf>) -> Option<Vec<String
             }
         }
         if let crate::net::Kind::Network(rel) = &n.kind {
-            let more = units_of_files(&dir_of(path).join(rel), seen);
+            let more = units_of_files(&net::composed_path(&dir_of(path), rel), seen);
             if let Some(more) = more {
                 for u in more {
                     if !units.contains(&u) {

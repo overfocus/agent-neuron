@@ -767,8 +767,8 @@ fn describe_network_refuses_what_does_not_check_and_ends_a_loop() {
     assert_eq!(body.get("ok").and_then(|b| b.as_bool()), Some(false));
     assert!(!body.get("errors").and_then(|e| e.as_arr()).expect("errors").is_empty());
     assert!(body.get("network").is_none());
-    // A composed file that composes itself checks clean; the description
-    // ends at the loop and marks it rather than recursing.
+    // A composed file that composes itself is a positioned check error (2.6);
+    // describe refuses it rather than returning a recursively marked graph.
     let top = temp.write(
         "top.json",
         r#"{"version":0,"name":"top","description":"t","neurons":[{"id":"src","description":"in","source":true},{"id":"c","description":"c","network":"loop.json"}],"links":[{"from":"src","to":"c"}]}"#,
@@ -779,26 +779,18 @@ fn describe_network_refuses_what_does_not_check_and_ends_a_loop() {
     );
     let reply = c.rpc(3, &describe_call(&top));
     let (body, is_error) = c.tool_body(&reply);
-    assert!(!is_error, "{}", json::write(&body));
-    let inner = body
-        .get("network")
-        .and_then(|n| n.get("neurons"))
-        .and_then(|n| n.as_arr())
-        .and_then(|n| n.get(1))
-        .and_then(|n| n.get("network"))
-        .expect("the composed file")
-        .clone();
-    assert_eq!(inner.get("name").and_then(|n| n.as_str()), Some("loop"));
-    let again = inner
-        .get("neurons")
-        .and_then(|n| n.as_arr())
-        .and_then(|n| n.first())
-        .and_then(|n| n.get("network"))
-        .expect("the loop's mark")
-        .clone();
-    assert_eq!(again.get("cycle").and_then(|b| b.as_bool()), Some(true));
-    assert_eq!(again.get("file").and_then(|f| f.as_str()), Some("loop.json"));
-    assert!(again.get("neurons").is_none());
+    assert!(is_error, "{}", json::write(&body));
+    assert_eq!(body.get("ok").and_then(|b| b.as_bool()), Some(false));
+    let errors = body.get("errors").and_then(|e| e.as_arr()).expect("cycle errors");
+    assert!(errors.iter().any(|error| {
+        error
+            .get("message")
+            .and_then(|m| m.as_str())
+            .is_some_and(|m| m.contains("composed file cycle"))
+            && error.get("line").and_then(|l| l.as_u64()).is_some()
+            && error.get("col").and_then(|c| c.as_u64()).is_some()
+    }));
+    assert!(body.get("network").is_none());
     // A field the schema does not hold is refused, with the tool's name.
     let reply = c.rpc(
         4,

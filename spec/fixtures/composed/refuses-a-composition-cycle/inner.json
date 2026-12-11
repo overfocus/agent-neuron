@@ -1,0 +1,12 @@
+{
+  "version": 0,
+  "description": "This file is a valid composed file by itself, but its only neuron closes a cycle to the root.",
+  "neurons": [
+    {
+      "id": "back",
+      "network": "network.json"
+    }
+  ],
+  "entry": "back",
+  "exit": "back"
+}
