@@ -552,6 +552,116 @@ fn l1_cancel_of_running_call() {
 }
 
 #[test]
+fn l1_timeout_sends_cancel_and_frees_the_slot_for_queued_work() {
+    // One slot and two calls that both exceed the timeout: each real cancel
+    // reply frees its slot, so the second starts after the first reply rather
+    // than after a hang kill and restart. The cost makes each commit visible.
+    let temp = Temp::new("l1-timeout-cancel-queue");
+    let log = temp.path("serve.log");
+    let net = temp.write(
+        "network.json",
+        &network(
+            "\"budget\": {\"credits\": 10}",
+            &[(
+                "s",
+                "\"serve\"",
+                &format!(
+                    "[\"python3\", \"{}\", \"1\", \"1000\", \"{}\"]",
+                    progs("composed_serve.py"),
+                    log.to_string_lossy()
+                ),
+                ", \"timeout\": 150, \"cost\": {\"credits\": 1}",
+            )],
+        ),
+    );
+    let inputs = inputs_file(&temp, &[("0", "src", "{}"), ("25", "src", "{}")]);
+    let out = run_cli(&temp, &net, &inputs, &["--trace", &temp.path("t.json").to_string_lossy()]);
+    assert!(out.status.success(), "stderr: {}", stderr(&out));
+
+    let said = std::fs::read_to_string(&log).unwrap_or_default();
+    assert_eq!(
+        said,
+        concat!(
+            "{\"what\":\"start\",\"re\":1}\n",
+            "{\"what\":\"cancel\",\"re\":1}\n",
+            "{\"what\":\"start\",\"re\":2}\n",
+            "{\"what\":\"cancel\",\"re\":2}\n",
+        ),
+        "the program's own record of the protocol"
+    );
+    let trace = std::fs::read_to_string(temp.path("t.json")).unwrap();
+    assert_eq!(count(&trace, "\"code\":\"timeout\""), 2, "{}", trace);
+    assert_eq!(count(&trace, "\"what\":\"cancel\""), 2, "{}", trace);
+    assert_eq!(count(&trace, "\"what\":\"commit\""), 2, "{}", trace);
+    assert_eq!(count(&trace, "\"type\":\"finished\""), 2, "{}", trace);
+    assert!(
+        !has(&trace, "\"what\":\"term\"")
+            && !has(&trace, "\"what\":\"kill\"")
+            && !has(&trace, "\"what\":\"restart\"")
+            && !has(&trace, "\"code\":\"crash\""),
+        "a cancellation reply avoided a hang and restart: {}",
+        trace
+    );
+    let mut rest = trace.as_str();
+    for needle in [
+        "\"code\":\"timeout\"",
+        "\"what\":\"cancel\"",
+        "\"what\":\"commit\"",
+        "\"type\":\"finished\"",
+        "\"code\":\"timeout\"",
+        "\"what\":\"cancel\"",
+        "\"what\":\"commit\"",
+        "\"type\":\"finished\"",
+    ] {
+        let at = rest
+            .find(needle)
+            .unwrap_or_else(|| panic!("missing {} after the prior event: {}", needle, trace));
+        rest = &rest[at + needle.len()..];
+    }
+}
+
+#[test]
+fn l1_effect_timeout_sends_cancel_and_records_unknown() {
+    let temp = Temp::new("l1-effect-timeout-cancel");
+    let log = temp.path("serve.log");
+    let net = temp.write(
+        "network.json",
+        &network(
+            "",
+            &[(
+                "s",
+                "\"serve\"",
+                &format!(
+                    "[\"python3\", \"{}\", \"1\", \"1000\", \"{}\"]",
+                    progs("composed_serve.py"),
+                    log.to_string_lossy()
+                ),
+                ", \"timeout\": 150, \"effect\": true",
+            )],
+        ),
+    );
+    let inputs = inputs_file(&temp, &[("0", "src", "{}")]);
+    let out = run_cli(&temp, &net, &inputs, &["--trace", &temp.path("t.json").to_string_lossy()]);
+    assert!(out.status.success(), "stderr: {}", stderr(&out));
+    let said = std::fs::read_to_string(&log).unwrap_or_default();
+    assert_eq!(
+        said, "{\"what\":\"start\",\"re\":1}\n{\"what\":\"cancel\",\"re\":1}\n",
+        "the effect call received its cancellation"
+    );
+    let trace = std::fs::read_to_string(temp.path("t.json")).unwrap();
+    assert!(
+        has(&trace, "\"type\":\"unknown\"") && has(&trace, "\"code\":\"timeout\""),
+        "{}",
+        trace
+    );
+    assert!(
+        !has(&trace, "\"what\":\"term\"") && !has(&trace, "\"what\":\"restart\""),
+        "{}",
+        trace
+    );
+}
+
+#[test]
 fn l1_ping_and_pong() {
     // Long idle gap with a short ping interval: pings are answered and
     // nobody hangs.
