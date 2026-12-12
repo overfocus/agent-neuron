@@ -90,9 +90,10 @@ of my own, written into a scratch directory outside the repository.
   The same holds for a pipe or socket the engine inherits open (`--stream
   >(cmd)` in a shell), whose flags it never changes: others may hold it, and
   what they write can land between the engine's lines, or inside one while the
-  pipe is full. `--stream /dev/stdout` (or stderr) on a pipe goes down the same
-  pipe as the run's own output, so it is written in turn with that and waits
-  for the reader as that does: no line is split, and no reader is cut off.
+  pipe is full. When it is the run's own stdout or stderr
+  (`--stream /dev/stdout | consumer`), what the run says is mixed in between
+  the events, each line whole; the run's own output waits for a reader that
+  stopped, as it does with no stream.
 - `neuron-engine check <file>` (SPEC 2.7): the closed schema's errors
   (duplicate ids, a link naming an unknown id with the nearest-id suggestion,
   a duplicated link, a link into a source, the composed-file rules —

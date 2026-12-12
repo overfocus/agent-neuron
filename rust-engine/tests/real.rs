@@ -1198,8 +1198,12 @@ fn run_with_paused_reader(temp: &Temp, inputs: &Path, pause_ms: u64) -> (Output,
 /// still coming 600 ms into the run (a trace cuts one payload to 2000
 /// characters, so it takes many).
 fn filling_inputs(temp: &Temp) -> PathBuf {
+    filling_inputs_every(temp, 5)
+}
+
+fn filling_inputs_every(temp: &Temp, ms: usize) -> PathBuf {
     let payload = format!("{{\"n\": 1, \"pad\": \"{}\"}}", "x".repeat(1800));
-    let times: Vec<String> = (0..120).map(|i| (i * 5).to_string()).collect();
+    let times: Vec<String> = (0..120).map(|i| (i * ms).to_string()).collect();
     let entries: Vec<(&str, &str, &str)> = times.iter().map(|at| (at.as_str(), "src", payload.as_str())).collect();
     inputs_file(temp, &entries)
 }
@@ -1346,7 +1350,7 @@ fn a_stream_on_the_runs_own_stdout_never_splits_a_line() {
         .arg("run")
         .arg(temp.path("network.json"))
         .arg("--inputs")
-        .arg(filling_inputs(&temp))
+        .arg(filling_inputs_every(&temp, 0))
         .arg("--trace")
         .arg(temp.path("t.json"))
         .args(["--stream", "/dev/stdout"])
@@ -1354,7 +1358,7 @@ fn a_stream_on_the_runs_own_stdout_never_splits_a_line() {
         .stderr(std::process::Stdio::null())
         .spawn()
         .unwrap();
-    std::thread::sleep(Duration::from_millis(900));
+    std::thread::sleep(Duration::from_millis(600));
     let mut said = String::new();
     child.stdout.take().unwrap().read_to_string(&mut said).unwrap();
     assert!(child.wait().unwrap().success());
@@ -1364,6 +1368,40 @@ fn a_stream_on_the_runs_own_stdout_never_splits_a_line() {
     for line in said.lines() {
         assert!(rust_engine::json::parse(line).is_ok(), "a split line: {line}");
     }
+}
+
+/// The stream on the run's own stderr, unread: the cut-off message would go to
+/// the very reader that stopped, so it is not said, and the run goes on to
+/// write its trace. (Its last line then waits for the reader, as any does.)
+#[test]
+fn a_stream_on_the_runs_own_stderr_never_holds_the_trace_back() {
+    use std::io::Read;
+    let temp = Temp::new("stream-stderr");
+    temp.write("network.json", &serve_network(1, 5000));
+    let trace = temp.path("t.json");
+    let mut child = Command::new(engine())
+        .arg("run")
+        .arg(temp.path("network.json"))
+        .arg("--inputs")
+        .arg(filling_inputs(&temp))
+        .arg("--trace")
+        .arg(&trace)
+        .args(["--stream", "/dev/stderr"])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut unread = child.stderr.take().unwrap();
+    let began = Instant::now();
+    while !trace.exists() && began.elapsed() < Duration::from_secs(12) {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let written = trace.exists();
+    let mut said = String::new();
+    unread.read_to_string(&mut said).unwrap();
+    assert!(child.wait().unwrap().success());
+    assert!(written, "the stream held the trace back");
+    assert!(!has(&said, "cut off"), "{said}");
 }
 
 // -- A composed neuron whose inside fails (2.6 step 3) ----------------------

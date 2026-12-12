@@ -248,23 +248,55 @@ fn nonblocking(file: &File) -> bool {
     flags >= 0 && flags & O_NONBLOCK != 0
 }
 
-/// The engine's own stdout or stderr, when that is the pipe the stream names.
-fn own_output(file: &File) -> Option<File> {
-    use std::os::unix::fs::MetadataExt;
-    let of = |f: &File| f.metadata().ok().map(|m| (m.dev(), m.ino()));
-    let own = [
-        std::io::stdout().as_fd().try_clone_to_owned(),
-        std::io::stderr().as_fd().try_clone_to_owned(),
-    ];
-    own.into_iter()
-        .filter_map(|fd| fd.ok().map(File::from))
-        .find(|own| of(own).is_some_and(|id| id.1 != 0 && Some(id) == of(file)))
+/// Whether the stream's pipe is the run's own stdout, its stderr, or both
+/// (`2>&1`), under whatever name.
+#[derive(Clone, Copy, Default)]
+struct Own {
+    stdout: bool,
+    stderr: bool,
+}
+
+impl Own {
+    /// What `file` is, and the run's own handle of it.
+    fn of(file: &File) -> (Own, Option<File>) {
+        use std::os::unix::fs::MetadataExt;
+        let id = |f: &File| f.metadata().ok().map(|m| (m.dev(), m.ino())).filter(|id| id.1 != 0);
+        let same = |fd: std::io::Result<std::os::fd::OwnedFd>| {
+            let own = File::from(fd.ok()?);
+            (id(&own).is_some() && id(&own) == id(file)).then_some(own)
+        };
+        let out = same(std::io::stdout().as_fd().try_clone_to_owned());
+        let err = same(std::io::stderr().as_fd().try_clone_to_owned());
+        let own = Own {
+            stdout: out.is_some(),
+            stderr: err.is_some(),
+        };
+        (own, out.or(err))
+    }
+
+    /// Write one line whole: what the run says itself takes the same locks, so
+    /// neither is found inside a line of the other.
+    fn write_line(self, mut file: &File, line: &[u8]) -> (usize, std::io::Result<()>) {
+        let _out = self.stdout.then(|| std::io::stdout().lock());
+        let _err = self.stderr.then(|| std::io::stderr().lock());
+        let mut done = 0;
+        while done < line.len() {
+            match file.write(&line[done..]) {
+                Ok(0) => return (done, Err(ErrorKind::WriteZero.into())),
+                Ok(n) => done += n,
+                Err(e) if e.kind() == ErrorKind::Interrupted => {}
+                Err(e) => return (done, Err(e)),
+            }
+        }
+        (done, Ok(()))
+    }
 }
 
 struct Out {
     /// The pipe may block its writer, so only the drain thread writes to it,
     /// never holding the lock: a write that is stuck holds up nobody else.
     blocks: bool,
+    own: Own,
     /// None once the stream is cut off or finished; closing it is what tells
     /// a reader the stream ended.
     file: Option<Arc<File>>,
@@ -313,6 +345,10 @@ impl Out {
 
     fn cut_off(&mut self, why: &str) {
         self.close();
+        if self.own.stderr {
+            // Its reader is the one that stopped: saying so would wait for it.
+            return;
+        }
         crate::host::say(&format!("the stream's reader {}; it is cut off (the run is unaffected)", why));
     }
 
@@ -328,26 +364,24 @@ impl Stream {
         let meta = std::fs::metadata(path);
         let kind = meta.map(|m| m.file_type());
         let is_pipe = kind.is_ok_and(|k| k.is_fifo() || k.is_socket());
-        let mut blocks = false;
+        let (mut blocks, mut own) = (false, Own::default());
         let file = if is_pipe {
             // A pipe with a reader when the run starts succeeds; without one
             // the stream is off (fail-open, 9.1), with its message.
             const O_WRONLY: i32 = 1;
+            const ENXIO: i32 = 6;
             let file = std::fs::OpenOptions::new()
                 .custom_flags(O_WRONLY | O_NONBLOCK)
                 .write(true)
                 .open(path)
-                .map_err(|_| format!("the stream pipe {} has no reader; the stream is off (9.1)", path))?;
-            match own_output(&file) {
-                // The run's own output already waits for this reader. The
-                // stream is written in turn with it, so neither is ever found
-                // inside a line of the other.
-                Some(own) => own,
-                None => {
-                    blocks = !nonblocking(&file);
-                    file
-                }
-            }
+                .map_err(|e| match e.raw_os_error() {
+                    Some(ENXIO) => format!("the stream pipe {} has no reader; the stream is off (9.1)", path),
+                    _ => format!("{}: cannot write ({}); the stream is off (9.1)", path, e),
+                })?;
+            let handle;
+            (own, handle) = Own::of(&file);
+            blocks = handle.is_some() || !nonblocking(&file);
+            handle.unwrap_or(file)
         } else {
             std::fs::OpenOptions::new()
                 .create(true)
@@ -358,6 +392,7 @@ impl Stream {
         };
         Ok(Stream(Arc::new(Mutex::new(Out {
             blocks,
+            own,
             file: Some(Arc::new(file)),
             pending: VecDeque::new(),
             moved: Instant::now(),
@@ -399,33 +434,33 @@ impl Stream {
     /// process, or when its reader goes.
     fn drain_blocking(&self) {
         loop {
-            let (file, line) = {
+            let (file, own, line) = {
                 let mut out = self.out();
                 let Some(file) = out.file.clone().filter(|_| !out.pending.is_empty()) else {
                     out.draining = false;
                     return;
                 };
                 let end = out.pending.iter().position(|b| *b == b'\n').map_or(out.pending.len(), |i| i + 1);
-                (file, out.pending.range(..end).copied().collect::<Vec<u8>>())
+                (file, out.own, out.pending.range(..end).copied().collect::<Vec<u8>>())
             };
-            let wrote = file.as_ref().write(&line);
+            let (done, wrote) = own.write_line(&file, &line);
             let mut out = self.out();
             if out.file.is_none() {
                 continue;
             }
+            if done > 0 {
+                out.pending.drain(..done);
+                out.moved = Instant::now();
+            }
             match wrote {
-                Ok(n) if n > 0 => {
-                    out.pending.drain(..n);
-                    out.moved = Instant::now();
-                }
-                Err(e) if e.kind() == ErrorKind::Interrupted => {}
+                Ok(()) => {}
                 // Someone else who holds the pipe made it nonblocking.
                 Err(e) if e.kind() == ErrorKind::WouldBlock => {
                     out.cut_off_if_stalled();
                     drop(out);
                     std::thread::sleep(STREAM_RETRY_MAX);
                 }
-                _ => out.close(),
+                Err(_) => out.close(),
             }
         }
     }
