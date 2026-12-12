@@ -901,14 +901,18 @@ fn serve_dispatch(p: &Peer, local: &str, init: ServeDispatchInit, post: host::Po
 
 /// A relayed line back into the host's shape: the worker sends a raw line's
 /// text (or marks it over the line cap), and the engine reads it exactly as
-/// it would have read the program's stdout — one parse, the same rule the
-/// local reader has (a JSON object with a string `type` is a protocol
-/// object; anything else is other text).
+/// it would have read the program's stdout: a JSON object with a string `type`
+/// is a protocol object; anything else is other text. A line the worker marks
+/// `junk` stays text whatever it parses as: the worker saw the program's
+/// bytes, and bytes that are not UTF-8 reach this side replaced.
 fn relayed_line(v: &Value) -> crate::host::Line {
     if v.get("overlong").and_then(Value::as_bool).unwrap_or(false) {
         return crate::host::Line::Overlong;
     }
     let text = v.get("text").and_then(Value::as_str).unwrap_or("").to_string();
+    if v.get("junk").and_then(Value::as_bool).unwrap_or(false) {
+        return crate::host::Line::Text(text);
+    }
     match json::parse(&text) {
         Ok(parsed) if parsed.is_obj() && parsed.get("type").and_then(Value::as_str).is_some() => crate::host::Line::Obj(parsed),
         _ => crate::host::Line::Text(text),
@@ -1329,7 +1333,7 @@ fn serve_host_conn(stream: TcpStream, token: &str, name: &str) {
             let wire = match msg.ev {
                 host::Ev::L1Line { line, .. } => match line {
                     host::Line::Obj(v) => Some(Obj::new().str("type", kind).str("text", json::write(&v)).build()),
-                    host::Line::Text(t) => Some(Obj::new().str("type", kind).str("text", t).build()),
+                    host::Line::Text(t) => Some(Obj::new().str("type", kind).str("text", t).set("junk", Value::Bool(true)).build()),
                     host::Line::Overlong => Some(Obj::new().str("type", kind).set("overlong", Value::Bool(true)).build()),
                 },
                 host::Ev::L1Down { exited, .. } => {

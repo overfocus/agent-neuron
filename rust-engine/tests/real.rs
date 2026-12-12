@@ -910,21 +910,7 @@ fn l0_output_that_is_not_utf8_is_junk() {
 #[test]
 fn l1_line_that_is_not_utf8_is_junk() {
     let temp = Temp::new("l1-utf8");
-    let prog = temp.write(
-        "serve.py",
-        r#"import json, sys
-out = sys.stdout.buffer
-for line in sys.stdin:
-    msg = json.loads(line)
-    if msg["type"] == "hello":
-        out.write(b'{"type":"ready","v":1}\n')
-    elif msg["type"] == "signal":
-        text = b"\xff" if msg["payload"] == "bad" else "\u00e9".encode()
-        out.write(b'{"type":"answer","re":%d,"payload":"%s"}\n' % (msg["re"], text))
-    out.flush()
-"#,
-    );
-    let command = format!("[\"python3\", \"{}\"]", prog.to_string_lossy());
+    let command = format!("[\"python3\", \"{}\"]", progs("serve_utf8.py"));
     let net = temp.write("network.json", &network("", &[("s", "\"serve\"", &command, ", \"timeout\": 5000")]));
     let inputs = inputs_file(&temp, &[("0", "src", "\"bad\""), ("300", "src", "\"good\"")]);
     let trace = temp.path("t.json");

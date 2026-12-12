@@ -1554,6 +1554,46 @@ fn a_peer_serve_enforces_its_ready_across_the_wire() {
     }
 }
 
+/// A line that is not UTF-8 is junk on a peer as it is here (3.2): the worker
+/// judged the program's bytes, and its verdict crosses the wire, so the text
+/// with the byte replaced is read neither as an answer nor as a `ready`.
+#[test]
+fn a_peer_serve_line_that_is_not_utf8_is_junk() {
+    let temp = Temp::new("peer-serve-utf8");
+    let inputs = temp.write(
+        "inputs.jsonl",
+        "{\"at\": 0, \"source\": \"src\", \"payload\": \"bad\"}\n\
+         {\"at\": 500, \"source\": \"src\", \"payload\": \"good\"}\n",
+    );
+    for mode in ["answer", "ready"] {
+        let text = serve_net(0, 5000).replace("serve.py\", \"0\"", &format!("serve_utf8.py\", \"{mode}\""));
+        assert!(text.contains("serve_utf8.py"), "{text}");
+        let net = temp.write("net.json", &text);
+        let local = run(&temp, &net, &inputs, &temp.path("local.json"), &[], &[]);
+        let port = free_port();
+        let _peer = start_worker(port, TOKEN, "b", &[], &["--serve"]);
+        let peers = temp.write("peers.json", &peers_text(port, TOKEN, "{\"s\": \"b\"}"));
+        let placed = ["--peers", peers.to_str().expect("a path")];
+        let remote = run(&temp, &net, &inputs, &temp.path("remote.json"), &placed, &[]);
+        if mode == "ready" {
+            assert!(!local.status.success(), "a bad ready started the local run");
+            assert!(!remote.status.success(), "a bad ready started the peer's run");
+            continue;
+        }
+        assert_eq!(stdout(&local), "\u{e9}\n", "{}", stderr(&local));
+        assert_eq!(stdout(&remote), "\u{e9}\n", "{}", stderr(&remote));
+        let kinds = |name: &str| -> Vec<(String, String)> {
+            let word = |e: &Value, k: &str| e.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+            events(&temp.path(name))
+                .iter()
+                .map(|e| (word(e, "type"), word(e, "code")))
+                .collect()
+        };
+        assert_eq!(kinds("local.json"), kinds("remote.json"));
+        assert!(kinds("remote.json").contains(&("error".into(), "junk".into())));
+    }
+}
+
 /// The mode-mismatch trap the hello already names for program and graph: a
 /// serve placement on a worker that cannot host one refuses at the handshake
 /// with its own wording, before any neuron of the run could have answered.
