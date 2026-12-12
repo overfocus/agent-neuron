@@ -260,7 +260,8 @@ fn run(args: &[String]) {
         },
     };
     // Every way out after the run goes through this, once the trace and the
-    // results are written (9.1).
+    // results are written (9.1). A signal's teardown does not: it ends the
+    // stream where it is.
     let finish_stream = || {
         if let Some(s) = &stream {
             s.finish();

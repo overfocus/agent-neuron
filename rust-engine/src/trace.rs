@@ -210,8 +210,10 @@ pub fn read_ids(path: &str) -> Result<Value, String> {
 }
 
 const STREAM_GRACE: Duration = Duration::from_millis(STREAM_GRACE_MS);
-/// How often a pipe with a backlog is tried again.
-const STREAM_RETRY: Duration = Duration::from_millis(5);
+/// How soon a pipe with a backlog is tried again: at once after the reader took
+/// something, so its speed decides, then ever later while it takes nothing.
+const STREAM_RETRY: Duration = Duration::from_micros(100);
+const STREAM_RETRY_MAX: Duration = Duration::from_millis(5);
 /// The most bytes kept for a pipe that is read more slowly than the run
 /// writes; over it the reader is cut off, so a live run never grows without end.
 const STREAM_BACKLOG: usize = 64 * 1024 * 1024;
@@ -240,34 +242,34 @@ struct Out {
 
 impl Out {
     /// Write what the pipe takes now, and cut off a reader that has taken
-    /// nothing for the grace.
-    fn flush(&mut self) {
+    /// nothing for the grace. Says how long to wait before the next try.
+    fn flush(&mut self, waited: Duration) -> Duration {
+        let mut wait = (waited * 2).min(STREAM_RETRY_MAX);
         while !self.pending.is_empty() {
-            let Some(file) = &mut self.file else { return };
+            let Some(file) = &mut self.file else { break };
             match file.write(self.pending.as_slices().0) {
                 Ok(n) if n > 0 => {
                     self.pending.drain(..n);
                     self.moved = Instant::now();
+                    wait = STREAM_RETRY;
                 }
                 Err(e) if e.kind() == ErrorKind::Interrupted => {}
                 Err(e) if e.kind() == ErrorKind::WouldBlock => {
                     if self.moved.elapsed() > STREAM_GRACE {
-                        self.cut_off();
+                        self.cut_off(&format!("took nothing for {} ms", STREAM_GRACE_MS));
                     }
-                    return;
+                    break;
                 }
                 // Any other failure is the stream's, never the run's.
                 _ => self.close(),
             }
         }
+        wait
     }
 
-    fn cut_off(&mut self) {
+    fn cut_off(&mut self, why: &str) {
         self.close();
-        eprintln!(
-            "the stream stopped being read; it is cut off after {} ms (the run is unaffected)",
-            STREAM_GRACE_MS
-        );
+        eprintln!("the stream's reader {}; it is cut off (the run is unaffected)", why);
     }
 
     fn close(&mut self) {
@@ -324,24 +326,29 @@ impl Stream {
         }
         out.pending.extend(write(ev).as_bytes());
         out.pending.push_back(b'\n');
-        out.flush();
+        out.flush(STREAM_RETRY);
         if out.pending.len() > STREAM_BACKLOG {
-            out.cut_off();
+            out.cut_off(&format!("fell more than {} MiB behind", STREAM_BACKLOG >> 20));
         }
         // The rest is written as the reader takes it, not at the next event:
         // a quiet run would leave its reader in the middle of a line.
         if !out.pending.is_empty() && !out.draining {
-            out.draining = true;
             let stream = self.clone();
-            std::thread::spawn(move || loop {
-                std::thread::sleep(STREAM_RETRY);
-                let mut out = stream.out();
-                out.flush();
-                if out.pending.is_empty() {
-                    out.draining = false;
-                    return;
-                }
-            });
+            // With no thread to be had, the next event or the end writes it.
+            out.draining = std::thread::Builder::new().spawn(move || stream.drain()).is_ok();
+        }
+    }
+
+    fn drain(&self) {
+        let mut wait = STREAM_RETRY;
+        loop {
+            std::thread::sleep(wait);
+            let mut out = self.out();
+            wait = out.flush(wait);
+            if out.pending.is_empty() {
+                out.draining = false;
+                return;
+            }
         }
     }
 
@@ -349,17 +356,18 @@ impl Stream {
     /// grace to take the rest, then close the stream (9.1).
     pub fn finish(&self) {
         let began = Instant::now();
+        let mut wait = STREAM_RETRY;
         loop {
             let mut out = self.out();
-            out.flush();
+            wait = out.flush(wait);
             if out.pending.is_empty() {
                 return out.close();
             }
             if began.elapsed() > STREAM_GRACE {
-                return out.cut_off();
+                return out.cut_off(&format!("had not taken the rest {} ms after the run", STREAM_GRACE_MS));
             }
             drop(out);
-            std::thread::sleep(STREAM_RETRY);
+            std::thread::sleep(wait);
         }
     }
 }
@@ -369,14 +377,15 @@ mod tests {
     use super::*;
     use std::io::Read;
 
-    #[test]
-    fn a_backlog_reaches_its_reader_without_another_event() {
-        let path = std::env::temp_dir().join(format!("neuron-stream-quiet-{}.fifo", std::process::id()));
+    /// A stream on a pipe whose reader has it open, with `events` of 2 KB
+    /// emitted and none read; and the text the reader is owed.
+    fn backlogged(name: &str, events: usize) -> (Stream, File, String) {
+        let path = std::env::temp_dir().join(format!("neuron-stream-{}-{}.fifo", name, std::process::id()));
         let _ = std::fs::remove_file(&path);
         let made = std::process::Command::new("mkfifo").arg(&path).status().expect("mkfifo runs");
         assert!(made.success());
         // Opened for both, so the open does not wait for a writer.
-        let mut reader = std::fs::OpenOptions::new()
+        let reader = std::fs::OpenOptions::new()
             .read(true)
             .write(true)
             .open(&path)
@@ -384,22 +393,42 @@ mod tests {
         let stream = Stream::open(&path.to_string_lossy()).expect("the pipe has a reader");
         let _ = std::fs::remove_file(&path);
         let event = Obj::new().str("pad", "x".repeat(2000)).build();
-        let want = format!("{}\n", write(&event)).repeat(200);
-        for _ in 0..200 {
+        for _ in 0..events {
             stream.emit(&event);
         }
-        let backlog = stream.out().pending.len();
-        assert!(backlog > 0, "the pipe took everything");
-        let len = want.len();
+        assert!(!stream.out().pending.is_empty(), "the pipe took everything");
+        (stream, reader, format!("{}\n", write(&event)).repeat(events))
+    }
+
+    /// Reads `len` bytes on a thread of its own, as fast as they come.
+    fn read(mut reader: File, len: usize) -> std::sync::mpsc::Receiver<Vec<u8>> {
         let (done, got) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             let mut buf = vec![0; len];
-            let _ = done.send(reader.read_exact(&mut buf).map(|_| buf));
+            if reader.read_exact(&mut buf).is_ok() {
+                let _ = done.send(buf);
+            }
         });
+        got
+    }
+
+    #[test]
+    fn a_backlog_reaches_its_reader_without_another_event() {
+        let (_stream, reader, want) = backlogged("quiet", 200);
+        let got = read(reader, want.len());
+        let got = got.recv_timeout(Duration::from_secs(10)).expect("the backlog is written");
+        assert!(got == want.as_bytes(), "the lines differ");
+    }
+
+    /// The reader's speed decides, not how often the pipe is tried again.
+    #[test]
+    fn a_large_backlog_reaches_a_fast_reader_when_the_run_ends() {
+        let (stream, reader, want) = backlogged("large", 3000);
+        let got = read(reader, want.len());
+        stream.finish();
         let got = got
-            .recv_timeout(Duration::from_secs(10))
-            .expect("the backlog is written")
-            .expect("read");
+            .recv_timeout(Duration::from_secs(2))
+            .expect("a reader that keeps up is not cut off");
         assert!(got == want.as_bytes(), "the lines differ");
     }
 }
