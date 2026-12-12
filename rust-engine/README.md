@@ -47,9 +47,11 @@ of my own, written into a scratch directory outside the repository.
   injections at their `at` ms from time zero (the instant the last serve
   program said ready, CONFORMANCE 4.2's real analogue), the answers of the
   neurons with no outgoing links on stdout, one per line. Exit 1 on a run the
-  engine refused, or one whose answers, trace or result could not be written
-  (its mounts are torn down all the same); the streams and traces are written even in that case only
-  when the run had events to report.
+  engine refused; the streams and traces are written even in that case only
+  when the run had events to report. Exit 1 too when the answers, the trace
+  or the result could not be written; the run's mounts are torn down all the
+  same. A live run (`--inputs -`) is the exception: an answer nobody reads is
+  dropped and the run goes on, its stream the record.
 - The trace file (`--trace <out.json>`), format v1 per
   [TRACE.md](../docs/TRACE.md): the header (`format`, `version`, `library`,
   `engine` = `agent-neuron-rust`, the `demo` name, `ids`, `neurons`, `links`)

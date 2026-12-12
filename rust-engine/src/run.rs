@@ -151,10 +151,10 @@ pub fn run_with_stream(file: &str, opts: &RunOpts, sink: Option<StreamSink>) -> 
     // The desk's address (decision 0008, Appendix D): one page per run, its
     // token in the query, on the stderr lines (stdout carries the answers).
     if let Some(line) = eng.desk_line() {
-        eprintln!("{}", line);
+        crate::host::say(&line);
     }
     for line in eng.desk_people_lines() {
-        eprintln!("{}", line);
+        crate::host::say(&line);
     }
     // A run-level result (decision 0022) is folded from the events as they
     // are reported, beside the stream: a live run keeps none to read later.

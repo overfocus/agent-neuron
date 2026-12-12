@@ -123,7 +123,7 @@ fn conform(args: &[String]) {
 
 fn teardown_mounts(mounts: Vec<mounts::Mount>) {
     if let Err(why) = mounts::teardown(mounts) {
-        eprintln!("mount cleanup failed: {why}");
+        host::say(&format!("mount cleanup failed: {why}"));
         std::process::exit(1);
     }
 }
@@ -200,17 +200,17 @@ fn run(args: &[String]) {
     }
     let mounter = get("mcpfs").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("mcpfs-fusefs"));
     let mount_root = get("mount-root").map(PathBuf::from);
-    let mut mounts: Vec<mounts::Mount> = Vec::new();
+    let mut mounts = mounts::Held(Vec::new());
     if !mount_uris.is_empty() {
         match mounts::start(&mount_uris, &mounter, mount_root.as_deref()) {
             Ok(started) => {
                 for mount in &started {
                     host::grant_path(mount.tools());
                 }
-                mounts = started;
+                mounts.0 = started;
             }
             Err(why) => {
-                eprintln!("{why}");
+                host::say(&why);
                 std::process::exit(1);
             }
         }
@@ -240,7 +240,7 @@ fn run(args: &[String]) {
             Err(why) => {
                 // Fail-open (9.1): a missing reader is off, with one message
                 // on stderr; the run never waits on the stream.
-                eprintln!("{}", why);
+                host::say(&why);
             }
         }
     }
@@ -268,7 +268,7 @@ fn run(args: &[String]) {
             report(&file, result, trace_out.as_deref(), record, result_out.as_deref())
         }
         Err(why) => {
-            eprintln!("{}", why);
+            host::say(&why);
             1
         }
     };
@@ -279,7 +279,7 @@ fn run(args: &[String]) {
     if let Some(s) = &stream {
         s.finish();
     }
-    teardown_mounts(mounts);
+    teardown_mounts(std::mem::take(&mut mounts.0));
     if code != 0 {
         std::process::exit(code);
     }
@@ -296,12 +296,12 @@ fn report(
 ) -> i32 {
     let mut code = 0;
     if let Err(e) = run::print_answers(&result.answers) {
-        eprintln!("cannot write the answers ({})", e);
+        host::say(&format!("cannot write the answers ({})", e));
         code = 1;
     }
     if let Some(out) = trace_out {
         if let Err(why) = run::write_trace_checked(out, &result.events, &result.network, record) {
-            eprintln!("{}", why);
+            host::say(&why);
             return 1;
         }
     }
@@ -313,7 +313,7 @@ fn report(
     } else {
         result.network.name
     };
-    eprintln!("ran {}: {} events", demo, result.event_count);
+    host::say(&format!("ran {}: {} events", demo, result.event_count));
     // The run-level result (decision 0022): written last, and with it the run
     // exits 3 when a call ended in an error or an unknown.
     if let (Some(out), Some((value, ok))) = (result_out, &result.result) {
@@ -324,7 +324,7 @@ fn report(
             std::fs::write(out, format!("{}\n", line))
         };
         if let Err(e) = wrote {
-            eprintln!("{}: cannot write the result ({})", out, e);
+            host::say(&format!("{}: cannot write the result ({})", out, e));
             return 1;
         }
         if !ok && code == 0 {

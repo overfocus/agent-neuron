@@ -39,6 +39,12 @@ pub const STDERR_KEEP: usize = 4096;
 /// how long it gets to take the rest once the run is over (SPEC 9.1).
 pub const STREAM_GRACE_MS: u64 = 1000;
 
+/// One line on stderr. Unlike `eprintln!` it never panics: what a run says may
+/// be lost with its reader (`2>&1 | head -1`), the run and its cleanup not.
+pub fn say(line: &str) {
+    let _ = writeln!(std::io::stderr(), "{}", line);
+}
+
 #[derive(Debug)]
 pub enum L0Out {
     /// stdout carried more than 1 MiB.

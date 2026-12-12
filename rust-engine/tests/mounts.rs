@@ -3,12 +3,12 @@
 // is the lifecycle and the delivery — the mounter starts, the mount is waited
 // for, its tools/ joins every program's PATH, a neuron calls a mounted tool by
 // name, and the mount is torn down at the run's end.
-use rust_engine::json;
+use rust_engine::{json, mounts};
 use std::io::Read;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
-use std::process::{Child, Command, Output, Stdio};
+use std::process::{Child, Command, ExitStatus, Output, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
@@ -567,6 +567,22 @@ fn a_result_that_cannot_be_written_still_tears_the_mount_down() {
     assert_mount_gone(&mount_root);
 }
 
+/// Waits for the engine; one that hangs is killed and fails the test.
+fn wait_with_deadline(child: &mut Child, limit: Duration) -> ExitStatus {
+    let deadline = Instant::now() + limit;
+    loop {
+        if let Some(status) = child.try_wait().expect("poll the engine") {
+            return status;
+        }
+        if Instant::now() >= deadline {
+            signal_group(child.id(), 9);
+            let _ = child.wait();
+            panic!("the engine did not return within {}s", limit.as_secs());
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
 /// Nobody reads the run's stdout: its answers and its result cannot be
 /// written, which is an error to report after the cleanup, not a panic.
 #[test]
@@ -585,18 +601,7 @@ fn a_closed_stdout_still_writes_the_trace_and_tears_the_mount_down() {
         mount_root: mount_root.clone(),
     };
     drop(child.stdout.take());
-    let deadline = Instant::now() + Duration::from_secs(10);
-    let status = loop {
-        if let Some(status) = child.try_wait().expect("poll the engine") {
-            break status;
-        }
-        if Instant::now() >= deadline {
-            signal_group(child.id(), 9);
-            let _ = child.wait();
-            panic!("the engine did not return within 10s");
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    };
+    let status = wait_with_deadline(&mut child, Duration::from_secs(10));
     let stderr = std::fs::read_to_string(&log).expect("the log");
     assert_eq!(status.code(), Some(1), "{stderr}");
     assert!(
@@ -605,6 +610,56 @@ fn a_closed_stdout_still_writes_the_trace_and_tears_the_mount_down() {
     );
     assert!(std::path::Path::new(&trace).exists(), "the trace was not written: {stderr}");
     assert_mount_gone(&mount_root);
+}
+
+/// `2>&1 | head -1`: nobody reads what the run says either. Its messages are
+/// lost; its exit code, its trace and its cleanup are not.
+#[test]
+fn a_closed_stderr_changes_neither_the_exit_code_nor_the_teardown() {
+    for (stdout_closed, code) in [(false, 0), (true, 1)] {
+        let temp = Temp::new("closed-stderr");
+        let mount_root = temp.path("mount");
+        let trace = temp.path("trace.json");
+        let mut command = one_mount_command(&temp, &mount_root, &["--trace", &trace]);
+        command
+            .stdout(if stdout_closed { Stdio::piped() } else { Stdio::null() })
+            .stderr(Stdio::piped())
+            .process_group(0);
+        let mut child = command.spawn().expect("the engine starts");
+        let _helpers = HelperCleanup {
+            mount_root: mount_root.clone(),
+        };
+        drop(child.stdout.take());
+        drop(child.stderr.take());
+        let status = wait_with_deadline(&mut child, Duration::from_secs(10));
+        assert_eq!(status.code(), Some(code), "stdout closed: {stdout_closed}");
+        assert!(std::path::Path::new(&trace).exists(), "the trace was not written");
+        assert_mount_gone(&mount_root);
+    }
+}
+
+/// A run that panics unwinds past its own teardown; the mounts still go.
+#[test]
+fn a_panic_tears_the_mounts_down() {
+    let temp = Temp::new("panic");
+    let mounter = temp.executable("fake-mcpfs.sh", FAKE_MOUNTER);
+    let mount_root = temp.path("mount");
+    let _helpers = HelperCleanup {
+        mount_root: mount_root.clone(),
+    };
+    let started = mounts::start(
+        &["demo://server".to_string()],
+        std::path::Path::new(&mounter),
+        Some(std::path::Path::new(&mount_root)),
+    );
+    let held = mounts::Held(started.expect("the mount starts"));
+    let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+        let _held = held;
+        panic!("the run fails (expected by this test)");
+    }));
+    assert!(run.is_err());
+    assert_group_gone(format!("{mount_root}.mounter-pid"));
+    assert!(!std::path::Path::new(&mount_root).exists(), "the mount root outlived the panic");
 }
 
 #[test]
