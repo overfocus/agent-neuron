@@ -662,6 +662,28 @@ fn a_panic_tears_the_mounts_down() {
     assert!(!std::path::Path::new(&mount_root).exists(), "the mount root outlived the panic");
 }
 
+/// A usage error is found before anything starts: there is no mount to leave.
+#[test]
+fn an_invalid_option_is_refused_before_the_mounter_starts() {
+    for option in [["--at-once", "nope"], ["--at-once", "0"], ["--ping", "nope"]] {
+        let temp = Temp::new("usage");
+        let mount_root = temp.path("mount");
+        let command = one_mount_command(&temp, &mount_root, &option);
+        let (out, _helpers) = output_with_deadline(command, &mount_root, Duration::from_secs(10));
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(2), "{option:?}: {stderr}");
+        assert!(stderr.contains("usage:"), "{option:?}: {stderr}");
+        assert!(
+            !std::path::Path::new(&format!("{mount_root}.mounter-pid")).exists(),
+            "{option:?}: the mounter started"
+        );
+        assert!(
+            !std::path::Path::new(&mount_root).exists(),
+            "{option:?}: a mount directory was left"
+        );
+    }
+}
+
 #[test]
 fn a_missing_mounter_is_refused_before_anything_runs() {
     let temp = Temp::new("missing");

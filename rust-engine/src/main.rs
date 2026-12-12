@@ -162,6 +162,15 @@ fn run(args: &[String]) {
             _ => usage(),
         },
     };
+    let at_once = match get("at-once") {
+        None => None,
+        Some(v) => match v.parse::<u64>() {
+            Ok(n) if n >= 1 => Some(n),
+            _ => usage(),
+        },
+    };
+    // Every usage error is found above: `usage` exits at once, so nothing may
+    // have started yet that a run would have to clean up.
     let trace_out = get("trace");
     let stream_path = get("stream");
     // A live run (decision 0020) does not end at a time anyone knows: its
@@ -251,13 +260,7 @@ fn run(args: &[String]) {
         grants: get("grants"),
         peers: get("peers"),
         confine: get("confine"),
-        at_once: match get("at-once") {
-            None => None,
-            Some(v) => match v.parse::<u64>() {
-                Ok(n) if n >= 1 => Some(n),
-                _ => usage(),
-            },
-        },
+        at_once,
     };
     let result_out = get("result");
     opts.result = result_out.is_some();
