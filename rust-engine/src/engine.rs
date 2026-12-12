@@ -23,7 +23,7 @@
 // timeout, so a reply due at the timeout instant wins (SPEC 6.2 rule 7); every
 // other same-instant order falls out of the arm order. On the real host an
 // event's time is when the host read it, so a reply that made it to the queue
-// by its timeout instant goes first.
+// by its timeout instant goes first (`Wake::ends_a_wait`).
 use crate::fixture::{CallEntry, Input, Prog, Rule, Units};
 use crate::host::{self, Host, Line};
 use crate::json::{self, FiniteFloat, Obj, Value};
@@ -512,6 +512,18 @@ enum Wake {
     Retry {
         work: usize,
     },
+}
+
+impl Wake {
+    /// Is this the end of a `timeout` some process outcome was awaited for: a
+    /// call's, a start's `ready`, a cancelled call's slot, a `pong`? Each is
+    /// up only when the outcome took strictly longer (SPEC 6.2 rule 7, 3.2).
+    fn ends_a_wait(self) -> bool {
+        matches!(
+            self,
+            Wake::CallTimeout { .. } | Wake::StartDeadline { .. } | Wake::SlotDeadline { .. } | Wake::PongDeadline { .. }
+        )
+    }
 }
 
 pub struct RunOutcome {
@@ -1503,9 +1515,11 @@ impl Engine {
     /// One step of the engine on the real host: `drive` is this step and
     /// what its door decides.
     ///
-    /// A host event due at or before the next wake-up goes first; its time is
-    /// when the host read it, so work that ended in the same ms as its
-    /// timeout (6.2 rule 7) is here by its stamp. A deadline caps every wait:
+    /// A host event read before the next wake-up goes first; its time is when
+    /// the host read it. One read at the wake-up's own instant goes first when
+    /// the wake-up ends a wait (6.2 rule 7: a call times out only if it is
+    /// strictly longer), and after any other, which was set before the event
+    /// was read (rule 1; an injection, before the run). A deadline caps every wait:
     /// the pump never blocks past it. A process outcome may have emptied a
     /// composed call's inside, so 2.6 step 3's check follows every advance
     /// (only a wake-up used to make it, and the real host would otherwise
@@ -1667,9 +1681,10 @@ impl Engine {
         self.heap.pop().map(|Reverse((_, _, w))| w)
     }
 
-    /// One event from the real host, if one is due before the engine's next
-    /// wake-up (or, with `None` for the cap, one at all): the time is when the
-    /// host read it. `true` when an event was taken.
+    /// One event from the real host, if one was read before the engine's next
+    /// wake-up, or at it when that wake-up ends a wait (or, with `None` for
+    /// the cap, one at all): the time is when the host read it. `true` when an
+    /// event was taken.
     ///
     /// The cap of the wait is a generous bound, not a promise: the heap is
     /// never empty while anything is open (every running call has a timeout
@@ -1677,7 +1692,11 @@ impl Engine {
     /// host can no longer report on.
     fn host_step(&mut self, cap: Option<u64>) -> bool {
         let cap = cap.or_else(|| Some(self.now + 65_536));
-        let Some(m) = self.real.as_ref().expect("the real host").pump(cap) else {
+        let ties = self
+            .heap
+            .peek()
+            .is_some_and(|Reverse((t, _, w))| Some(*t) == cap && w.ends_a_wait());
+        let Some(m) = self.real.as_ref().expect("the real host").pump_to(cap, ties) else {
             return false;
         };
         self.now = self.now.max(m.t);
@@ -5968,5 +5987,100 @@ impl Engine {
         };
         uses[i] = 1;
         calls[i].clone()
+    }
+}
+
+#[cfg(test)]
+mod ties {
+    use super::*;
+
+    /// A real engine with one call of a program that outlasts the test, and
+    /// the instants of the call's timeout (300 ms) and of a second input
+    /// that replaces the first (`at`).
+    fn one_call(tag: &str, at: u64) -> (Engine, usize, u64, u64) {
+        let dir = std::env::temp_dir().join(format!("neuron-tie-{}-{}", tag, std::process::id()));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let path = dir.join("network.json");
+        let text = r#"{"version": 0, "name": "tie",
+  "neurons": [{"id": "src", "source": true}, {"id": "a", "run": ["/bin/sleep", "30"], "timeout": 300}],
+  "links": [{"from": "src", "to": "a"}]}"#;
+        std::fs::write(&path, text).expect("the network");
+        let (outer, files) = crate::runner::load_network_tree(&path).expect("the network loads");
+        let input = |at| Input {
+            at,
+            source: "src".into(),
+            payload: Value::Int(1),
+            replaces: Some("k".into()),
+            budget: None,
+        };
+        let mut eng = Engine::new_real(vec![input(0), input(at)], 10_000);
+        eng.plant(&outer, &files, Some(&dir)).expect("the network is planted");
+        assert!(eng.start_serves_err().is_none());
+        let zero = eng.t_zero;
+        for (i, at) in [0, at].into_iter().enumerate() {
+            eng.heap.push(Reverse((zero + at, i as u64, Wake::Inject(i))));
+            eng.injections += 1;
+        }
+        eng.real_step();
+        let _ = std::fs::remove_dir_all(&dir);
+        let l0 = eng.works[0].l0.expect("the call runs");
+        let timeout = eng
+            .heap
+            .iter()
+            .find_map(|Reverse((t, _, w))| matches!(w, Wake::CallTimeout { work: 0 }).then_some(*t))
+            .expect("the call's timeout is armed");
+        (eng, l0, timeout, zero + at)
+    }
+
+    /// The call's outcome as the host would queue it, read at `t`.
+    fn answer_at(eng: &Engine, l0: usize, t: u64) {
+        let out = host::L0Out::Answer(Value::Str("in time".into()));
+        eng.real
+            .as_ref()
+            .expect("the real host")
+            .push_at(t, host::Ev::L0Done { l0, out, started: true });
+    }
+
+    fn types(eng: &Engine) -> Vec<String> {
+        let word = |e: &Value| e.get("type").and_then(Value::as_str).unwrap_or("").to_string();
+        eng.events.iter().map(word).collect()
+    }
+
+    /// SPEC 6.2 rule 7: a call times out only if it is strictly longer than
+    /// its `timeout`.
+    #[test]
+    fn an_outcome_read_at_its_timeout_goes_first() {
+        let (mut eng, l0, timeout, _) = one_call("timeout", 60_000);
+        answer_at(&eng, l0, timeout);
+        eng.real_step();
+        let seen = types(&eng);
+        eng.kill_leftovers();
+        assert!(seen.contains(&"answer".to_string()), "{seen:?}");
+        assert!(!seen.contains(&"error".to_string()), "{seen:?}");
+    }
+
+    /// And one read after it does not.
+    #[test]
+    fn an_outcome_read_after_its_timeout_is_too_late() {
+        let (mut eng, l0, timeout, _) = one_call("late", 60_000);
+        answer_at(&eng, l0, timeout + 1);
+        eng.real_step();
+        let seen = types(&eng);
+        eng.kill_leftovers();
+        assert!(seen.contains(&"error".to_string()), "{seen:?}");
+    }
+
+    /// CONFORMANCE 4.1, SPEC 6.2 rule 5: an injection was set before the run,
+    /// so it goes first, and the call it replaces ends as its input goes stale.
+    #[test]
+    fn an_injection_goes_before_an_outcome_read_at_its_instant() {
+        let (mut eng, l0, _, at) = one_call("inject", 200);
+        answer_at(&eng, l0, at);
+        eng.real_step();
+        eng.real_step();
+        let seen = types(&eng);
+        eng.kill_leftovers();
+        assert!(seen.contains(&"drop".to_string()), "{seen:?}");
+        assert!(!seen.contains(&"answer".to_string()), "{seen:?}");
     }
 }

@@ -536,19 +536,30 @@ impl Host {
         }
     }
 
-    /// The next event: one already queued whose time is at or before the
-    /// absolute due time `t`, else a wait for one until `t`. `None` means the
-    /// wake-up at `t` is due and nothing arrived by then; a `t` of `None`
-    /// waits until one event arrives, however long.
+    /// An event as if it had been read at `t`.
+    #[cfg(test)]
+    pub fn push_at(&self, t: u64, ev: Ev) {
+        self.shared.q.lock().expect("the queue").push(HostMsg { t, ev });
+    }
+
+    /// The next event: one already queued whose time is before the absolute
+    /// due time `t`, else a wait for one until `t`. `None` means the wake-up
+    /// at `t` is due and nothing arrived before it; a `t` of `None` waits
+    /// until one event arrives, however long.
     pub fn pump(&self, t: Option<u64>) -> Option<HostMsg> {
+        self.pump_to(t, false)
+    }
+
+    /// `pump`, saying who goes first when an event was read at `t` itself:
+    /// the event (`ties`), when what is due is the end of a wait for it (SPEC
+    /// 6.2 rule 7), else the wake-up, which was set before the event was read
+    /// (rule 1).
+    pub fn pump_to(&self, t: Option<u64>, ties: bool) -> Option<HostMsg> {
+        let in_time = |m: &HostMsg| t.is_none_or(|t| m.t < t || (ties && m.t == t));
         let mut q = self.shared.q.lock().unwrap_or_else(|e| e.into_inner());
         loop {
             if !q.is_empty() {
-                // An event stamped before the wake's instant goes first; one
-                // stamped at it is a tie with the call's own wake-ups, and
-                // rule 7 gives those (timeout included, armed at the call's
-                // start) the instant: strict.
-                if t.map(|t| q[0].t < t).unwrap_or(true) {
+                if in_time(&q[0]) {
                     return Some(q.remove(0));
                 }
                 return None; // a later event: the wake-up at `t` goes first
@@ -569,9 +580,8 @@ impl Host {
             q = guard;
             if timeout.timed_out() {
                 // A last look: an event may have been pushed while its
-                // notification raced the timeout; the stamp decides, and a
-                // tie belongs to the wake-up.
-                if !q.is_empty() && q[0].t < t {
+                // notification raced the timeout; the stamp decides.
+                if !q.is_empty() && in_time(&q[0]) {
                     return Some(q.remove(0));
                 }
                 return None;
