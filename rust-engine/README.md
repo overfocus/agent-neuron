@@ -87,6 +87,14 @@ of my own, written into a scratch directory outside the repository.
   full pipe does not take is kept and written as the reader resumes, so its
   lines are always whole; a reader that takes nothing for 1 s, has not taken
   the rest 1 s after the run ends, or falls 64 MiB behind is cut off.
+  The same holds for a pipe or socket the engine inherits open (`--stream
+  >(cmd)` in a shell), whose flags it never changes: others may hold it, and
+  what they write can land between the engine's lines, or inside one while the
+  pipe is full. When it is the run's own stdout or stderr
+  (`--stream /dev/stdout | consumer`), what the run says is mixed in between
+  the events, each line whole. The run's own output still waits for a reader
+  that stopped, and the stream fills the pipe they share: one that never
+  resumes keeps the run from exiting and, on stdout, from writing its trace.
 - `neuron-engine check <file>` (SPEC 2.7): the closed schema's errors
   (duplicate ids, a link naming an unknown id with the nearest-id suggestion,
   a duplicated link, a link into a source, the composed-file rules —

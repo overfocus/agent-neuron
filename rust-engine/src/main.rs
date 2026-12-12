@@ -276,10 +276,11 @@ fn run(args: &[String]) {
     // rest of the stream now the trace and the results are written (9.1), and
     // the mounts end with the run. (A signal has a teardown of its own, which
     // ends the stream where it is.)
-    if let Some(s) = &stream {
-        s.finish();
-    }
+    let unsaid = stream.as_ref().and_then(|s| s.finish());
     teardown_mounts(std::mem::take(&mut mounts.0));
+    if let Some(line) = unsaid {
+        host::say(&line);
+    }
     if code != 0 {
         std::process::exit(code);
     }

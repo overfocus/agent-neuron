@@ -161,7 +161,7 @@ by them.
 - `examples/team-demo.mjs` builds and runs the debug binary
   (`rust-engine/target/debug/neuron-engine`) and rebuilds it when a source file
   is newer; the other demos use the release binary.
-- `--stream -` is not standard output: it writes a file named `-`.
+- `--stream -` is not standard output: it writes a file named `-`. `--stream /dev/stdout` is, with the answers mixed in.
 - A trace ends with a `finished` event per trace (SPEC 7.2); fixtures compare it only with `"finished": true`, as notes
   need `"notes": true`, so a fixture about something else does not change when the trace gains an event.
 - The conformance runner checks the live stream (SPEC 9.1) against the events of every run it makes, so an engine
