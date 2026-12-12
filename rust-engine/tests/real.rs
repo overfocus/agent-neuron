@@ -8,6 +8,7 @@ use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
 
 static COUNTER: AtomicUsize = AtomicUsize::new(0);
 
@@ -1134,6 +1135,120 @@ fn stream_pipe_without_reader_is_off() {
     let out = run_cli(&temp, &temp.path("network.json"), &inputs, &["--stream", &fifo.to_string_lossy()]);
     assert!(out.status.success(), "the run never waits on a stream: {}", stderr(&out));
     assert!(has(&stderr(&out), "no reader"), "{}", stderr(&out));
+}
+
+/// Runs the engine with its stream on a pipe whose reader has it open but
+/// takes nothing for `pause_ms`, then reads to the end: what the reader got.
+fn run_with_paused_reader(temp: &Temp, inputs: &Path, pause_ms: u64) -> (Output, String, Duration) {
+    use std::io::Read;
+    use std::os::unix::fs::OpenOptionsExt;
+    #[cfg(target_vendor = "apple")]
+    const O_NONBLOCK: i32 = 0x0004;
+    #[cfg(not(target_vendor = "apple"))]
+    const O_NONBLOCK: i32 = 0x0800;
+    std::fs::create_dir(temp.path("d")).unwrap();
+    let fifo = temp.path("d").join("events.fifo");
+    make_fifo(&fifo);
+    let mut reader = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(O_NONBLOCK)
+        .open(&fifo)
+        .expect("the reader opens first");
+    let began = Instant::now();
+    let mut child = Command::new(engine())
+        .arg("run")
+        .arg(temp.path("network.json"))
+        .arg("--inputs")
+        .arg(inputs)
+        .arg("--trace")
+        .arg(temp.path("t.json"))
+        .arg("--stream")
+        .arg(&fifo)
+        .current_dir(temp.dir.clone())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("the engine starts");
+    let pause = Duration::from_millis(pause_ms);
+    let mut exited = None;
+    while began.elapsed() < pause && exited.is_none() {
+        std::thread::sleep(Duration::from_millis(5));
+        exited = child.try_wait().unwrap().map(|_| began.elapsed());
+    }
+    let mut got = Vec::new();
+    let mut buf = [0u8; 4096];
+    loop {
+        // Asked before the read, so nothing written before the exit is missed.
+        let gone = exited.is_some() || child.try_wait().unwrap().is_some();
+        if gone {
+            exited.get_or_insert_with(|| began.elapsed());
+        }
+        match reader.read(&mut buf) {
+            Ok(n) if n > 0 => got.extend_from_slice(&buf[..n]),
+            _ if gone => break,
+            _ => std::thread::sleep(Duration::from_millis(2)),
+        }
+        assert!(began.elapsed() < Duration::from_secs(30), "the run never ended");
+    }
+    let out = child.wait_with_output().unwrap();
+    (out, String::from_utf8(got).unwrap(), exited.unwrap())
+}
+
+/// Inputs whose events overfill any pipe's buffer several times, and are
+/// still coming 600 ms into the run (a trace cuts one payload to 2000
+/// characters, so it takes many).
+fn filling_inputs(temp: &Temp) -> PathBuf {
+    let payload = format!("{{\"n\": 1, \"pad\": \"{}\"}}", "x".repeat(1800));
+    let times: Vec<String> = (0..120).map(|i| (i * 5).to_string()).collect();
+    let entries: Vec<(&str, &str, &str)> = times.iter().map(|at| (at.as_str(), "src", payload.as_str())).collect();
+    inputs_file(temp, &entries)
+}
+
+/// The trace's events, each as the one line the stream writes for it.
+fn trace_event_lines(temp: &Temp) -> Vec<String> {
+    std::fs::read_to_string(temp.path("t.json"))
+        .unwrap()
+        .lines()
+        .filter(|l| l.starts_with("    {\"type\":"))
+        .map(|l| l.trim_start().trim_end_matches(',').to_string())
+        .collect()
+}
+
+#[test]
+fn a_stream_reader_that_resumes_within_the_grace_gets_every_event_whole() {
+    let temp = Temp::new("stream-resume");
+    temp.write("network.json", &serve_network(1, 5000));
+    let inputs = filling_inputs(&temp);
+    let (out, stream, _) = run_with_paused_reader(&temp, &inputs, 400);
+    assert!(out.status.success(), "stderr: {}", stderr(&out));
+    assert!(!has(&stderr(&out), "cut off"), "{}", stderr(&out));
+    // The stream is the trace (9.1): the same lines, none split, joined or missing.
+    let events = trace_event_lines(&temp);
+    assert!(
+        events.iter().map(String::len).sum::<usize>() > 200_000,
+        "too few events to fill a pipe"
+    );
+    assert!(stream.ends_with('\n'), "the last line is whole");
+    let lines: Vec<&str> = stream.lines().collect();
+    assert_eq!(lines.len(), events.len(), "events missing or joined");
+    for (i, (line, event)) in lines.iter().zip(&events).enumerate() {
+        assert!(line == event, "line {i} is not event {i}");
+    }
+}
+
+#[test]
+fn a_stream_reader_that_never_resumes_is_cut_off_after_the_grace() {
+    let temp = Temp::new("stream-cut");
+    temp.write("network.json", &serve_network(1, 5000));
+    let inputs = filling_inputs(&temp);
+    let (out, stream, took) = run_with_paused_reader(&temp, &inputs, 15_000);
+    assert!(out.status.success(), "stderr: {}", stderr(&out));
+    assert_eq!(count(&stderr(&out), "cut off"), 1, "{}", stderr(&out));
+    assert!(took < Duration::from_secs(12), "the stream held the run up: {took:?}");
+    // What was written is a prefix of the trace's lines: nothing follows the cut.
+    let whole: String = trace_event_lines(&temp).iter().map(|l| format!("{l}\n")).collect();
+    assert!(!stream.is_empty() && stream.len() < whole.len());
+    assert!(whole.starts_with(&stream), "something follows the abandoned line");
 }
 
 // -- A composed neuron whose inside fails (2.6 step 3) ----------------------

@@ -80,7 +80,10 @@ of my own, written into a scratch directory outside the repository.
   0001).
 - The live stream (`--stream <path>`): a file or a pipe fed one event per line
   as they happen, never holding the run up. A pipe with no reader is off,
-  with one message on stderr (9.1), and the run is untouched by it.
+  with one message on stderr (9.1), and the run is untouched by it. What a
+  full pipe does not take is kept and written as the reader resumes, so its
+  lines are always whole; a reader that takes nothing for 1 s, has not taken
+  the rest 1 s after the run ends, or falls 64 MiB behind is cut off.
 - `neuron-engine check <file>` (SPEC 2.7): the closed schema's errors
   (duplicate ids, a link naming an unknown id with the nearest-id suggestion,
   a duplicated link, a link into a source, the composed-file rules —

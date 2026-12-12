@@ -1,8 +1,13 @@
 // The trace and the live stream (the `--trace` and `--stream` of `run`).
+use crate::host::STREAM_GRACE_MS;
 use crate::json::{write, Obj, Value};
 use crate::net::{Kind, Network};
-use std::io::Write;
+use std::collections::VecDeque;
+use std::fs::File;
+use std::io::{ErrorKind, Write};
 use std::os::unix::fs::OpenOptionsExt;
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
 
 pub const FORMAT: &str = "agent-neuron-trace";
 pub const VERSION: i64 = 1;
@@ -204,15 +209,73 @@ pub fn read_ids(path: &str) -> Result<Value, String> {
     }
 }
 
+const STREAM_GRACE: Duration = Duration::from_millis(STREAM_GRACE_MS);
+/// How soon a pipe with a backlog is tried again: at once after the reader took
+/// something, so its speed decides, then ever later while it takes nothing.
+const STREAM_RETRY: Duration = Duration::from_micros(100);
+const STREAM_RETRY_MAX: Duration = Duration::from_millis(5);
+/// The most bytes kept for a pipe that is read more slowly than the run
+/// writes; over it the reader is cut off, so a live run never grows without end.
+const STREAM_BACKLOG: usize = 64 * 1024 * 1024;
+
 /// The live stream of `run --stream <path>`: a file, or a pipe (SPEC 9.1). A
 /// file gets every event as it happens; a pipe needs a reader when the run
-/// starts (fail-open: a missing reader is off, with a message on stderr); a
-/// reader that stops reading is cut off after a short grace, with one
-/// message. The stream never holds the run up.
-pub struct Stream {
-    file: Option<std::fs::File>,
-    stale_since: Option<std::time::Instant>,
-    cut: bool,
+/// starts (fail-open: a missing reader is off, with a message on stderr). What
+/// a full pipe does not take is kept and written from the exact byte it
+/// stopped at, so the reader gets every event whole and in order; a reader
+/// that takes nothing for a short grace is cut off for good, with one message.
+/// The stream never holds the run up.
+#[derive(Clone)]
+pub struct Stream(Arc<Mutex<Out>>);
+
+struct Out {
+    /// None once the stream is cut off or finished; closing it is what tells
+    /// a reader the stream ended.
+    file: Option<File>,
+    /// The bytes not yet taken, from the middle of a line if need be.
+    pending: VecDeque<u8>,
+    /// When the reader last took something, or the backlog began.
+    moved: Instant,
+    /// A thread is writing the backlog.
+    draining: bool,
+}
+
+impl Out {
+    /// Write what the pipe takes now, and cut off a reader that has taken
+    /// nothing for the grace. Says how long to wait before the next try.
+    fn flush(&mut self, waited: Duration) -> Duration {
+        let mut wait = (waited * 2).min(STREAM_RETRY_MAX);
+        while !self.pending.is_empty() {
+            let Some(file) = &mut self.file else { break };
+            match file.write(self.pending.as_slices().0) {
+                Ok(n) if n > 0 => {
+                    self.pending.drain(..n);
+                    self.moved = Instant::now();
+                    wait = STREAM_RETRY;
+                }
+                Err(e) if e.kind() == ErrorKind::Interrupted => {}
+                Err(e) if e.kind() == ErrorKind::WouldBlock => {
+                    if self.moved.elapsed() > STREAM_GRACE {
+                        self.cut_off(&format!("took nothing for {} ms", STREAM_GRACE_MS));
+                    }
+                    break;
+                }
+                // Any other failure is the stream's, never the run's.
+                _ => self.close(),
+            }
+        }
+        wait
+    }
+
+    fn cut_off(&mut self, why: &str) {
+        self.close();
+        eprintln!("the stream's reader {}; it is cut off (the run is unaffected)", why);
+    }
+
+    fn close(&mut self) {
+        self.file = None;
+        self.pending = VecDeque::new();
+    }
 }
 
 impl Stream {
@@ -220,7 +283,7 @@ impl Stream {
         use std::os::unix::fs::FileTypeExt;
         let meta = std::fs::metadata(path);
         let is_fifo = meta.as_ref().map(|m| m.file_type().is_fifo()).unwrap_or(false);
-        if is_fifo {
+        let file = if is_fifo {
             // A pipe with a reader when the run starts succeeds; without one
             // the stream is off (fail-open, 9.1), with its message.
             #[cfg(target_vendor = "apple")]
@@ -228,60 +291,144 @@ impl Stream {
             #[cfg(not(target_vendor = "apple"))]
             const O_NONBLOCK: i32 = 0x0800;
             const O_WRONLY: i32 = 1;
-            let open = std::fs::OpenOptions::new()
+            std::fs::OpenOptions::new()
                 .custom_flags(O_WRONLY | O_NONBLOCK)
                 .write(true)
-                .open(path);
-            match open {
-                Ok(file) => Ok(Stream {
-                    file: Some(file),
-                    stale_since: None,
-                    cut: false,
-                }),
-                Err(_) => Err(format!("the stream pipe {} has no reader; the stream is off (9.1)", path)),
-            }
+                .open(path)
+                .map_err(|_| format!("the stream pipe {} has no reader; the stream is off (9.1)", path))?
         } else {
-            let file = std::fs::OpenOptions::new()
+            std::fs::OpenOptions::new()
                 .create(true)
                 .truncate(true)
                 .write(true)
                 .open(path)
-                .map_err(|e| format!("{}: cannot write ({})", path, e))?;
-            Ok(Stream {
-                file: Some(file),
-                stale_since: None,
-                cut: false,
-            })
+                .map_err(|e| format!("{}: cannot write ({})", path, e))?
+        };
+        Ok(Stream(Arc::new(Mutex::new(Out {
+            file: Some(file),
+            pending: VecDeque::new(),
+            moved: Instant::now(),
+            draining: false,
+        }))))
+    }
+
+    fn out(&self) -> MutexGuard<'_, Out> {
+        self.0.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    pub fn emit(&self, ev: &Value) {
+        let mut out = self.out();
+        if out.file.is_none() {
+            return;
+        }
+        if out.pending.is_empty() {
+            out.moved = Instant::now();
+        }
+        out.pending.extend(write(ev).as_bytes());
+        out.pending.push_back(b'\n');
+        out.flush(STREAM_RETRY);
+        if out.pending.len() > STREAM_BACKLOG {
+            out.cut_off(&format!("fell more than {} MiB behind", STREAM_BACKLOG >> 20));
+        }
+        // The rest is written as the reader takes it, not at the next event:
+        // a quiet run would leave its reader in the middle of a line.
+        if !out.pending.is_empty() && !out.draining {
+            let stream = self.clone();
+            // With no thread to be had, the next event or the end writes it.
+            out.draining = std::thread::Builder::new().spawn(move || stream.drain()).is_ok();
         }
     }
 
-    pub fn emit(&mut self, ev: &Value) {
-        if self.cut {
-            return;
-        }
-        let line = write(ev);
-        let Some(file) = &mut self.file else { return };
-        match file.write_all(line.as_bytes()).and_then(|_| file.write_all(b"\n")) {
-            Ok(()) => {
-                self.stale_since = None;
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                // A pipe whose buffer is full: grace, then cut off, with one
-                // message (9.1). The run never waits on the stream.
-                let since = *self.stale_since.get_or_insert_with(std::time::Instant::now);
-                if since.elapsed().as_millis() as u64 > crate::host::STREAM_GRACE_MS {
-                    self.cut = true;
-                    eprintln!(
-                        "the stream stopped being read; it is cut off after {} ms (the run is unaffected)",
-                        crate::host::STREAM_GRACE_MS
-                    );
-                }
-            }
-            Err(e) => {
-                // Any other failure is the stream's, never the run's.
-                self.cut = true;
-                let _ = e;
+    fn drain(&self) {
+        let mut wait = STREAM_RETRY;
+        loop {
+            std::thread::sleep(wait);
+            let mut out = self.out();
+            wait = out.flush(wait);
+            if out.pending.is_empty() {
+                out.draining = false;
+                return;
             }
         }
+    }
+
+    /// The run is over, its trace and results written: give the reader the
+    /// grace to take the rest, then close the stream (9.1).
+    pub fn finish(&self) {
+        let began = Instant::now();
+        let mut wait = STREAM_RETRY;
+        loop {
+            let mut out = self.out();
+            wait = out.flush(wait);
+            if out.pending.is_empty() {
+                return out.close();
+            }
+            if began.elapsed() > STREAM_GRACE {
+                return out.cut_off(&format!("had not taken the rest {} ms after the run", STREAM_GRACE_MS));
+            }
+            drop(out);
+            std::thread::sleep(wait);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Read;
+
+    /// A stream on a pipe whose reader has it open, with `events` of 2 KB
+    /// emitted and none read; and the text the reader is owed.
+    fn backlogged(name: &str, events: usize) -> (Stream, File, String) {
+        let path = std::env::temp_dir().join(format!("neuron-stream-{}-{}.fifo", name, std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let made = std::process::Command::new("mkfifo").arg(&path).status().expect("mkfifo runs");
+        assert!(made.success());
+        // Opened for both, so the open does not wait for a writer.
+        let reader = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&path)
+            .expect("the reader opens");
+        let stream = Stream::open(&path.to_string_lossy()).expect("the pipe has a reader");
+        let _ = std::fs::remove_file(&path);
+        let event = Obj::new().str("pad", "x".repeat(2000)).build();
+        for _ in 0..events {
+            stream.emit(&event);
+        }
+        assert!(!stream.out().pending.is_empty(), "the pipe took everything");
+        (stream, reader, format!("{}\n", write(&event)).repeat(events))
+    }
+
+    /// Reads `len` bytes on a thread of its own, as fast as they come.
+    fn read(mut reader: File, len: usize) -> std::sync::mpsc::Receiver<Vec<u8>> {
+        let (done, got) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut buf = vec![0; len];
+            if reader.read_exact(&mut buf).is_ok() {
+                let _ = done.send(buf);
+            }
+        });
+        got
+    }
+
+    #[test]
+    fn a_backlog_reaches_its_reader_without_another_event() {
+        let (_stream, reader, want) = backlogged("quiet", 200);
+        let got = read(reader, want.len());
+        let got = got.recv_timeout(Duration::from_secs(10)).expect("the backlog is written");
+        assert!(got == want.as_bytes(), "the lines differ");
+    }
+
+    /// The reader's speed decides, not how often the pipe is tried again.
+    #[test]
+    fn a_large_backlog_reaches_a_fast_reader_when_the_run_ends() {
+        let (stream, reader, want) = backlogged("large", 3000);
+        let got = read(reader, want.len());
+        stream.finish();
+        let got = got
+            .recv_timeout(Duration::from_secs(2))
+            .expect("a reader that keeps up is not cut off");
+        assert!(got == want.as_bytes(), "the lines differ");
     }
 }
