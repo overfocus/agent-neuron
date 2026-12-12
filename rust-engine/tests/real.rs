@@ -1251,6 +1251,72 @@ fn a_stream_reader_that_never_resumes_is_cut_off_after_the_grace() {
     assert!(whole.starts_with(&stream), "something follows the abandoned line");
 }
 
+/// Starts the engine with its stream on `/dev/fd/3`, a pipe it inherits
+/// already open, as a shell's `--stream >(cmd)` passes it. The reader's end is
+/// the child's `stdout`; stderr goes to `stderr.log`.
+fn spawn_with_inherited_pipe(temp: &Temp, inputs: &Path) -> std::process::Child {
+    Command::new("/bin/sh")
+        .args(["-c", "exec \"$0\" \"$@\" 3>&1 1>/dev/null"])
+        .arg(engine())
+        .arg("run")
+        .arg(temp.path("network.json"))
+        .arg("--inputs")
+        .arg(inputs)
+        .arg("--trace")
+        .arg(temp.path("t.json"))
+        .args(["--stream", "/dev/fd/3"])
+        .current_dir(temp.dir.clone())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::fs::File::create(temp.path("stderr.log")).unwrap())
+        .spawn()
+        .expect("the engine starts")
+}
+
+#[test]
+fn an_inherited_pipe_nobody_reads_never_holds_the_run() {
+    let temp = Temp::new("stream-inherited-cut");
+    temp.write("network.json", &serve_network(1, 5000));
+    let mut child = spawn_with_inherited_pipe(&temp, &filling_inputs(&temp));
+    let _unread = child.stdout.take().unwrap();
+    let began = Instant::now();
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break status;
+        }
+        if began.elapsed() > Duration::from_secs(12) {
+            child.kill().unwrap();
+            child.wait().unwrap();
+            panic!("the stream held the run up");
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    let said = std::fs::read_to_string(temp.path("stderr.log")).unwrap();
+    assert!(status.success(), "{said}");
+    assert_eq!(count(&said, "cut off"), 1, "{said}");
+    assert!(!trace_event_lines(&temp).is_empty(), "the trace is written all the same");
+}
+
+#[test]
+fn an_inherited_pipe_whose_reader_resumes_gets_every_event_whole() {
+    use std::io::Read;
+    let temp = Temp::new("stream-inherited-resume");
+    temp.write("network.json", &serve_network(1, 5000));
+    let mut child = spawn_with_inherited_pipe(&temp, &filling_inputs(&temp));
+    std::thread::sleep(Duration::from_millis(400));
+    let mut stream = String::new();
+    child.stdout.take().unwrap().read_to_string(&mut stream).unwrap();
+    let status = child.wait().unwrap();
+    let said = std::fs::read_to_string(temp.path("stderr.log")).unwrap();
+    assert!(status.success(), "{said}");
+    let whole: String = trace_event_lines(&temp).iter().map(|l| format!("{l}\n")).collect();
+    assert!(
+        stream == whole,
+        "the stream is not the trace: {} of {} bytes",
+        stream.len(),
+        whole.len()
+    );
+}
+
 // -- A composed neuron whose inside fails (2.6 step 3) ----------------------
 
 /// A composed neuron's `exit` failing is the composed call's `inner` error at

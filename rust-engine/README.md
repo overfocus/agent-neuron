@@ -87,6 +87,8 @@ of my own, written into a scratch directory outside the repository.
   full pipe does not take is kept and written as the reader resumes, so its
   lines are always whole; a reader that takes nothing for 1 s, has not taken
   the rest 1 s after the run ends, or falls 64 MiB behind is cut off.
+  The same holds for a pipe the engine inherits open (`--stream >(cmd)` in a
+  shell), whose flags it never changes: others may hold that pipe.
 - `neuron-engine check <file>` (SPEC 2.7): the closed schema's errors
   (duplicate ids, a link naming an unknown id with the nearest-id suggestion,
   a duplicated link, a link into a source, the composed-file rules —

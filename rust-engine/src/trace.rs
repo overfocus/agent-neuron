@@ -5,6 +5,7 @@ use crate::net::{Kind, Network};
 use std::collections::VecDeque;
 use std::fs::File;
 use std::io::{ErrorKind, Write};
+use std::os::fd::AsRawFd;
 use std::os::unix::fs::OpenOptionsExt;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -228,7 +229,51 @@ const STREAM_BACKLOG: usize = 64 * 1024 * 1024;
 #[derive(Clone)]
 pub struct Stream(Arc<Mutex<Out>>);
 
+/// What one write to a pipe that says it is writable takes without blocking
+/// (POSIX PIPE_BUF).
+#[cfg(target_vendor = "apple")]
+const PIPE_BUF: usize = 512;
+#[cfg(not(target_vendor = "apple"))]
+const PIPE_BUF: usize = 4096;
+
+#[repr(C)]
+struct PollFd {
+    fd: i32,
+    events: i16,
+    revents: i16,
+}
+
+#[cfg(target_vendor = "apple")]
+type PollCount = u32;
+#[cfg(not(target_vendor = "apple"))]
+type PollCount = core::ffi::c_ulong;
+
+extern "C" {
+    fn poll(fds: *mut PollFd, count: PollCount, timeout: i32) -> i32;
+}
+
+/// Write what a pipe takes without blocking, whatever its flags. A pipe named
+/// as `/dev/fd/N` (a shell's `>(cmd)`) was opened before the engine ran, and
+/// macOS hands back that same open pipe: O_NONBLOCK is ignored at the open,
+/// and setting it after would change the pipe for everyone who holds it.
+fn write_pipe(file: &mut File, bytes: &[u8]) -> std::io::Result<usize> {
+    const POLLOUT: i16 = 0x0004;
+    let mut fd = PollFd {
+        fd: file.as_raw_fd(),
+        events: POLLOUT,
+        revents: 0,
+    };
+    match unsafe { poll(&mut fd, 1, 0) } {
+        0 => Err(ErrorKind::WouldBlock.into()),
+        // Room, or a reader that is gone: the write says which.
+        n if n > 0 => file.write(&bytes[..bytes.len().min(PIPE_BUF)]),
+        _ => Err(std::io::Error::last_os_error()),
+    }
+}
+
 struct Out {
+    /// A pipe is never written to past what it takes without blocking.
+    pipe: bool,
     /// None once the stream is cut off or finished; closing it is what tells
     /// a reader the stream ended.
     file: Option<File>,
@@ -247,7 +292,9 @@ impl Out {
         let mut wait = (waited * 2).min(STREAM_RETRY_MAX);
         while !self.pending.is_empty() {
             let Some(file) = &mut self.file else { break };
-            match file.write(self.pending.as_slices().0) {
+            let bytes = self.pending.as_slices().0;
+            let wrote = if self.pipe { write_pipe(file, bytes) } else { file.write(bytes) };
+            match wrote {
                 Ok(n) if n > 0 => {
                     self.pending.drain(..n);
                     self.moved = Instant::now();
@@ -305,6 +352,7 @@ impl Stream {
                 .map_err(|e| format!("{}: cannot write ({})", path, e))?
         };
         Ok(Stream(Arc::new(Mutex::new(Out {
+            pipe: is_fifo,
             file: Some(file),
             pending: VecDeque::new(),
             moved: Instant::now(),
