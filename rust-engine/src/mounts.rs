@@ -35,6 +35,18 @@ impl Mount {
     }
 }
 
+/// A run's mounts, held while it runs. The run takes them back to tear them
+/// down and report; dropped still holding them (a panic), it does both itself.
+pub struct Held(pub Vec<Mount>);
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        if let Err(why) = teardown(std::mem::take(&mut self.0)) {
+            host::say(&format!("mount cleanup failed: {why}"));
+        }
+    }
+}
+
 /// Start one mounter per URI and wait until each mount has a directory listing.
 /// `root` names the mount point (one URI: the root itself; several: `root/mcp-N`),
 /// and the default is a fresh directory under the engine's temp directory.

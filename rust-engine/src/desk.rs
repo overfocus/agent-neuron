@@ -694,7 +694,7 @@ fn serve(mut stream: TcpStream, shared: Arc<Shared>, wake: impl Fn() + Send + Sy
                             .str("by", &person.id)
                             .str("why", "not granted")
                             .build();
-                        eprintln!("desk refused: {}", json::write(&note));
+                        crate::host::say(&format!("desk refused: {}", json::write(&note)));
                         drop(book);
                         let body = format!(
                             "{{\"error\":\"{} may not answer this item (it is not granted to them)\"}}",
@@ -749,7 +749,7 @@ fn serve(mut stream: TcpStream, shared: Arc<Shared>, wake: impl Fn() + Send + Sy
                             .set_if("option", option.clone().map(Value::Str))
                             .set_if("why", why.clone().map(Value::Str))
                             .build();
-                        eprintln!("desk answer: {}", json::write(&note));
+                        crate::host::say(&format!("desk answer: {}", json::write(&note)));
                         let ms = shared.opened.elapsed().as_millis() as u64;
                         book.record.push(Record {
                             item: id.clone(),

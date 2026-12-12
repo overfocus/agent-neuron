@@ -123,7 +123,7 @@ fn conform(args: &[String]) {
 
 fn teardown_mounts(mounts: Vec<mounts::Mount>) {
     if let Err(why) = mounts::teardown(mounts) {
-        eprintln!("mount cleanup failed: {why}");
+        host::say(&format!("mount cleanup failed: {why}"));
         std::process::exit(1);
     }
 }
@@ -200,17 +200,17 @@ fn run(args: &[String]) {
     }
     let mounter = get("mcpfs").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("mcpfs-fusefs"));
     let mount_root = get("mount-root").map(PathBuf::from);
-    let mut mounts: Vec<mounts::Mount> = Vec::new();
+    let mut mounts = mounts::Held(Vec::new());
     if !mount_uris.is_empty() {
         match mounts::start(&mount_uris, &mounter, mount_root.as_deref()) {
             Ok(started) => {
                 for mount in &started {
                     host::grant_path(mount.tools());
                 }
-                mounts = started;
+                mounts.0 = started;
             }
             Err(why) => {
-                eprintln!("{why}");
+                host::say(&why);
                 std::process::exit(1);
             }
         }
@@ -240,7 +240,7 @@ fn run(args: &[String]) {
             Err(why) => {
                 // Fail-open (9.1): a missing reader is off, with one message
                 // on stderr; the run never waits on the stream.
-                eprintln!("{}", why);
+                host::say(&why);
             }
         }
     }
@@ -259,63 +259,77 @@ fn run(args: &[String]) {
             },
         },
     };
-    // Every way out after the run goes through this, once the trace and the
-    // results are written (9.1). A signal's teardown does not: it ends the
-    // stream where it is.
-    let finish_stream = || {
-        if let Some(s) = &stream {
-            s.finish();
-        }
-    };
     let result_out = get("result");
     opts.result = result_out.is_some();
-    match run::run_with_stream(&file, &opts, sink) {
+    let code = match run::run_with_stream(&file, &opts, sink) {
         Ok(result) => {
-            run::print_answers(&result.answers);
-            if let Some(out) = &trace_out {
-                // The stream's record rides only when a stream was asked for.
-                let record = if stream_path.is_some() { Some(&written) } else { None };
-                if let Err(why) = run::write_trace_checked(out, &result.events, &result.network, record) {
-                    eprintln!("{}", why);
-                    finish_stream();
-                    teardown_mounts(std::mem::take(&mut mounts));
-                    std::process::exit(1);
-                }
-            }
-            let demo = if result.network.name.is_empty() {
-                Path::new(&file)
-                    .file_stem()
-                    .map(|s| s.to_string_lossy().to_string())
-                    .unwrap_or_default()
-            } else {
-                result.network.name
-            };
-            eprintln!("ran {}: {} events", demo, result.event_count);
-            // The run-level result (decision 0022): written last, and with it
-            // the run exits 3 when a call ended in an error or an unknown.
-            if let (Some(out), Some((value, ok))) = (&result_out, &result.result) {
-                let line = json::write(value);
-                if out == "-" {
-                    println!("{}", line);
-                } else if let Err(e) = std::fs::write(out, format!("{}\n", line)) {
-                    eprintln!("{}: cannot write the result ({})", out, e);
-                    finish_stream();
-                    std::process::exit(1);
-                }
-                if !ok {
-                    finish_stream();
-                    teardown_mounts(std::mem::take(&mut mounts));
-                    std::process::exit(3);
-                }
-            }
+            // The stream's record rides only when a stream was asked for.
+            let record = if stream_path.is_some() { Some(&written) } else { None };
+            report(&file, result, trace_out.as_deref(), record, result_out.as_deref())
         }
         Err(why) => {
-            eprintln!("{}", why);
-            finish_stream();
-            teardown_mounts(mounts);
-            std::process::exit(1);
+            host::say(&why);
+            1
+        }
+    };
+    // The one way out after the run, whatever it came to: the reader gets the
+    // rest of the stream now the trace and the results are written (9.1), and
+    // the mounts end with the run. (A signal has a teardown of its own, which
+    // ends the stream where it is.)
+    if let Some(s) = &stream {
+        s.finish();
+    }
+    teardown_mounts(std::mem::take(&mut mounts.0));
+    if code != 0 {
+        std::process::exit(code);
+    }
+}
+
+/// Write what a finished run leaves: its answers, its trace and its result.
+/// Returns the exit code and never exits, so the caller's cleanup always runs.
+fn report(
+    file: &str,
+    result: run::RunResult,
+    trace_out: Option<&str>,
+    record: Option<&std::sync::Arc<std::sync::Mutex<Vec<String>>>>,
+    result_out: Option<&str>,
+) -> i32 {
+    let mut code = 0;
+    if let Err(e) = run::print_answers(&result.answers) {
+        host::say(&format!("cannot write the answers ({})", e));
+        code = 1;
+    }
+    if let Some(out) = trace_out {
+        if let Err(why) = run::write_trace_checked(out, &result.events, &result.network, record) {
+            host::say(&why);
+            return 1;
         }
     }
-    finish_stream();
-    teardown_mounts(mounts);
+    let demo = if result.network.name.is_empty() {
+        Path::new(file)
+            .file_stem()
+            .map(|s| s.to_string_lossy().to_string())
+            .unwrap_or_default()
+    } else {
+        result.network.name
+    };
+    host::say(&format!("ran {}: {} events", demo, result.event_count));
+    // The run-level result (decision 0022): written last, and with it the run
+    // exits 3 when a call ended in an error or an unknown.
+    if let (Some(out), Some((value, ok))) = (result_out, &result.result) {
+        let line = json::write(value);
+        let wrote = if out == "-" {
+            run::print_line(&line)
+        } else {
+            std::fs::write(out, format!("{}\n", line))
+        };
+        if let Err(e) = wrote {
+            host::say(&format!("{}: cannot write the result ({})", out, e));
+            return 1;
+        }
+        if !ok && code == 0 {
+            code = 3;
+        }
+    }
+    code
 }

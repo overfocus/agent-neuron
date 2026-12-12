@@ -3463,7 +3463,7 @@ impl Engine {
                 .set_if("title", title.map(Value::Str))
                 .int("timeout", self.nodes[node].timeout as i64)
                 .build();
-            eprintln!("desk item: {}", json::write(&note));
+            host::say(&format!("desk item: {}", json::write(&note)));
             self.works[work].desk = Some(id);
             self.reserve_call(work);
             self.works[work].st = WSt::Running;

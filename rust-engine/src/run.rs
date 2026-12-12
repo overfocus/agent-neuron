@@ -151,10 +151,10 @@ pub fn run_with_stream(file: &str, opts: &RunOpts, sink: Option<StreamSink>) -> 
     // The desk's address (decision 0008, Appendix D): one page per run, its
     // token in the query, on the stderr lines (stdout carries the answers).
     if let Some(line) = eng.desk_line() {
-        eprintln!("{}", line);
+        crate::host::say(&line);
     }
     for line in eng.desk_people_lines() {
-        eprintln!("{}", line);
+        crate::host::say(&line);
     }
     // A run-level result (decision 0022) is folded from the events as they
     // are reported, beside the stream: a live run keeps none to read later.
@@ -282,11 +282,16 @@ pub fn live_input_of(v: Value) -> Result<fixture::Input, String> {
     }
 }
 
+/// One line on stdout. A reader that is gone is an error to report, never a
+/// panic (`println!`'s), which would skip the run's cleanup.
+pub fn print_line(line: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    writeln!(std::io::stdout(), "{}", line)
+}
+
 /// The answers on stdout, one per line (already the printed form).
-pub fn print_answers(answers: &[String]) {
-    for line in answers {
-        println!("{}", line);
-    }
+pub fn print_answers(answers: &[String]) -> std::io::Result<()> {
+    answers.iter().try_for_each(|line| print_line(line))
 }
 
 /// The trace file, and the self-check: its events (read back from the disk)

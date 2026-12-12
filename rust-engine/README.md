@@ -48,7 +48,10 @@ of my own, written into a scratch directory outside the repository.
   program said ready, CONFORMANCE 4.2's real analogue), the answers of the
   neurons with no outgoing links on stdout, one per line. Exit 1 on a run the
   engine refused; the streams and traces are written even in that case only
-  when the run had events to report.
+  when the run had events to report. Exit 1 too when the answers, the trace
+  or the result could not be written; the run's mounts are torn down all the
+  same. A live run (`--inputs -`) is the exception: an answer nobody reads is
+  dropped and the run goes on, its stream the record.
 - The trace file (`--trace <out.json>`), format v1 per
   [TRACE.md](../docs/TRACE.md): the header (`format`, `version`, `library`,
   `engine` = `agent-neuron-rust`, the `demo` name, `ids`, `neurons`, `links`)
@@ -694,7 +697,7 @@ status is as before.
   is a failed attempt that `retry` started again (S5): it is listed in `failures` with
   `"retried": true`, counted in `totals.retried`, and left out of `errors` and `unknowns`.
 - **With the flag the run exits 3 when `ok` is false.** 1 and 2 keep their meaning (a run that was
-  refused or could not start; usage).
+  refused, could not start or could not write its output; usage).
 - **A live run** (`--inputs -`) keeps nothing, so its result holds `network`, `ok` and `totals` and
   no `traces`.
 - Covered by `tests/result.rs` (5), and two tests of `retry` in `tests/real.rs`.

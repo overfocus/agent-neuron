@@ -269,7 +269,7 @@ impl Out {
 
     fn cut_off(&mut self, why: &str) {
         self.close();
-        eprintln!("the stream's reader {}; it is cut off (the run is unaffected)", why);
+        crate::host::say(&format!("the stream's reader {}; it is cut off (the run is unaffected)", why));
     }
 
     fn close(&mut self) {
