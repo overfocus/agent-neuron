@@ -1251,11 +1251,12 @@ fn a_stream_reader_that_never_resumes_is_cut_off_after_the_grace() {
     assert!(whole.starts_with(&stream), "something follows the abandoned line");
 }
 
-/// Starts the engine with its stream on `/dev/fd/3`, a pipe it inherits
-/// already open, as a shell's `--stream >(cmd)` passes it. The reader's end is
-/// the child's `stdout`; stderr goes to `stderr.log`.
-fn spawn_with_inherited_pipe(temp: &Temp, inputs: &Path) -> std::process::Child {
-    Command::new("/bin/sh")
+/// The engine with its stream on `/dev/fd/3`, a pipe or socket it inherits
+/// already open, as a shell's `--stream >(cmd)` passes it. The stream's end is
+/// the command's `stdout`; stderr goes to `stderr.log`.
+fn inherited_stream_command(temp: &Temp, inputs: &Path) -> Command {
+    let mut command = Command::new("/bin/sh");
+    command
         .args(["-c", "exec \"$0\" \"$@\" 3>&1 1>/dev/null"])
         .arg(engine())
         .arg("run")
@@ -1267,17 +1268,12 @@ fn spawn_with_inherited_pipe(temp: &Temp, inputs: &Path) -> std::process::Child 
         .args(["--stream", "/dev/fd/3"])
         .current_dir(temp.dir.clone())
         .stdout(std::process::Stdio::piped())
-        .stderr(std::fs::File::create(temp.path("stderr.log")).unwrap())
-        .spawn()
-        .expect("the engine starts")
+        .stderr(std::fs::File::create(temp.path("stderr.log")).unwrap());
+    command
 }
 
-#[test]
-fn an_inherited_pipe_nobody_reads_never_holds_the_run() {
-    let temp = Temp::new("stream-inherited-cut");
-    temp.write("network.json", &serve_network(1, 5000));
-    let mut child = spawn_with_inherited_pipe(&temp, &filling_inputs(&temp));
-    let _unread = child.stdout.take().unwrap();
+/// The run ends though nobody reads its stream, with one cut-off and its trace.
+fn assert_unread_stream_is_cut_off(temp: &Temp, child: &mut std::process::Child) {
     let began = Instant::now();
     let status = loop {
         if let Some(status) = child.try_wait().unwrap() {
@@ -1293,7 +1289,29 @@ fn an_inherited_pipe_nobody_reads_never_holds_the_run() {
     let said = std::fs::read_to_string(temp.path("stderr.log")).unwrap();
     assert!(status.success(), "{said}");
     assert_eq!(count(&said, "cut off"), 1, "{said}");
-    assert!(!trace_event_lines(&temp).is_empty(), "the trace is written all the same");
+    assert!(!trace_event_lines(temp).is_empty(), "the trace is written all the same");
+}
+
+#[test]
+fn an_inherited_pipe_nobody_reads_never_holds_the_run() {
+    let temp = Temp::new("stream-inherited-cut");
+    temp.write("network.json", &serve_network(1, 5000));
+    let mut child = inherited_stream_command(&temp, &filling_inputs(&temp)).spawn().unwrap();
+    let _unread = child.stdout.take().unwrap();
+    assert_unread_stream_is_cut_off(&temp, &mut child);
+}
+
+/// Node gives a child sockets where a shell gives it pipes.
+#[cfg(target_vendor = "apple")]
+#[test]
+fn an_inherited_socket_nobody_reads_never_holds_the_run() {
+    let temp = Temp::new("stream-inherited-socket");
+    temp.write("network.json", &serve_network(1, 5000));
+    let (_unread, theirs) = std::os::unix::net::UnixStream::pair().unwrap();
+    let mut command = inherited_stream_command(&temp, &filling_inputs(&temp));
+    let mut child = command.stdout(std::os::fd::OwnedFd::from(theirs)).spawn().unwrap();
+    drop(command);
+    assert_unread_stream_is_cut_off(&temp, &mut child);
 }
 
 #[test]
@@ -1301,7 +1319,7 @@ fn an_inherited_pipe_whose_reader_resumes_gets_every_event_whole() {
     use std::io::Read;
     let temp = Temp::new("stream-inherited-resume");
     temp.write("network.json", &serve_network(1, 5000));
-    let mut child = spawn_with_inherited_pipe(&temp, &filling_inputs(&temp));
+    let mut child = inherited_stream_command(&temp, &filling_inputs(&temp)).spawn().unwrap();
     std::thread::sleep(Duration::from_millis(400));
     let mut stream = String::new();
     child.stdout.take().unwrap().read_to_string(&mut stream).unwrap();
@@ -1315,6 +1333,37 @@ fn an_inherited_pipe_whose_reader_resumes_gets_every_event_whole() {
         stream.len(),
         whole.len()
     );
+}
+
+/// `--stream /dev/stdout | consumer`: the answers go down the same pipe, so a
+/// consumer that pauses must not find one inside a line of the other.
+#[test]
+fn a_stream_on_the_runs_own_stdout_never_splits_a_line() {
+    use std::io::Read;
+    let temp = Temp::new("stream-stdout");
+    temp.write("network.json", &network("", &[("echo", "\"run\"", "[\"/bin/cat\"]", "")]));
+    let mut child = Command::new(engine())
+        .arg("run")
+        .arg(temp.path("network.json"))
+        .arg("--inputs")
+        .arg(filling_inputs(&temp))
+        .arg("--trace")
+        .arg(temp.path("t.json"))
+        .args(["--stream", "/dev/stdout"])
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    std::thread::sleep(Duration::from_millis(900));
+    let mut said = String::new();
+    child.stdout.take().unwrap().read_to_string(&mut said).unwrap();
+    assert!(child.wait().unwrap().success());
+    let events = trace_event_lines(&temp);
+    let streamed: Vec<&str> = said.lines().filter(|l| l.starts_with("{\"type\":")).collect();
+    assert!(streamed == events, "the stream is not the trace");
+    for line in said.lines() {
+        assert!(rust_engine::json::parse(line).is_ok(), "a split line: {line}");
+    }
 }
 
 // -- A composed neuron whose inside fails (2.6 step 3) ----------------------
