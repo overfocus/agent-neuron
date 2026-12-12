@@ -35,7 +35,8 @@ pub const SETTLE_MS: u64 = 100;
 pub const GRACE_MS: u64 = 2000;
 /// The stderr head kept for crash messages (SPEC 6.1 wants the first 500).
 pub const STDERR_KEEP: usize = 4096;
-/// How long a stream pipe's full buffer gets before its reader is cut off.
+/// How long a stream pipe's reader may take nothing before it is cut off, and
+/// how long it gets to take the rest once the run is over (SPEC 9.1).
 pub const STREAM_GRACE_MS: u64 = 1000;
 
 #[derive(Debug)]

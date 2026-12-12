@@ -219,9 +219,11 @@ fn run(args: &[String]) {
     // offered too (9.1: the stream is the trace, event for event).
     let written: std::sync::Arc<std::sync::Mutex<Vec<String>>> = std::sync::Arc::default();
     let mut sink: Option<run::StreamSink> = None;
+    let mut stream: Option<trace::Stream> = None;
     if let Some(path) = &stream_path {
         match trace::Stream::open(path) {
-            Ok(mut s) => {
+            Ok(s) => {
+                stream = Some(s.clone());
                 let keep = written.clone();
                 let keep_lines = trace_out.is_some();
                 sink = Some(Box::new(move |ev: json::Value| {
@@ -257,6 +259,13 @@ fn run(args: &[String]) {
             },
         },
     };
+    // Every way out after the run goes through this, once the trace and the
+    // results are written (9.1).
+    let finish_stream = || {
+        if let Some(s) = &stream {
+            s.finish();
+        }
+    };
     let result_out = get("result");
     opts.result = result_out.is_some();
     match run::run_with_stream(&file, &opts, sink) {
@@ -267,6 +276,7 @@ fn run(args: &[String]) {
                 let record = if stream_path.is_some() { Some(&written) } else { None };
                 if let Err(why) = run::write_trace_checked(out, &result.events, &result.network, record) {
                     eprintln!("{}", why);
+                    finish_stream();
                     teardown_mounts(std::mem::take(&mut mounts));
                     std::process::exit(1);
                 }
@@ -288,9 +298,11 @@ fn run(args: &[String]) {
                     println!("{}", line);
                 } else if let Err(e) = std::fs::write(out, format!("{}\n", line)) {
                     eprintln!("{}: cannot write the result ({})", out, e);
+                    finish_stream();
                     std::process::exit(1);
                 }
                 if !ok {
+                    finish_stream();
                     teardown_mounts(std::mem::take(&mut mounts));
                     std::process::exit(3);
                 }
@@ -298,9 +310,11 @@ fn run(args: &[String]) {
         }
         Err(why) => {
             eprintln!("{}", why);
+            finish_stream();
             teardown_mounts(mounts);
             std::process::exit(1);
         }
     }
+    finish_stream();
     teardown_mounts(mounts);
 }
