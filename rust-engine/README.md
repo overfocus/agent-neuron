@@ -436,6 +436,9 @@ the machines that execute some of the network's `run` neurons, and
   reply's `replaces`, the composed `cost` capping the inner budget, and a
   `cancel` message (the socket's shutdown plus the worker's deadline is the
   backstop).
+- **Whose timeout it is.** The caller's: it reports a placed call's `timeout` and
+  cancels the call. The worker keeps only a backstop 5 s later, for a caller that
+  is not heard from, so its own count of the same time is never an `inner` error.
 - **What is not placed.** `serve`, `http` and `human` neurons, and a composed
   node inside another network (an instance is placed whole). The ground does not
   replicate, budgets are the driver's, and quiescence is single-machine. The rest
@@ -858,9 +861,11 @@ And the real host's own choices (M1; the SPEC text each stands on is named):
   (decision 0001), without the notes 6.3 gives a cancelled call.
 - The events of the real host are stamped when the reader read them, so the
   engine's virtual clock and the wall clock cannot disagree about an event's
-  order at its own timeout instant: read at it, the outcome goes first (6.2
-  rule 7). At any other wake-up's instant the wake-up goes first: it was set
-  before the event was read (rule 1).
+  order at its own timeout instant: an outcome read in the millisecond of its
+  call's timeout goes first (6.2 rule 7). Nothing else does: any other event
+  read at a wake-up's instant goes after it, for the wake-up was set before
+  (rule 1), and so does the reply of a composed call at its timeout, placed
+  on a peer or not (probe p1b).
 - `check` positions a rule on the quoted key it names, found in the raw
   text by span; a rule about the whole file whose key is absent (a required
   `neurons`, the cycle, the un-costed budget demand) sits at `1:1`, and the

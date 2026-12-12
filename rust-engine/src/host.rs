@@ -109,6 +109,16 @@ pub enum Ev {
     Nudge,
 }
 
+impl Ev {
+    /// The level 1 process an event is from.
+    fn server(&self) -> Option<usize> {
+        match self {
+            Ev::L1Line { server, .. } | Ev::L1Down { server, .. } | Ev::ServeStartFailed { server, .. } => Some(*server),
+            _ => None,
+        }
+    }
+}
+
 pub struct HostMsg {
     pub t: u64,
     pub ev: Ev,
@@ -547,45 +557,51 @@ impl Host {
     /// at `t` is due and nothing arrived before it; a `t` of `None` waits
     /// until one event arrives, however long.
     pub fn pump(&self, t: Option<u64>) -> Option<HostMsg> {
-        self.pump_to(t, false)
+        self.pump_to(t, None)
     }
 
-    /// `pump`, saying who goes first when an event was read at `t` itself:
-    /// the event (`ties`), when what is due is the end of a wait for it (SPEC
-    /// 6.2 rule 7), else the wake-up, which was set before the event was read
-    /// (rule 1).
-    pub fn pump_to(&self, t: Option<u64>, ties: bool) -> Option<HostMsg> {
-        let in_time = |m: &HostMsg| t.is_none_or(|t| m.t < t || (ties && m.t == t));
+    /// `pump`, when the wake-up at `t` ends a wait: the outcome waited for
+    /// (`ends_it`) goes first if it was read at `t` itself (SPEC 6.2 rule 7).
+    /// That instant is a whole millisecond, so the wait lasts until it is
+    /// over. Anything else read at `t` goes after the wake-up, which was set
+    /// before (rule 1).
+    pub fn pump_to(&self, t: Option<u64>, ends_it: Option<&dyn Fn(&Ev) -> bool>) -> Option<HostMsg> {
         let mut q = self.shared.q.lock().unwrap_or_else(|e| e.into_inner());
         loop {
-            if !q.is_empty() {
-                if in_time(&q[0]) {
+            let Some(t) = t else {
+                if !q.is_empty() {
                     return Some(q.remove(0));
                 }
-                return None; // a later event: the wake-up at `t` goes first
-            }
-            let Some(t) = t else {
                 q = self.shared.cv.wait(q).unwrap_or_else(|e| e.into_inner());
                 continue;
             };
+            if q.first().is_some_and(|m| m.t < t) {
+                return Some(q.remove(0));
+            }
+            if let Some(ends_it) = ends_it {
+                let tied = q.iter().take_while(|m| m.t == t);
+                if let Some(m) = tied.clone().find(|m| ends_it(&m.ev)) {
+                    // What one process said is taken in the order it said it.
+                    let from = m.ev.server();
+                    let first = tied
+                        .clone()
+                        .position(|o| std::ptr::eq(o, m) || (from.is_some() && o.ev.server() == from));
+                    return first.map(|i| q.remove(i));
+                }
+            }
+            // Events are stamped under the lock held here: none can still
+            // come with a time before `now`.
             let now = clock_ms();
-            if now >= t {
+            let over = if ends_it.is_some() { t + 1 } else { t };
+            if now >= over {
                 return None;
             }
-            let (guard, timeout) = self
+            q = self
                 .shared
                 .cv
-                .wait_timeout(q, Duration::from_millis(t - now))
-                .unwrap_or_else(|e| e.into_inner());
-            q = guard;
-            if timeout.timed_out() {
-                // A last look: an event may have been pushed while its
-                // notification raced the timeout; the stamp decides.
-                if !q.is_empty() && in_time(&q[0]) {
-                    return Some(q.remove(0));
-                }
-                return None;
-            }
+                .wait_timeout(q, Duration::from_millis(over - now))
+                .unwrap_or_else(|e| e.into_inner())
+                .0;
         }
     }
 
@@ -1044,6 +1060,31 @@ mod probe {
                     other => panic!("{}: quiet {:?}", what, other),
                 },
                 other => panic!("wrong ev: {:?}", other),
+            }
+        }
+    }
+
+    /// The instant of a wait's end is a whole millisecond: an outcome read
+    /// late in it is in time, and only one read after it is left behind.
+    #[test]
+    fn a_wait_lasts_to_the_end_of_its_millisecond() {
+        for i in 0..200 {
+            let host = Host::new();
+            let due = clock_ms() + 2;
+            let shared = host.shared.clone();
+            let spin_to = |t: u64| while clock_ms() < t {};
+            let late = thread::spawn(move || {
+                spin_to(due);
+                let began = Instant::now();
+                while began.elapsed() < Duration::from_micros(i * 5) {}
+                push_ev(&shared, Ev::Nudge);
+            });
+            spin_to(due);
+            let taken = host.pump_to(Some(due), Some(&|ev| matches!(ev, Ev::Nudge)));
+            late.join().expect("the late event");
+            match taken {
+                Some(m) => assert_eq!(m.t, due),
+                None => assert!(host.shared.q.lock().expect("the queue")[0].t > due),
             }
         }
     }

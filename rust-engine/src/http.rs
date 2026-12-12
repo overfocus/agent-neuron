@@ -100,17 +100,12 @@ fn cancelled(c: &Cancel) -> bool {
     c.cancelled.load(Ordering::SeqCst)
 }
 
-/// Did the effort end by the engine's word and not the server's: a cancel, or
-/// the call's deadline, which every socket wait here is set to? Then there is
-/// no outcome to push. (A socket says its own timeout is `WouldBlock`; a
-/// connect's is `TimedOut`, which the network can say too, and sooner.)
-fn gave_up(e: &std::io::Error, budget: &Budget, cancel: &Cancel) -> bool {
-    let over = match e.kind() {
-        std::io::ErrorKind::WouldBlock => true,
-        std::io::ErrorKind::TimedOut => budget.left().is_none(),
-        _ => false,
-    };
-    over || cancelled(cancel)
+/// Did a read or a write end by the engine's word and not the server's: a
+/// cancel, or the call's deadline, which every socket wait here is set to?
+/// Then there is no outcome to push. (A socket calls its own timeout
+/// `WouldBlock`; a `TimedOut` is the network's.)
+fn gave_up(e: &std::io::Error, cancel: &Cancel) -> bool {
+    e.kind() == std::io::ErrorKind::WouldBlock || cancelled(cancel)
 }
 
 /// The request's remaining time: `left()` is what is still there of the
@@ -166,7 +161,8 @@ fn request(url: &str, body: &[u8], deadline: Duration, cancel: &Cancel) -> Optio
                 stream = Some(s);
                 break;
             }
-            Err(e) if gave_up(&e, &budget, cancel) => return None,
+            // The deadline ended it, or the cancel: no outcome to push.
+            Err(e) if cancelled(cancel) || (e.kind() == std::io::ErrorKind::TimedOut && budget.left().is_none()) => return None,
             Err(e) => last = format!("{} ({addr}: {e})", last),
         }
     }
@@ -192,7 +188,7 @@ fn request(url: &str, body: &[u8], deadline: Duration, cancel: &Cancel) -> Optio
     );
     let full = [head.as_bytes(), body].concat();
     if let Err(e) = s.write_all(&full) {
-        if gave_up(&e, &budget, cancel) {
+        if gave_up(&e, cancel) {
             return None;
         }
         return Some(HttpOut::Err(format!("http: the request's write failed: {e}")));
@@ -260,7 +256,7 @@ fn read_response(s: &mut TcpStream, budget: &Budget, cancel: &Cancel) -> Option<
             Ok(0) => return Some(HttpOut::Err("http: the server closed before a response head".into())),
             Ok(n) => head.extend_from_slice(&buf[..n]),
             Err(e) => {
-                if gave_up(&e, budget, cancel) {
+                if gave_up(&e, cancel) {
                     return None;
                 }
                 return Some(HttpOut::Err(format!("http: the response head could not be read: {e}")));
@@ -382,7 +378,7 @@ fn read_plain(src: &mut Src, content_length: Option<usize>, budget: &Budget, can
         let n = match src.fill(&mut buf) {
             Ok(n) => n,
             Err(e) => {
-                if gave_up(&e, budget, cancel) {
+                if gave_up(&e, cancel) {
                     return None;
                 }
                 return Some(Err(HttpOut::Err(format!("http: the body could not be read: {e}"))));
@@ -418,7 +414,7 @@ fn read_chunked(src: &mut Src, budget: &Budget, cancel: &Cancel) -> Option<Resul
                 Some(Ok(()))
             }
             Err(e) => {
-                if gave_up(&e, budget, cancel) {
+                if gave_up(&e, cancel) {
                     None
                 } else {
                     Some(Err(HttpOut::Err(format!("http: the chunked body could not be read: {e}"))))
@@ -499,7 +495,8 @@ mod tests {
             "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n9\r\n{\"a\"",
         ] {
             let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
-            let url = format!("http://{}/", listener.local_addr().expect("the address"));
+            let addr = listener.local_addr().expect("the address");
+            let url = format!("http://{addr}/");
             let server = std::thread::spawn(move || {
                 let (mut s, _) = listener.accept().expect("the request");
                 s.write_all(sent.as_bytes()).expect("the part of a response");
@@ -507,6 +504,8 @@ mod tests {
                 let _ = s.read_to_end(&mut Vec::new());
             });
             let out = request(&url, b"1", Duration::from_millis(150), &Cancel::new());
+            // A request too late to connect leaves the server waiting for one.
+            let _ = TcpStream::connect(addr);
             assert!(out.is_none(), "after {sent:?}: {out:?}");
             server.join().expect("the server ends");
         }
