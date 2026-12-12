@@ -395,13 +395,20 @@ pub fn outcome_of(status: &std::process::ExitStatus, data: &[u8], over: bool, st
     if data.iter().all(|b| matches!(b, b' ' | b'\t' | b'\n' | b'\r')) {
         return L0Out::Quiet;
     }
-    match json::parse(&String::from_utf8_lossy(data)) {
-        Ok(v) => L0Out::Answer(v),
-        Err(_) => {
+    match json_of(data) {
+        Some(v) => L0Out::Answer(v),
+        None => {
             let text: String = String::from_utf8_lossy(data).chars().take(2000).collect();
             L0Out::Junk(text)
         }
     }
+}
+
+/// The JSON value a program wrote. Bytes that are not UTF-8 are not JSON text
+/// (SPEC 3.1, 3.2): never repaired, or the engine would answer what the
+/// program did not say. Only a message about junk shows them replaced.
+fn json_of(bytes: &[u8]) -> Option<json::Value> {
+    json::parse(std::str::from_utf8(bytes).ok()?).ok()
 }
 
 // -- A stream's shared head (a cap, a stopped flag) --------------------------
@@ -494,29 +501,12 @@ fn push_line(shared: &Arc<Shared>, node: usize, gen: usize, bytes: &[u8]) {
     if line.is_empty() {
         return; // a blank line is ignored
     }
-    let text = String::from_utf8_lossy(line).to_string();
-    match json::parse(&text) {
-        Ok(v) => {
-            let protocol = v.is_obj() && v.get("type").and_then(|t| t.as_str()).is_some();
-            let ev_line = if protocol { Line::Obj(v) } else { Line::Text(text) };
-            push_ev(
-                shared,
-                Ev::L1Line {
-                    server: node,
-                    gen,
-                    line: ev_line,
-                },
-            );
-        }
-        Err(_) => push_ev(
-            shared,
-            Ev::L1Line {
-                server: node,
-                gen,
-                line: Line::Text(text),
-            },
-        ),
-    }
+    let protocol = json_of(line).filter(|v| v.is_obj() && v.get("type").and_then(|t| t.as_str()).is_some());
+    let line = match protocol {
+        Some(v) => Line::Obj(v),
+        None => Line::Text(String::from_utf8_lossy(line).to_string()),
+    };
+    push_ev(shared, Ev::L1Line { server: node, gen, line });
 }
 
 impl Default for Host {
