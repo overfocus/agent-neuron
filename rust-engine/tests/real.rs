@@ -1371,8 +1371,8 @@ fn a_stream_on_the_runs_own_stdout_never_splits_a_line() {
 }
 
 /// The stream on the run's own stderr, unread: the cut-off message would go to
-/// the very reader that stopped, so it is not said, and the run goes on to
-/// write its trace. (Its last line then waits for the reader, as any does.)
+/// the very reader that stopped, so it is kept for the run's end, and the run
+/// goes on to write its trace.
 #[test]
 fn a_stream_on_the_runs_own_stderr_never_holds_the_trace_back() {
     use std::io::Read;
@@ -1383,7 +1383,8 @@ fn a_stream_on_the_runs_own_stderr_never_holds_the_trace_back() {
         .arg("run")
         .arg(temp.path("network.json"))
         .arg("--inputs")
-        .arg(filling_inputs(&temp))
+        // Still coming when the grace is over, so the reader is cut off.
+        .arg(filling_inputs_every(&temp, 15))
         .arg("--trace")
         .arg(&trace)
         .args(["--stream", "/dev/stderr"])
@@ -1401,7 +1402,7 @@ fn a_stream_on_the_runs_own_stderr_never_holds_the_trace_back() {
     unread.read_to_string(&mut said).unwrap();
     assert!(child.wait().unwrap().success());
     assert!(written, "the stream held the trace back");
-    assert!(!has(&said, "cut off"), "{said}");
+    assert_eq!(count(&said, "cut off"), 1, "said once the reader is back");
 }
 
 // -- A composed neuron whose inside fails (2.6 step 3) ----------------------

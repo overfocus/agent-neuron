@@ -297,6 +297,8 @@ struct Out {
     /// never holding the lock: a write that is stuck holds up nobody else.
     blocks: bool,
     own: Own,
+    /// The cut-off message of a stream on the run's own stderr.
+    unsaid: Option<String>,
     /// None once the stream is cut off or finished; closing it is what tells
     /// a reader the stream ended.
     file: Option<Arc<File>>,
@@ -345,11 +347,13 @@ impl Out {
 
     fn cut_off(&mut self, why: &str) {
         self.close();
+        let line = format!("the stream's reader {}; it is cut off (the run is unaffected)", why);
         if self.own.stderr {
-            // Its reader is the one that stopped: saying so would wait for it.
-            return;
+            // Its reader is the one that stopped: saying so now would wait for it.
+            self.unsaid = Some(line);
+        } else {
+            crate::host::say(&line);
         }
-        crate::host::say(&format!("the stream's reader {}; it is cut off (the run is unaffected)", why));
     }
 
     fn close(&mut self) {
@@ -393,6 +397,7 @@ impl Stream {
         Ok(Stream(Arc::new(Mutex::new(Out {
             blocks,
             own,
+            unsaid: None,
             file: Some(Arc::new(file)),
             pending: VecDeque::new(),
             moved: Instant::now(),
@@ -479,18 +484,21 @@ impl Stream {
     }
 
     /// The run is over, its trace and results written: give the reader the
-    /// grace to take the rest, then close the stream (9.1).
-    pub fn finish(&self) {
+    /// grace to take the rest, then close the stream (9.1). Returns the message
+    /// still to say, once nothing is left that its wait could hold up.
+    pub fn finish(&self) -> Option<String> {
         let began = Instant::now();
         let mut wait = STREAM_RETRY;
         loop {
             let mut out = self.out();
             wait = out.flush(wait);
             if out.pending.is_empty() {
-                return out.close();
+                out.close();
+                return out.unsaid.take();
             }
             if began.elapsed() > STREAM_GRACE {
-                return out.cut_off(&format!("had not taken the rest {} ms after the run", STREAM_GRACE_MS));
+                out.cut_off(&format!("had not taken the rest {} ms after the run", STREAM_GRACE_MS));
+                return out.unsaid.take();
             }
             drop(out);
             std::thread::sleep(wait);
