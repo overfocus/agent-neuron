@@ -887,6 +887,40 @@ fn deep_input_json_is_refused_without_aborting() {
     assert!(has(&err, "line 1: not JSON") && has(&err, "nesting limit of 128 exceeded"), "{err}");
 }
 
+/// A byte that is not UTF-8 is not JSON text (3.1): the output is junk, never
+/// an answer with the byte replaced.
+#[test]
+fn l0_output_that_is_not_utf8_is_junk() {
+    let temp = Temp::new("l0-utf8");
+    let net = temp.write(
+        "network.json",
+        &network("", &[("j", "\"run\"", r#"["/bin/sh", "-c", "printf '\"\\377\"'"]"#, "")]),
+    );
+    let inputs = inputs_file(&temp, &[("0", "src", "1")]);
+    let trace = temp.path("t.json");
+    let out = run_cli(&temp, &net, &inputs, &["--trace", &trace.to_string_lossy()]);
+    let trace = std::fs::read_to_string(trace).unwrap();
+    assert_eq!(stdout(&out), "", "a replaced byte was printed as an answer");
+    assert!(has(&trace, "\"code\":\"junk\"") && has(&trace, "not JSON: "), "{trace}");
+    assert!(!has(&trace, "\"type\":\"answer\""), "{trace}");
+}
+
+/// The same at level 1, whose framing is UTF-8 (3.2): the line is junk, which
+/// fails the one call running. Text in UTF-8 beyond ASCII still answers.
+#[test]
+fn l1_line_that_is_not_utf8_is_junk() {
+    let temp = Temp::new("l1-utf8");
+    let command = format!("[\"python3\", \"{}\"]", progs("serve_utf8.py"));
+    let net = temp.write("network.json", &network("", &[("s", "\"serve\"", &command, ", \"timeout\": 5000")]));
+    let inputs = inputs_file(&temp, &[("0", "src", "\"bad\""), ("300", "src", "\"good\"")]);
+    let trace = temp.path("t.json");
+    let out = run_cli(&temp, &net, &inputs, &["--trace", &trace.to_string_lossy()]);
+    let trace = std::fs::read_to_string(trace).unwrap();
+    assert_eq!(stdout(&out), "\u{e9}\n", "{trace}");
+    assert_eq!(count(&trace, "\"type\":\"answer\""), 1, "{trace}");
+    assert!(has(&trace, "\"what\":\"junk\"") && has(&trace, "junk on stdout"), "{trace}");
+}
+
 #[test]
 fn deep_process_output_is_junk_without_aborting() {
     let temp = Temp::new("deep-output");
