@@ -100,6 +100,14 @@ fn cancelled(c: &Cancel) -> bool {
     c.cancelled.load(Ordering::SeqCst)
 }
 
+/// Did a read or a write end by the engine's word and not the server's: a
+/// cancel, or the call's deadline, which every socket wait here is set to?
+/// Then there is no outcome to push. (A socket calls its own timeout
+/// `WouldBlock`; a `TimedOut` is the network's.)
+fn gave_up(e: &std::io::Error, cancel: &Cancel) -> bool {
+    e.kind() == std::io::ErrorKind::WouldBlock || cancelled(cancel)
+}
+
 /// The request's remaining time: `left()` is what is still there of the
 /// call's budget; a `None` ends the effort with nothing read (the engine's
 /// timeout owns the outcome).
@@ -144,15 +152,17 @@ fn request(url: &str, body: &[u8], deadline: Duration, cancel: &Cancel) -> Optio
     let mut stream: Option<TcpStream> = None;
     let mut last = "nothing answered".to_string();
     for addr in addrs {
-        let budget = budget.left()?;
+        let left = budget.left()?;
         if cancelled(cancel) {
             return None;
         }
-        match TcpStream::connect_timeout(&addr, budget) {
+        match TcpStream::connect_timeout(&addr, left) {
             Ok(s) => {
                 stream = Some(s);
                 break;
             }
+            // The deadline ended it, or the cancel: no outcome to push.
+            Err(e) if cancelled(cancel) || (e.kind() == std::io::ErrorKind::TimedOut && budget.left().is_none()) => return None,
             Err(e) => last = format!("{} ({addr}: {e})", last),
         }
     }
@@ -178,6 +188,9 @@ fn request(url: &str, body: &[u8], deadline: Duration, cancel: &Cancel) -> Optio
     );
     let full = [head.as_bytes(), body].concat();
     if let Err(e) = s.write_all(&full) {
+        if gave_up(&e, cancel) {
+            return None;
+        }
         return Some(HttpOut::Err(format!("http: the request's write failed: {e}")));
     }
     read_response(&mut s, &budget, cancel)
@@ -238,13 +251,12 @@ fn read_response(s: &mut TcpStream, budget: &Budget, cancel: &Cancel) -> Option<
         if head.len() > HEAD_CAP {
             return Some(HttpOut::Err(format!("http: the response head is over {HEAD_CAP} bytes")));
         }
-        let budget = budget.left()?;
-        let _ = s.set_read_timeout(Some(budget));
+        let _ = s.set_read_timeout(Some(budget.left()?));
         match s.read(&mut buf) {
             Ok(0) => return Some(HttpOut::Err("http: the server closed before a response head".into())),
             Ok(n) => head.extend_from_slice(&buf[..n]),
             Err(e) => {
-                if cancelled(cancel) {
+                if gave_up(&e, cancel) {
                     return None;
                 }
                 return Some(HttpOut::Err(format!("http: the response head could not be read: {e}")));
@@ -362,12 +374,11 @@ fn read_plain(src: &mut Src, content_length: Option<usize>, budget: &Budget, can
         if content_length.map(|w| body.len() >= w).unwrap_or(false) {
             break;
         }
-        let budget = budget.left()?;
-        let _ = src.sock.set_read_timeout(Some(budget));
+        let _ = src.sock.set_read_timeout(Some(budget.left()?));
         let n = match src.fill(&mut buf) {
             Ok(n) => n,
             Err(e) => {
-                if cancelled(cancel) {
+                if gave_up(&e, cancel) {
                     return None;
                 }
                 return Some(Err(HttpOut::Err(format!("http: the body could not be read: {e}"))));
@@ -395,8 +406,7 @@ fn read_chunked(src: &mut Src, budget: &Budget, cancel: &Cancel) -> Option<Resul
     let mut buf = [0u8; 8192];
     let mut carry: Vec<u8> = Vec::new();
     let mut read_bytes = |src: &mut Src, carry: &mut Vec<u8>| -> Option<Result<(), HttpOut>> {
-        let budget = budget.left()?;
-        let _ = src.sock.set_read_timeout(Some(budget));
+        let _ = src.sock.set_read_timeout(Some(budget.left()?));
         match src.fill(&mut buf) {
             Ok(0) => Some(Err(HttpOut::Err("http: the chunked body ended mid-chunk".into()))),
             Ok(n) => {
@@ -404,7 +414,7 @@ fn read_chunked(src: &mut Src, budget: &Budget, cancel: &Cancel) -> Option<Resul
                 Some(Ok(()))
             }
             Err(e) => {
-                if cancelled(cancel) {
+                if gave_up(&e, cancel) {
                     None
                 } else {
                     Some(Err(HttpOut::Err(format!("http: the chunked body could not be read: {e}"))))
@@ -467,5 +477,47 @@ fn trim(s: &str, n: usize) -> String {
         let head: String = s.chars().take(n).collect();
         let _ = head;
         format!("{}…", s.chars().take(n).collect::<String>().trim_end())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The client's deadline is the call's `timeout`, which the engine
+    /// reports: the client says nothing at it, wherever the server stopped.
+    #[test]
+    fn a_request_that_reaches_its_deadline_reports_nothing() {
+        for sent in [
+            "",
+            "HTTP/1.1 200 OK\r\nContent-",
+            "HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\n{\"a\"",
+            "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n9\r\n{\"a\"",
+        ] {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
+            let addr = listener.local_addr().expect("the address");
+            let url = format!("http://{addr}/");
+            let server = std::thread::spawn(move || {
+                let (mut s, _) = listener.accept().expect("the request");
+                s.write_all(sent.as_bytes()).expect("the part of a response");
+                // Held open until the client goes.
+                let _ = s.read_to_end(&mut Vec::new());
+            });
+            let out = request(&url, b"1", Duration::from_millis(150), &Cancel::new());
+            // A request too late to connect leaves the server waiting for one.
+            let _ = TcpStream::connect(addr);
+            assert!(out.is_none(), "after {sent:?}: {out:?}");
+            server.join().expect("the server ends");
+        }
+    }
+
+    /// A server that fails before the deadline is the call's outcome.
+    #[test]
+    fn a_request_that_fails_in_time_reports_why() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
+        let url = format!("http://{}/", listener.local_addr().expect("the address"));
+        drop(listener);
+        let out = request(&url, b"1", Duration::from_secs(5), &Cancel::new());
+        assert!(matches!(out, Some(HttpOut::Err(_))), "{out:?}");
     }
 }

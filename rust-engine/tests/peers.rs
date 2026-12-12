@@ -1439,6 +1439,46 @@ fn a_cancelled_peer_call_never_runs() {
     }
 }
 
+/// A call's timeout is the caller's to report. A hosted graph that counted it
+/// too said `inner` for it, and now and then got there first.
+#[test]
+fn a_hosted_graph_leaves_the_timeout_to_its_caller() {
+    let temp = Temp::new("graph-deadline");
+    let inner = temp.write(
+        "inner.network.json",
+        r#"{"version": 0, "name": "hangs",
+  "neurons": [{"id": "only", "run": ["/bin/sleep", "30"], "timeout": 20000}],
+  "links": [], "entry": "only", "exit": "only"}"#,
+    );
+    let port = free_port();
+    let _peer = start_worker(port, TOKEN, "b", &[], &["--network", inner.to_str().expect("a path")]);
+    let mut sock = TcpStream::connect(("127.0.0.1", port)).expect("the peer accepts");
+    let mut reader = BufReader::new(sock.try_clone().expect("a second handle"));
+    let mut send = |v: Value| {
+        sock.write_all(format!("{}\n", json::write(&v)).as_bytes())
+            .expect("a line goes out")
+    };
+    let hello = Obj::new().str("type", "hello").int("v", 1).str("peer", "t").str("token", TOKEN);
+    send(hello.build());
+    let mut line = String::new();
+    reader.read_line(&mut line).expect("the handshake replies");
+    let call = Obj::new()
+        .str("type", "call")
+        .int("id", 1)
+        .str("node", "graph")
+        .set("graph", Value::Bool(true));
+    send(call.str("input", "{}").int("timeout", 200).build());
+    let wait = |ms| Some(std::time::Duration::from_millis(ms));
+    reader.get_ref().set_read_timeout(wait(1500)).expect("a read timeout");
+    let mut early = String::new();
+    assert!(reader.read_line(&mut early).is_err(), "the graph answered for the timeout: {early}");
+    send(Obj::new().str("type", "cancel").int("id", 1).build());
+    reader.get_ref().set_read_timeout(wait(10_000)).expect("a read timeout");
+    let mut done = String::new();
+    reader.read_line(&mut done).expect("the cancel ends the call");
+    assert!(done.contains("\"kind\":\"signal\""), "{done}");
+}
+
 // -- A serve hosted on a peer (P1: the last call kind, decision 0013) --------
 
 /// One serve neuron on `tests/progs/serve.py`: `delay` ms answers, and the

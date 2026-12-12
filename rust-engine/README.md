@@ -179,10 +179,9 @@ end-to-end one.
   status, a connection failure, or a non-JSON body is an error, code `http`;
   the failures read as one `http:` prefix whatever the errno.
 - Cancel ends the socket at once (`shutdown` both ways) — staleness and
-  timeout both; a reply that races its deadline loses to the deadline (
-  `pump`'s tie rule: an event stamped at the wake's instant is a tie, and
-  the wake armed at the call's start owns it, per 6.2 rule 7; measured on
-  this machine with 1-in-4 runs losing that tie before it was fixed).
+  timeout both. The client reports nothing at the call's own deadline (a
+  socket wait that runs out there is the engine's timeout, not an `http`
+  error), and a reply read at the timeout's instant is in time (6.2 rule 7).
 - **`https://` is refused at plant time**: no TLS in a std-only crate. This
   is an honest limitation against SPEC 3.3, not a reading of it ("the http
   neuron names 'https://…', and this engine has no TLS").
@@ -328,9 +327,8 @@ surface.
   its traces) into a temp directory the server manages (removed at the
   server's own exit; a server killed by a signal leaves it to the OS's temp
   cleaning), returned as `{trace_path}` with its trace:// resource. The
-  events of an events-stamped-at-the-deadline run are the run's facts up to
-  the deadline: the tie of such an event resolves the pump way already (the
-  host's stamps, 6.2 rule 7), so nothing new was needed at the M3 line.
+  run's events are its facts up to the deadline: an event read at the
+  deadline's own instant is past it.
 - `start_run` — the same arguments, non-blocking: the run goes in a job's
   own thread; the answer is `{job_id}` at once. `poll_run {job_id,
   wait_ms? = 0, cap 30000}` waits for the end and returns the run result (or
@@ -438,6 +436,9 @@ the machines that execute some of the network's `run` neurons, and
   reply's `replaces`, the composed `cost` capping the inner budget, and a
   `cancel` message (the socket's shutdown plus the worker's deadline is the
   backstop).
+- **Whose timeout it is.** The caller's: it reports a placed call's `timeout` and
+  cancels the call. The worker keeps only a backstop 5 s later, for a caller that
+  is not heard from, so its own count of the same time is never an `inner` error.
 - **What is not placed.** `serve`, `http` and `human` neurons, and a composed
   node inside another network (an instance is placed whole). The ground does not
   replicate, budgets are the driver's, and quiescence is single-machine. The rest
@@ -860,7 +861,11 @@ And the real host's own choices (M1; the SPEC text each stands on is named):
   (decision 0001), without the notes 6.3 gives a cancelled call.
 - The events of the real host are stamped when the reader read them, so the
   engine's virtual clock and the wall clock cannot disagree about an event's
-  order at its own timeout instant (6.2 rule 7).
+  order at its own timeout instant: an outcome read in the millisecond of its
+  call's timeout goes first (6.2 rule 7). Nothing else does: any other event
+  read at a wake-up's instant goes after it, for the wake-up was set before
+  (rule 1), and so does the reply of a composed call at its timeout, placed
+  on a peer or not (probe p1b).
 - `check` positions a rule on the quoted key it names, found in the raw
   text by span; a rule about the whole file whose key is absent (a required
   `neurons`, the cycle, the un-costed budget demand) sits at `1:1`, and the
