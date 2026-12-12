@@ -535,6 +535,78 @@ fn a_failure_after_successful_mounts_removes_only_the_fresh_children() {
     assert_group_gone(temp.path("mount/mcp-1.mounter-pid"));
 }
 
+/// A run with one mount, ready to start; `extra` goes last.
+fn one_mount_command(temp: &Temp, mount_root: &str, extra: &[&str]) -> Command {
+    let mounter = temp.executable("fake-mcpfs.sh", FAKE_MOUNTER);
+    let net = temp.write("net.json", &network());
+    let inputs = temp.write("inputs.jsonl", &inputs());
+    let mut command = Command::new(engine());
+    command.env("PATH", path_with_fake_unmount(temp)).env("FAKE_UNMOUNT", "exit");
+    command.args(["run", &net, "--inputs", &inputs, "--mcpfs", &mounter]);
+    command.args(["--mount-root", mount_root, "--mount", "demo://server"]).args(extra);
+    command
+}
+
+fn assert_mount_gone(mount_root: &str) {
+    assert_group_gone(format!("{mount_root}.unmount-pid"));
+    assert_group_gone(format!("{mount_root}.mounter-pid"));
+    assert!(!std::path::Path::new(mount_root).exists(), "the mount root outlived the run");
+}
+
+#[test]
+fn a_result_that_cannot_be_written_still_tears_the_mount_down() {
+    let temp = Temp::new("result-failure");
+    let mount_root = temp.path("mount");
+    let result = temp.path("result");
+    std::fs::create_dir(&result).expect("a directory where the result should go");
+    let command = one_mount_command(&temp, &mount_root, &["--result", &result]);
+    let (out, _helpers) = output_with_deadline(command, &mount_root, Duration::from_secs(10));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    assert!(stderr.contains("cannot write the result"), "{stderr}");
+    assert_mount_gone(&mount_root);
+}
+
+/// Nobody reads the run's stdout: its answers and its result cannot be
+/// written, which is an error to report after the cleanup, not a panic.
+#[test]
+fn a_closed_stdout_still_writes_the_trace_and_tears_the_mount_down() {
+    let temp = Temp::new("closed-stdout");
+    let mount_root = temp.path("mount");
+    let trace = temp.path("trace.json");
+    let log = temp.path("stderr.log");
+    let mut command = one_mount_command(&temp, &mount_root, &["--trace", &trace, "--result", "-"]);
+    command
+        .stdout(Stdio::piped())
+        .stderr(std::fs::File::create(&log).expect("the log"))
+        .process_group(0);
+    let mut child = command.spawn().expect("the engine starts");
+    let _helpers = HelperCleanup {
+        mount_root: mount_root.clone(),
+    };
+    drop(child.stdout.take());
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let status = loop {
+        if let Some(status) = child.try_wait().expect("poll the engine") {
+            break status;
+        }
+        if Instant::now() >= deadline {
+            signal_group(child.id(), 9);
+            let _ = child.wait();
+            panic!("the engine did not return within 10s");
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    let stderr = std::fs::read_to_string(&log).expect("the log");
+    assert_eq!(status.code(), Some(1), "{stderr}");
+    assert!(
+        stderr.contains("cannot write the answers") && stderr.contains("cannot write the result"),
+        "{stderr}"
+    );
+    assert!(std::path::Path::new(&trace).exists(), "the trace was not written: {stderr}");
+    assert_mount_gone(&mount_root);
+}
+
 #[test]
 fn a_missing_mounter_is_refused_before_anything_runs() {
     let temp = Temp::new("missing");
