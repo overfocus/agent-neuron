@@ -1171,6 +1171,28 @@ fn stream_pipe_without_reader_is_off() {
     assert!(has(&stderr(&out), "no reader"), "{}", stderr(&out));
 }
 
+/// A stream that never opened, for want of a reader or a place to write, has
+/// no record to check the trace against: the trace is written, the run is fine.
+#[test]
+fn a_stream_that_is_off_leaves_the_trace_and_the_exit_code_alone() {
+    let temp = Temp::new("stream-off-trace");
+    temp.write("network.json", &serve_network(10, 2000));
+    let fifo = temp.path("events.fifo");
+    make_fifo(&fifo);
+    let inputs = inputs_file(&temp, &[("0", "src", "{\"n\": 1}")]);
+    let trace = temp.path("t.json").to_string_lossy().to_string();
+    for stream in [fifo, temp.path("missing").join("events.jsonl")] {
+        let _ = std::fs::remove_file(&trace);
+        let args = ["--stream", &stream.to_string_lossy(), "--trace", &trace];
+        let out = run_cli(&temp, &temp.path("network.json"), &inputs, &args);
+        let said = stderr(&out);
+        assert!(out.status.success(), "{said}");
+        assert!(has(&said, &stream.to_string_lossy()), "the stream's message: {said}");
+        assert!(!has(&said, "self-check"), "{said}");
+        assert!(!trace_event_lines(&temp).is_empty());
+    }
+}
+
 /// Runs the engine with its stream on a pipe whose reader has it open but
 /// takes nothing for `pause_ms`, then reads to the end: what the reader got.
 fn run_with_paused_reader(temp: &Temp, inputs: &Path, pause_ms: u64) -> (Output, String, Duration) {

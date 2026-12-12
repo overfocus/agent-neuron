@@ -263,8 +263,9 @@ fn run(args: &[String]) {
     opts.result = result_out.is_some();
     let code = match run::run_with_stream(&file, &opts, sink) {
         Ok(result) => {
-            // The stream's record rides only when a stream was asked for.
-            let record = if stream_path.is_some() { Some(&written) } else { None };
+            // The stream's record rides only when a stream opened: one that is
+            // off (9.1) holds nothing to check the trace against.
+            let record = stream.as_ref().map(|_| &written);
             report(&file, result, trace_out.as_deref(), record, result_out.as_deref())
         }
         Err(why) => {
