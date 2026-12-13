@@ -311,6 +311,24 @@ pub fn unregister_group(gid: i32) {
     }
 }
 
+/// The leader of a group was reaped: the group leaves the list once nobody is
+/// left of it. Its id cannot be given to another process while it has a
+/// member, so it is watched closely and dropped soon after the last one went.
+fn leader_reaped(gid: i32) {
+    if group_alive(gid) {
+        let watch = thread::Builder::new().name("group-watch".into()).spawn(move || {
+            while group_alive(gid) {
+                sleep_ms(20);
+            }
+            unregister_group(gid);
+        });
+        if watch.is_ok() {
+            return;
+        }
+    }
+    unregister_group(gid);
+}
+
 fn registered_groups() -> Vec<i32> {
     LIVE.lock().map(|l| l.clone()).unwrap_or_default()
 }
@@ -795,6 +813,7 @@ impl Host {
             .spawn(move || {
                 let mut child = child;
                 let status = child.wait();
+                leader_reaped(gid);
                 sleep_ms(SETTLE_MS);
                 if let Ok(mut h) = head.lock() {
                     h.stop = true;
@@ -814,7 +833,6 @@ impl Host {
                         stderr: e.to_string(),
                     },
                 };
-                unregister_group(gid);
                 push_ev(&monitor, Ev::L0Done { l0, out, started: true });
             })
             .ok();
@@ -986,9 +1004,9 @@ impl Host {
             .spawn(move || {
                 let mut child = child;
                 let _ = child.wait();
+                leader_reaped(gid);
                 exited.store(true, Ordering::SeqCst);
                 sleep_ms(SETTLE_MS);
-                unregister_group(gid);
                 push_ev(
                     &monitor,
                     Ev::L1Down {

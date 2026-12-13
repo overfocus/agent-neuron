@@ -398,3 +398,54 @@ fn a_live_run_takes_a_stream_and_not_a_trace() {
     let out = run(&["--stream", "s.jsonl"]);
     assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
 }
+
+/// A signal to the engine ends what a program left behind as well: the leader
+/// is gone and reaped, and its child, which ignores SIGTERM, waits for the
+/// kill of its group.
+fn a_signal_ends_what_a_gone_leader_left(kind: &str) {
+    let temp = Temp::new("signal-leftover");
+    let pids = temp.path("pids");
+    let net = network(&format!(
+        r#""{kind}": ["python3", "{}", "{}", "300"]"#,
+        progs("serve_leaves.py"),
+        pids.display()
+    ));
+    let stream = temp.path("stream.jsonl");
+    let mut live = Live::start(&temp, &net, &["--stream", stream.to_str().expect("a path")]);
+    live.say(r#"{"source": "src", "payload": 1}"#);
+    // How the stream says that the leader is gone: its answer at level 0, and
+    // at level 1 the `term` its group gets.
+    let gone = if kind == "run" { r#""answer""# } else { r#""term""# };
+    let said = (0..1000).any(|_| {
+        std::thread::sleep(Duration::from_millis(10));
+        std::fs::read_to_string(&stream).unwrap_or_default().contains(gone)
+    });
+    assert!(said, "{:?}", std::fs::read_to_string(&stream));
+    let signal = |what: &str, pid: &str| {
+        let status = Command::new("/bin/kill").args([what, pid]).stderr(Stdio::null()).status();
+        status.expect("kill runs").success()
+    };
+    let left = std::fs::read_to_string(&pids).expect("the pids");
+    let left = left.lines().next().expect("a pid").to_string();
+    assert!(signal("-0", &left), "the child is there before the signal");
+    assert!(signal("-TERM", &live.child.id().to_string()));
+    assert_eq!(live.child.wait().expect("the engine ends").code(), Some(130));
+    let gone = (0..100).any(|_| {
+        std::thread::sleep(Duration::from_millis(10));
+        !signal("-0", &left)
+    });
+    if !gone {
+        signal("-KILL", &left);
+    }
+    assert!(gone, "the child outlived the engine");
+}
+
+#[test]
+fn a_signal_ends_what_a_level_0_program_left() {
+    a_signal_ends_what_a_gone_leader_left("run");
+}
+
+#[test]
+fn a_signal_ends_what_a_level_1_program_left() {
+    a_signal_ends_what_a_gone_leader_left("serve");
+}
