@@ -1002,8 +1002,9 @@ list.
 8. A trace's `finished` event (7.2) is reported right after the last event its last unfinished
    work caused: the reply and its forward and their delivery effects, or the `error`, the `unknown`, or the `drop`.
    When the drops of rule 2(a) leave a trace with no unfinished work, its `finished` comes after the last of them and the
-   notes of their cuts, and before the deliveries of 2(b). A cut call whose program is not gone or whose slot is not free
-   (rule 6), or a stale effect call that still runs (11.2), is unfinished work: its trace finishes when that is over.
+   notes of their cuts, and before the deliveries of 2(b). A cancelled call (stale or timed out) whose program is not
+   gone or whose slot is not free (rule 6), or a stale effect call that still runs (11.2), is unfinished work: its trace
+   finishes when that is over. (A composed call is over as it is cancelled, 7.2.)
    A process note that belongs to that instant and follows its cause (the `kill` after the `error` of
    an over-long output) comes after `finished`.
 9. A call that waits for a place under `maxInflight` (2.4) starts **at the end of the step in which a place
