@@ -306,6 +306,13 @@ struct Proc {
     gid: Option<i32>,
 }
 
+/// A terminated process group that is killed when its grace is over: whose it
+/// was, and the real host's id of it.
+struct Grace {
+    gen: usize,
+    gid: Option<i32>,
+}
+
 struct Serve {
     timeout: u64,
     procs: usize,
@@ -317,14 +324,10 @@ struct Serve {
     cur: Option<Proc>,
     ping_n: u64,
     ping_open: Option<u64>,
-    /// A kill grace under way: the group is being killed; the note and the
-    /// flag of whether someone may still be in it live here, not on `cur`,
-    /// because the process record is gone (6.3). The real host's group id of
-    /// that grace rides with it.
-    grace: bool,
-    grace_gen: usize,
-    grace_survivor: bool,
-    grace_gid: Option<i32>,
+    /// The kill graces under way, one for each terminated group somebody is
+    /// left of (6.3). They live here, not on `cur`: the process record is gone
+    /// by then, and the next process may be up, or have crashed as well.
+    graces: Vec<Grace>,
 }
 
 /// A signal: the engine sets all of its fields (SPEC 1); the trace is the
@@ -929,9 +932,16 @@ impl Engine {
             .values()
             .filter_map(|s| s.cur.as_ref())
             .filter_map(|p| p.gid)
+            .chain(self.grace_gids())
             .filter(|g| host::group_alive(*g))
             .collect();
         self.host().end_refused(&gids);
+    }
+
+    /// The groups of crashed serves whose kill is still to come: a run that
+    /// stops early stops them with the processes that are up.
+    fn grace_gids(&self) -> Vec<i32> {
+        self.serves.values().flat_map(|s| &s.graces).filter_map(|g| g.gid).collect()
     }
 
     fn is_real(&self) -> bool {
@@ -1611,6 +1621,7 @@ impl Engine {
         for (node, gen) in &close {
             self.host().l1_close(*node, *gen);
         }
+        serve_gids.extend(self.grace_gids());
         // Finished calls' groups that left a member behind are stopped the
         // same way (decision 0001: the engine kills a call's process group).
         let l0_gids: Vec<i32> = self.l0s.iter().filter_map(|p| p.gid).filter(|g| host::group_alive(*g)).collect();
@@ -1640,6 +1651,7 @@ impl Engine {
                 serve_gids.push(g);
             }
         }
+        serve_gids.extend(self.grace_gids());
         let l0_gids: Vec<i32> = self.l0s.iter().filter_map(|p| p.gid).collect();
         self.host().end_refused(&serve_gids);
         if !l0_gids.is_empty() {
@@ -1657,7 +1669,7 @@ impl Engine {
             && self.obs_pending == 0
             && self.works[self.low..].iter().all(|w| w.done)
             && self.groups.values().all(|list| list.is_empty())
-            && !self.serves.values().any(|s| s.grace)
+            && !self.serves.values().any(|s| !s.graces.is_empty())
     }
 
     /// The run's next wake-up, or `None` when the heap is empty: the loop
@@ -3035,10 +3047,7 @@ impl Engine {
             cur: None,
             ping_n: 0,
             ping_open: None,
-            grace: false,
-            grace_gen: 0,
-            grace_survivor: false,
-            grace_gid: None,
+            graces: Vec::new(),
         }
     }
 
@@ -4930,7 +4939,7 @@ impl Engine {
             false
         };
         if grace {
-            self.arm_terminate_grace(server, gen, grace);
+            self.arm_terminate_grace(server, gen);
         }
         if let Some(s) = self.serves.get_mut(&server) {
             s.down = true;
@@ -5094,31 +5103,16 @@ impl Engine {
         self.start_failed(server, gen, reason.unwrap_or_default());
     }
 
-    /// The kill grace of a terminated group (6.3): 2000 ms later the group is
-    /// gone; the `kill` note is recorded then if someone may have survived
-    /// the termination. The state lives on the server: the process record is
-    /// already gone when the grace fires. The real host's group id rides
-    /// with the grace; the scripted host's flags say who may have survived.
-    fn arm_terminate_grace(&mut self, server: usize, gen: usize, survivor: bool) {
-        let gid = if self.is_real() {
-            self.serves
-                .get(&server)
-                .and_then(|s| s.cur.as_ref())
-                .filter(|p| p.gen == gen)
-                .and_then(|p| p.gid)
-        } else {
-            None
-        };
-        // On the real host the grace asks the OS who is left, so the flag
-        // only says to ask; the script's flag is the script's word.
-        let real = self.is_real();
-        let the_survivor = if real { true } else { survivor };
-        if let Some(s) = self.serves.get_mut(&server) {
-            s.grace = true;
-            s.grace_gen = gen;
-            s.grace_survivor = the_survivor;
-            s.grace_gid = gid;
-        }
+    /// The kill grace of a terminated group (6.3): 2000 ms later whatever is
+    /// left of it is killed. The state lives on the server: the process record
+    /// is already gone when the grace fires, and the neuron may have restarted
+    /// and crashed again by then, so each group has a grace of its own. Armed
+    /// only for a group somebody is left of: by the script's word, or by the
+    /// OS's, which the real host asks again when the grace is over.
+    fn arm_terminate_grace(&mut self, server: usize, gen: usize) {
+        let Some(s) = self.serves.get_mut(&server) else { return };
+        let gid = s.cur.as_ref().filter(|p| p.gen == gen).and_then(|p| p.gid);
+        s.graces.push(Grace { gen, gid });
         self.arm(self.now + 2000, Wake::ServeGrace { server, gen });
     }
 
@@ -5161,26 +5155,16 @@ impl Engine {
     /// The SIGKILL of a level 1 group that survived SIGTERM (6.3). Real: the
     /// group still has a member by the OS's word, so the note and the SIGKILL.
     fn fire_serve_grace(&mut self, server: usize, gen: usize) {
-        let (_grace, grace_survivor, grace_gid) = match self.serves.get(&server) {
-            Some(s) if s.grace && s.grace_gen == gen => (true, s.grace_survivor, s.grace_gid),
-            _ => return, // no grace, or one armed by an older generation
+        let Some(s) = self.serves.get_mut(&server) else { return };
+        let Some(i) = s.graces.iter().position(|g| g.gen == gen) else {
+            return;
         };
-        if self.is_real() {
-            if grace_survivor {
-                if let Some(gid) = grace_gid {
-                    if host::group_alive(gid) {
-                        self.emit_node_note(server, "kill");
-                        host::kill_group(gid);
-                    }
-                }
-            }
-        } else if grace_survivor {
+        let grace = s.graces.remove(i);
+        if !self.is_real() {
             self.emit_node_note(server, "kill");
-        }
-        if let Some(s) = self.serves.get_mut(&server) {
-            s.grace = false;
-            s.grace_survivor = false;
-            s.grace_gid = None;
+        } else if let Some(gid) = grace.gid.filter(|g| host::group_alive(*g)) {
+            self.emit_node_note(server, "kill");
+            host::kill_group(gid);
         }
         self.finish_check(None);
     }
@@ -5241,7 +5225,7 @@ impl Engine {
                     host::term_group(g);
                 }
                 if alive {
-                    self.arm_terminate_grace(server, gen, true);
+                    self.arm_terminate_grace(server, gen);
                 }
             } else if self.nodes[server].peer.is_some() {
                 if let Some(peers) = self.peers.as_mut() {
@@ -5254,7 +5238,7 @@ impl Engine {
             }
             let grace = (leader_alive && ignore_term) || leaves;
             if grace {
-                self.arm_terminate_grace(server, gen, grace);
+                self.arm_terminate_grace(server, gen);
             }
         }
         let now = self.now;

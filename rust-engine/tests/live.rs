@@ -262,6 +262,53 @@ fn a_serve_that_fails_for_good_in_the_start_up_does_not_date_the_run_back() {
     assert!(!all.contains("\"code\":\"timeout\""), "{all}");
 }
 
+/// The processes whose ids a test program wrote to `pids`, and those of them
+/// that still live. What lives is killed, so a failing test leaves nothing.
+fn left_behind(pids: &Path) -> (usize, Vec<String>) {
+    let all = std::fs::read_to_string(pids).unwrap_or_default();
+    let signal = |sig: &str, pid: &str| {
+        Command::new("/bin/kill")
+            .args([sig, pid])
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success())
+    };
+    let alive: Vec<String> = all.lines().filter(|p| signal("-0", p)).map(str::to_string).collect();
+    for pid in &alive {
+        signal("-9", pid);
+    }
+    (all.lines().count(), alive)
+}
+
+/// Every crash leaves a group of its own to kill, also when the next crash
+/// comes before the first group's 2 s are over (6.3).
+#[test]
+fn every_crash_of_a_serve_has_its_group_killed() {
+    let temp = Temp::new("leaves");
+    let stream = temp.path("stream.jsonl");
+    let pids = temp.path("pids");
+    let net = network(&format!(
+        "\"serve\": [\"python3\", \"{}\", \"{}\", \"100\"]",
+        progs("serve_leaves.py"),
+        pids.to_string_lossy()
+    ));
+    let mut live = Live::start(&temp, &net, &["--stream", &stream.to_string_lossy()]);
+    // The fifth short life fails the neuron, about 3 s after the first.
+    let mut waits = 0;
+    while std::fs::read_to_string(&pids).unwrap_or_default().lines().count() < 5 {
+        waits += 1;
+        assert!(waits < 400, "the serve was not started five times in 20 s");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    live.say("{\"source\": \"src\", \"payload\": 1}");
+    let (code, stderr) = live.finish();
+    let (started, alive) = left_behind(&pids);
+    assert_eq!(code, 0, "{}", stderr.join("\n"));
+    assert_eq!((started, alive), (5, Vec::new()), "started, and still alive after the run");
+    let all = std::fs::read_to_string(&stream).expect("the stream");
+    assert_eq!(all.matches("\"what\":\"kill\"").count(), 5, "{}", all);
+}
+
 #[test]
 fn a_line_the_engine_refuses_does_not_end_the_run() {
     let temp = Temp::new("refusals");

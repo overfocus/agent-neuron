@@ -1505,6 +1505,56 @@ fn a_route_deadline_covers_the_serve_start() {
     );
 }
 
+/// The processes whose ids a test program wrote to `pids`, and those of them
+/// that still live. What lives is killed, so a failing test leaves nothing.
+fn left_behind(pids: &Path) -> (usize, Vec<String>) {
+    let all = std::fs::read_to_string(pids).unwrap_or_default();
+    let signal = |sig: &str, pid: &str| {
+        Command::new("/bin/kill")
+            .args([sig, pid])
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success())
+    };
+    let alive: Vec<String> = all.lines().filter(|p| signal("-0", p)).map(str::to_string).collect();
+    for pid in &alive {
+        signal("-9", pid);
+    }
+    (all.lines().count(), alive)
+}
+
+/// A run that stops at its deadline stops the groups of crashed serves too,
+/// though their 2 s are not over and no process of the neuron may be up.
+#[test]
+fn a_deadline_stops_the_groups_still_waiting_for_their_kill() {
+    let mut c = Client::start();
+    handshake(&mut c);
+    let temp = Temp::new("deadline-leaves");
+    let pids = temp.write("pids", "");
+    let prog = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/progs/serve_leaves.py");
+    let net = temp.write(
+        "net.json",
+        &network(
+            "deadline-leaves",
+            &[
+                (
+                    "s",
+                    "\"serve\"",
+                    &format!(r#"["python3", "{}", "{}", "300"]"#, prog.display(), pids),
+                    "",
+                ),
+                ("slow", "\"run\"", r#"["/bin/sleep", "30"]"#, ""),
+            ],
+        ),
+    );
+    let reply = c.rpc(3, &run_call(&net, plain_inputs(), r#","timeout_ms":1500"#));
+    let (started, alive) = left_behind(Path::new(&pids));
+    let (body, _) = c.tool_body(&reply);
+    assert!(json::write(&body).contains("timed out at 1500 ms"), "{}", json::write(&body));
+    assert!(started >= 2, "the serve crashed and was restarted: {started}");
+    assert_eq!(alive, Vec::<String>::new(), "still alive after the run");
+}
+
 // -- Five failed starts fail the serve (finding 6, 0014) --------------------
 
 /// The serve runs once and erases its own executable; the first start is

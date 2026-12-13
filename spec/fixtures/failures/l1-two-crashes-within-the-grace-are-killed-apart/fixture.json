@@ -1,0 +1,27 @@
+{
+  "fixture": 0,
+  "description": "SPEC 6.3: a process that restarts and crashes again while its first group is still in its kill grace leaves two groups, each killed 2000 ms after its own SIGTERM, each with its own note.",
+  "notes": true,
+  "inputs": [
+    {"at":0,"source":"s","payload":1},
+    {"at":100,"source":"s","payload":2},
+    {"at":310,"source":"s","payload":3}
+  ],
+  "script": {
+    "a": {"starts":[{"end":{"after":50},"leaves":true},{"end":{"after":50},"leaves":true},{}],"calls":[{"when":1,"reply":{"hang":true}},{"when":2,"reply":{"hang":true}},{"when":3,"after":5,"reply":{"quiet":true}}]}
+  },
+  "expect": [
+    {"type":"signal","t":0,"id":"#1","from":"s","to":["a"],"trace":"#1","hops":0,"payload":{"type":"json","data":1}},
+    {"type":"error","t":50,"id":"#1","from":"s","to":["a"],"trace":"#1","hops":0,"payload":{"type":"json","data":1},"neuron":"a","message":"process failed","code":"crash"},
+    {"type":"note","t":50,"neuron":"a","what":"term"},
+    {"type":"signal","t":100,"id":"#2","from":"s","to":["a"],"trace":"#2","hops":0,"payload":{"type":"json","data":2}},
+    {"type":"note","t":250,"neuron":"a","what":"restart"},
+    {"type":"error","t":300,"id":"#2","from":"s","to":["a"],"trace":"#2","hops":0,"payload":{"type":"json","data":2},"neuron":"a","message":"process failed","code":"crash"},
+    {"type":"note","t":300,"neuron":"a","what":"term"},
+    {"type":"signal","t":310,"id":"#3","from":"s","to":["a"],"trace":"#3","hops":0,"payload":{"type":"json","data":3}},
+    {"type":"note","t":700,"neuron":"a","what":"restart"},
+    {"type":"quiet","t":705,"id":"#4","from":"a","to":["s"],"trace":"#3","replyTo":"#3","hops":1},
+    {"type":"note","t":2050,"neuron":"a","what":"kill"},
+    {"type":"note","t":2300,"neuron":"a","what":"kill"}
+  ]
+}

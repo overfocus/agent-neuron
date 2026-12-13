@@ -1047,7 +1047,8 @@ The notes of a budget (10) are written only when the network has a `budget`:
   live member.
 - `kill`: when the engine sends SIGKILL to a group that still has a live member: 2000 ms
   after `term` if anything remained (so also when the process itself ended on SIGTERM and left a member), or at once for level 0 output over 1 MiB (the `error`
-  first, then the note).
+  first, then the note). Each group has its own 2000 ms and its own note, also when a level 1 neuron restarts and
+  crashes again within them.
 - `retry`: when the engine arranges another attempt of a failed call (2.4), right after the `error` or
   `unknown` of the failed attempt and before the notes of what the engine does to the process. With
   `trigger`: the `id` of that event; `attempt`: the number of the attempt to come (2 for the first retry);
