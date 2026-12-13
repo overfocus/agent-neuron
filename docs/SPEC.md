@@ -665,7 +665,7 @@ the rest are queued in order. Replies may come in any order. A reply for an
 `re` that is cancelled, finished or unknown is discarded.
 
 **Cancel** is sent for stale work (never for a started effect call, 11.2) and timeouts. A cancelled `re` keeps its slot
-until the neuron replies for it or `timeout` ms have passed since the cancel, whatever the cancel was for; then the
+until the neuron replies for it or `timeout` ms have passed since the first cancel of it, whatever the cancel was for; then the
 process is treated as hung (6.1). So a neuron that stops cancelled work still replies
 for it (the reply is discarded, `quiet` is enough); one that drops it silently
 is killed and restarted when the time is up.
@@ -691,7 +691,7 @@ group is killed. Before each restart the engine waits `min(100 * 2^f, 5000)` ms,
 where `f` is the number of consecutive failed starts, the one that just ended included (so the delay after the first is 200 ms,
 and 100 ms follows only a start that did not fail). A start **fails** if it does not reach
 `ready`, if the process ends less than 1000 ms after `ready`, or if it is killed as hung (a `ping`
-unanswered); a `pong`, or a life of 1000 ms or more that does not end in a hang, clears `f` (so a neuron that dies
+or a `cancel` unanswered); a `pong`, or a life of 1000 ms or more that does not end in a hang, clears `f` (so a neuron that dies
 right after `ready` does not restart at full speed for ever). When `f` reaches 5 the neuron
 is **failed**: every input to it is an error (code `start`) until the engine restarts; a
 call queued when that happens is failed the same way. The interval between pings is the
@@ -982,26 +982,28 @@ list.
    cancelled work is left behind: a cancelled level 0 program's process group must be gone
    (after the kill, if it ignored SIGTERM) and a cancelled level 1 call's slot must be free
    (the neuron replied for it, or was treated as hung). The same holds for a process group the engine terminated
-   after a crash, hang or over-long line: a kill grace already under way keeps the run open until the group is gone,
+   after a crash, hang, over-long line or failed start: a kill grace already under way keeps the run open until the group is gone,
    and its `kill` note is recorded. The trace records those kills.
    Held inputs keep their `within` timers, so an engine that waits for the end
    reports their `expired` drops. A pending restart delay or idle ping is not work: it does not keep the run
    open, and the engine stops the process silently when the run ends (no `restart` note). A call that waits for
-   the process is work (it is queued), so it keeps the run open through the delay and runs after the restart. A restart
-   that falls due when all that keeps the run open is the kill grace of a process group terminated after a crash, hang or
-   over-long line is not made, and has no note; while a cancelled call is left behind it is made. A fixture runs the virtual clock until nothing
+   the process is work (it is queued), so it keeps the run open through the delay, and the restart is made for it. A restart
+   that falls due when all that keeps the run open is the kill grace of a process group terminated after a crash, hang,
+   over-long line or failed start is not made, and has no note; while a cancelled call is left behind it is made. A fixture runs the virtual clock until nothing
    is due. A real engine's "wait until idle" MAY stop earlier, ignoring held
    inputs; then their drops are not reported.
 7. A call's outcome due at the same instant as its `timeout` is processed first: a call
    times out only if it is strictly longer than `timeout`. (A level 0 program's reply, a
    level 1 reply, an `http` response, a person's answer: whatever ends the call at that instant.) A composed
-   neuron's call is the exception: its timeout is scheduled as the call starts, before anything inside it, so by rule 1
-   what its inside does at that instant, the reply of `exit` included, comes after the timeout and is too late. A timeout
-   has no other privilege: against anything else due at that instant, rule 1 decides.
+   neuron's call is the exception: what ends it happens inside, and rule 1 decides. Its timeout is scheduled as the call
+   starts, before anything the call itself starts inside, so the reply of `exit` to this call, due at that instant, comes
+   after the timeout and is too late. What the shared inside (2.6) had scheduled before the call began, such as the end of
+   a process, goes before it. A timeout has no other privilege: against anything else due at that instant, rule 1 decides.
 8. A trace's `finished` event (7.2) is reported right after the last event its last unfinished
    work caused: the reply and its forward and their delivery effects, or the `error`, the `unknown`, or the `drop`.
-   When a signal makes a trace's last work stale, that is after the last of the drops of rule 2(a) and the notes of their
-   cuts, and before the deliveries of 2(b): a call the signal starts begins after the old trace has finished.
+   When the drops of rule 2(a) leave a trace with no unfinished work, its `finished` comes after the last of them and the
+   notes of their cuts, and before the deliveries of 2(b). A cut call whose program is not gone or whose slot is not free
+   (rule 6), or a stale effect call that still runs (11.2), is unfinished work: its trace finishes when that is over.
    A process note that belongs to that instant and follows its cause (the `kill` after the `error` of
    an over-long output) comes after `finished`.
 9. A call that waits for a place under `maxInflight` (2.4) starts **at the end of the step in which a place

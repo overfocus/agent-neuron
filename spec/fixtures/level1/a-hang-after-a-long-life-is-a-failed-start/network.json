@@ -1,0 +1,24 @@
+{
+  "version": 0,
+  "name": "a-hang-after-a-long-life-is-a-failed-start",
+  "description": "A process killed because a cancelled call was never answered counts as a failed start however long it lived: the restart waits 200 ms, not 100 (SPEC 3.2).",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "a",
+      "serve": [
+        "neuron-a"
+      ],
+      "timeout": 500
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "a"
+    }
+  ]
+}

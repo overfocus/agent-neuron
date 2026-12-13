@@ -1,0 +1,22 @@
+{
+  "version": 0,
+  "name": "an-inner-process-end-set-before-the-call-goes-before-its-timeout",
+  "description": "The process of an inner neuron is shared by the calls of the instance and its end was set before the call began, so at the instant of the call's timeout it goes first: the call fails for its inside, not for its timeout (SPEC 6.2 rules 1 and 7).",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "diag",
+      "network": "inner.network.json",
+      "timeout": 100
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "diag"
+    }
+  ]
+}

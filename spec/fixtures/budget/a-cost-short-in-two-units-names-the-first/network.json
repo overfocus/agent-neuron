@@ -1,10 +1,10 @@
 {
   "version": 0,
   "name": "a-cost-short-in-two-units-names-the-first",
-  "description": "A cost the pool cannot cover in two units: the message names the first of them in the order the cost lists its units, what it needs and what is left (SPEC 6.1).",
+  "description": "A cost the pool cannot cover in two units: the message names the first of them in the order the cost lists its units, not the budget, what it needs and what is left (SPEC 6.1).",
   "budget": {
-    "credits": 1,
-    "calls": 0
+    "calls": 0,
+    "credits": 1
   },
   "neurons": [
     {

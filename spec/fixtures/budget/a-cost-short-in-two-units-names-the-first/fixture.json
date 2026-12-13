@@ -1,6 +1,6 @@
 {
   "fixture": 0,
-  "description": "A cost the pool cannot cover in two units: the message names the first of them in the order the cost lists its units, what it needs and what is left (SPEC 6.1).",
+  "description": "A cost the pool cannot cover in two units: the message names the first of them in the order the cost lists its units, not the budget, what it needs and what is left (SPEC 6.1).",
   "notes": true,
   "inputs": [
     {"at":0,"source":"s","payload":1}
