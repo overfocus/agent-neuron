@@ -299,6 +299,8 @@ struct Out {
     own: Own,
     /// The cut-off message of a stream on the run's own stderr.
     unsaid: Option<String>,
+    /// The thread that says any other cut-off.
+    saying: Option<std::thread::JoinHandle<()>>,
     /// None once the stream is cut off or finished; closing it is what tells
     /// a reader the stream ended.
     file: Option<Arc<File>>,
@@ -362,7 +364,9 @@ impl Out {
             // Its reader may be the one that stopped: saying so now would wait for it.
             self.unsaid = Some(line);
         } else {
-            crate::host::say(&line);
+            // A stderr that is full and unread holds up this thread, never the
+            // engine, which is what writes the events.
+            self.saying = std::thread::Builder::new().spawn(move || crate::host::say(&line)).ok();
         }
     }
 
@@ -408,6 +412,7 @@ impl Stream {
             blocks,
             own,
             unsaid: None,
+            saying: None,
             file: Some(Arc::new(file)),
             pending: VecDeque::new(),
             moved: Instant::now(),
@@ -497,6 +502,16 @@ impl Stream {
     /// grace to take the rest, then close the stream (9.1). Returns the message
     /// still to say, once nothing is left that its wait could hold up.
     pub fn finish(&self) -> Option<String> {
+        let unsaid = self.write_rest();
+        // One being said gets the grace too, so the exit does not lose it.
+        let began = Instant::now();
+        while self.out().saying.as_ref().is_some_and(|t| !t.is_finished()) && began.elapsed() < STREAM_GRACE {
+            std::thread::sleep(STREAM_RETRY);
+        }
+        unsaid
+    }
+
+    fn write_rest(&self) -> Option<String> {
         let began = Instant::now();
         let mut wait = STREAM_RETRY;
         loop {
