@@ -181,8 +181,8 @@ fn a_serve_neuron_keeps_its_state_across_live_injections() {
 }
 
 /// A serve process that dies while nothing runs is restarted: the producer may
-/// still inject, so the run is open (6.2 rule 6). The input comes well after
-/// the restart was due.
+/// still inject, so the run is open (6.2 rule 6). No input asks for the
+/// restart.
 #[test]
 fn a_serve_neuron_that_dies_idle_is_restarted_for_the_next_injection() {
     let temp = Temp::new("idle-death");
@@ -191,11 +191,37 @@ fn a_serve_neuron_that_dies_idle_is_restarted_for_the_next_injection() {
     let mut live = Live::start(&temp, &net, &["--stream", &stream.to_string_lossy()]);
     live.say("{\"source\": \"src\", \"payload\": 1}");
     let first = live.answer();
-    std::thread::sleep(Duration::from_millis(1500));
-    let so_far = std::fs::read_to_string(&stream).expect("the stream");
-    assert_eq!(so_far.matches("\"what\":\"restart\"").count(), 1, "{}", so_far);
+    // Wait for the restart itself: it comes with no input to ask for it.
+    let restarted = || {
+        let so_far = std::fs::read_to_string(&stream).expect("the stream");
+        so_far.contains("\"what\":\"restart\"")
+    };
+    let mut waits = 0;
+    while !restarted() {
+        waits += 1;
+        assert!(waits < 200, "no restart in 10 s");
+        std::thread::sleep(Duration::from_millis(50));
+    }
     live.say("{\"source\": \"src\", \"payload\": 2}");
     assert_ne!(live.answer(), first, "a new process answers");
+    let (code, stderr) = live.finish();
+    assert_eq!(code, 0, "{}", stderr.join("\n"));
+}
+
+/// The same while the run is still starting: `a` dies before `b` is ready,
+/// and the start-up waits for both.
+#[test]
+fn a_serve_that_dies_while_another_starts_is_restarted() {
+    let temp = Temp::new("start-death");
+    let stream = temp.path("stream.jsonl");
+    let prog = progs("serve_start.py");
+    let net = format!(
+        r#"{{"version": 0, "name": "live", "neurons": [{{"id": "src", "source": true}}, {{"id": "a", "serve": ["python3", "{prog}", "0", "{}"]}}, {{"id": "b", "serve": ["python3", "{prog}", "1500"]}}], "links": [{{"from": "src", "to": "a"}}, {{"from": "src", "to": "b"}}]}}"#,
+        temp.path("marker").to_string_lossy()
+    );
+    let mut live = Live::start(&temp, &net, &["--stream", &stream.to_string_lossy()]);
+    live.say("{\"source\": \"src\", \"payload\": 1}");
+    assert_eq!(live.answer(), "up");
     let (code, stderr) = live.finish();
     assert_eq!(code, 0, "{}", stderr.join("\n"));
 }

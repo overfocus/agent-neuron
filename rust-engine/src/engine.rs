@@ -5283,18 +5283,21 @@ impl Engine {
     /// The restart is due: spawn the new process — unless nothing but a kill
     /// grace keeps the run open, in which case it is skipped silently. It is
     /// armed only once, so whoever may still bring work counts: a live
-    /// producer, and the callers of a hosted file.
+    /// producer, the callers of a hosted file, and a start-up, which waits for
+    /// every serve before any work is known.
     fn fire_restart_due(&mut self, server: usize) {
         let (failed, down) = self.serves.get(&server).map(|s| (s.failed, s.down)).unwrap_or((true, true));
         if failed || !down {
             return;
         }
+        let starting = self.is_real() && !self.reporting;
         let other_open = self.works[self.low..].iter().any(|w| w.open())
             || self.groups.values().any(|l| !l.is_empty())
             || self.injections > 0
             || self.obs_pending > 0
             || self.live_inputs
-            || self.hosting;
+            || self.hosting
+            || starting;
         if !other_open {
             return;
         }
