@@ -2267,6 +2267,55 @@ fn a_hosted_file_is_fed_at_its_source() {
     );
 }
 
+/// A hosted file waits for its next caller, so a serve process inside it that
+/// dies while nothing runs is restarted, as in a live run.
+#[test]
+fn a_serve_in_a_hosted_file_that_dies_idle_is_restarted() {
+    let temp = Temp::new("graph-idle-death");
+    let file = temp.write(
+        "once.network.json",
+        &format!(
+            r#"{{
+  "version": 0,
+  "name": "once",
+  "neurons": [
+    {{"id": "inbox", "description": "what arrives", "source": true}},
+    {{"id": "once", "description": "one answer, then gone", "serve": ["python3", "{}"], "timeout": 20000}}
+  ],
+  "links": [{{"from": "inbox", "to": "once"}}]
+}}
+"#,
+            progs("serve_once.py"),
+        ),
+    );
+    let stream = temp.path("stream.jsonl");
+    let port = free_port();
+    let _peer = start_worker(
+        port,
+        TOKEN,
+        "b",
+        &[],
+        &[
+            "--network",
+            file.to_str().expect("a path"),
+            "--stream",
+            stream.to_str().expect("a path"),
+        ],
+    );
+    let (mut sock, _reader) = wire(port);
+    line(&mut sock, r#"{"type":"inject","source":"inbox","payload":1}"#);
+    stream_until(&stream, "answer", 1);
+    std::thread::sleep(std::time::Duration::from_millis(1500));
+    line(&mut sock, r#"{"type":"inject","source":"inbox","payload":2}"#);
+    let events = stream_until(&stream, "answer", 2);
+    let pids: Vec<String> = events
+        .iter()
+        .filter(|e| field(e, "type") == "answer")
+        .map(|e| json::write(e.get("payload").expect("a payload")))
+        .collect();
+    assert_ne!(pids[0], pids[1], "a new process answers: {events:?}");
+}
+
 /// A worker whose stream can take no more goes on answering, and says so once
 /// when there is room on its stderr, which nobody reads here until the end.
 #[test]
