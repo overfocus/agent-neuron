@@ -1,0 +1,23 @@
+{
+  "version": 0,
+  "name": "l1-two-crashes-within-the-grace-are-killed-apart",
+  "description": "SPEC 6.3: a process that restarts and crashes again while its first group is still in its kill grace leaves two groups, each killed 2000 ms after its own SIGTERM, each with its own note.",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "a",
+      "serve": [
+        "neuron-a"
+      ]
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "a"
+    }
+  ]
+}

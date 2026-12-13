@@ -340,5 +340,3 @@ Not covered, on purpose or for lack of a model:
   and for a level 1 process that exits by itself. It does not model one for a level 0 timeout, a level 0 output over
   1 MiB, a level 1 hang or an over-long line, nor a member that ends by itself during the grace.
 - **A composed neuron's `exit` reply carrying `to`**: only its `replaces` is pinned (SPEC 2.6).
-- **A neuron that restarts while its own old group is still being killed**, and may crash again before that kill: the
-  fixtures pin a restart that is not made, and one made during another neuron's kill.
