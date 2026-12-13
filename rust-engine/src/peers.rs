@@ -1071,6 +1071,7 @@ fn handshake(stream: TcpStream, token: &str, name: &str, mode: &str) -> Option<(
         Err(_) => return None,
     });
     let mut writer = stream;
+    host::watch_the_far_end(&writer);
     let Ok(line) = read_line(&mut reader, HELLO_CAP) else { return None };
     let Ok(hello) = json::parse(&line) else {
         refuse(&mut writer, "the hello is not JSON");
@@ -1249,6 +1250,10 @@ fn serve_host_conn(stream: TcpStream, token: &str, name: &str) {
     let Ok(start) = json::parse(line.trim()) else {
         return;
     };
+    // The handshake's read timeout covers the start line and no more: an idle
+    // serve, or one at work on a long call, has nothing to say for as long as
+    // it takes (#74). A driver that is gone is noticed by `watch_the_far_end`.
+    let _ = reader.get_ref().set_read_timeout(None);
     if start.get("type").and_then(Value::as_str) != Some("serve_start") {
         return;
     }
@@ -1350,9 +1355,12 @@ fn serve_host_conn(stream: TcpStream, token: &str, name: &str) {
             };
             if let Some(w) = wire {
                 first = false;
-                // The wire is gone: the driver's own read fails next and its
-                // engine hears the death it needs.
+                // The wire is gone, or the driver stopped reading: what it
+                // would read next is not whole. Both ends hear of it: the
+                // driver's engine has the death it needs, and the loop below
+                // stops the program, which nobody relays any more.
                 if write_line(&mut relay_writer, &w).is_err() {
+                    let _ = relay_writer.shutdown(std::net::Shutdown::Both);
                     return;
                 }
             }
