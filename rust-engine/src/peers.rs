@@ -96,15 +96,13 @@ struct Call {
 /// (2.4), which the peer takes from the directory it was started in, so the
 /// same tree of files may lie anywhere on either machine. `None` is that
 /// directory itself. Only a `cwd` that is written absolute is sent so: the
-/// driver's paths mean nothing over there. (A neuron file's relative `cwd`
-/// comes here written whole, below the file's own directory.)
+/// driver's paths mean nothing over there.
 pub fn cwd_on_a_peer(n: &crate::net::Node, declared_in: &Path, root: &Path) -> Option<PathBuf> {
     if !matches!(n.kind, crate::net::Kind::Run(_) | crate::net::Kind::Serve(_)) {
         return None;
     }
     let cwd = Path::new(n.opts.cwd.as_deref().unwrap_or("."));
-    let from_its_file = n.settings_dir.as_deref().is_some_and(|d| cwd.starts_with(d));
-    if cwd.is_absolute() && !from_its_file {
+    if n.cwd_absolute {
         return Some(cwd.to_path_buf());
     }
     let cwd = crate::net::normalized_path(&declared_in.join(cwd));
@@ -116,12 +114,14 @@ pub fn cwd_on_a_peer(n: &crate::net::Node, declared_in: &Path, root: &Path) -> O
 }
 
 /// The worker's side of it: the directory a program starts in, whole.
+/// (A worker whose own directory was deleted has none to follow a way from:
+/// the way is left as it was told, and the start fails by that name.)
 fn cwd_here(told: Option<&Value>) -> Option<PathBuf> {
-    let here = std::env::current_dir().ok()?;
-    Some(match told.and_then(Value::as_str) {
-        Some(way) => here.join(way),
+    let here = std::env::current_dir().ok();
+    match told.and_then(Value::as_str) {
+        Some(way) => Some(here.unwrap_or_default().join(way)),
         None => here,
-    })
+    }
 }
 
 /// What one dispatch carries: the level 0 call as the local host would run it.

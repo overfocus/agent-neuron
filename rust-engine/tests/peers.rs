@@ -419,7 +419,7 @@ fn a_placed_program_starts_in_the_peers_copy_of_its_directory() {
     let (here, there) = (Temp::new("tree-driver"), Temp::new("tree-peer"));
     let fixed = there.dir.join("fixed");
     for (tree, who) in [(&here, "driver"), (&there, "peer")] {
-        for dir in [".", "sub", "agents", "fixed"] {
+        for dir in [".", "sub", "agents", "agents/data", "fixed"] {
             std::fs::create_dir_all(tree.dir.join(dir)).expect("a directory");
             let say = format!("cat > /dev/null; echo '\"{who} {dir}\"'\n");
             std::fs::write(tree.dir.join(dir).join("where.sh"), say).expect("a program");
@@ -428,6 +428,14 @@ fn a_placed_program_starts_in_the_peers_copy_of_its_directory() {
     here.write(
         "agents/own.neuron.json",
         r#"{"version": 0, "description": "in its own file", "run": ["/bin/sh", "where.sh"]}"#,
+    );
+    // Written absolute, though it is below the neuron file's own directory.
+    here.write(
+        "agents/abs.neuron.json",
+        &format!(
+            r#"{{"version": 0, "description": "where it says", "run": ["/bin/sh", "where.sh"], "cwd": "{}"}}"#,
+            here.dir.join("agents/data").display()
+        ),
     );
     let net = here.write(
         "net.json",
@@ -440,9 +448,10 @@ fn a_placed_program_starts_in_the_peers_copy_of_its_directory() {
     {{"id": "top", "run": ["/bin/sh", "where.sh"]}},
     {{"id": "sub", "run": ["/bin/sh", "where.sh"], "cwd": "sub"}},
     {{"id": "own", "neuron": "agents/own.neuron.json"}},
+    {{"id": "there", "neuron": "agents/abs.neuron.json"}},
     {{"id": "abs", "run": ["/bin/sh", "where.sh"], "cwd": "{}"}}
   ],
-  "links": [{{"from": "src", "to": "top"}}, {{"from": "src", "to": "sub"}}, {{"from": "src", "to": "own"}}, {{"from": "src", "to": "abs"}}]
+  "links": [{{"from": "src", "to": "top"}}, {{"from": "src", "to": "sub"}}, {{"from": "src", "to": "own"}}, {{"from": "src", "to": "there"}}, {{"from": "src", "to": "abs"}}]
 }}
 "#,
             fixed.display()
@@ -453,7 +462,11 @@ fn a_placed_program_starts_in_the_peers_copy_of_its_directory() {
     let _peer = start_worker_in(&there.dir, port, TOKEN, "b", &[], &[]);
     let peers = here.write(
         "peers.json",
-        &peers_text(port, TOKEN, "{\"top\": \"b\", \"sub\": \"b\", \"own\": \"b\", \"abs\": \"b\"}"),
+        &peers_text(
+            port,
+            TOKEN,
+            "{\"top\": \"b\", \"sub\": \"b\", \"own\": \"b\", \"there\": \"b\", \"abs\": \"b\"}",
+        ),
     );
     let out = run(
         &here,
@@ -465,7 +478,12 @@ fn a_placed_program_starts_in_the_peers_copy_of_its_directory() {
     );
     let mut said: Vec<String> = stdout(&out).lines().map(str::to_string).collect();
     said.sort();
-    assert_eq!(said, ["peer .", "peer agents", "peer fixed", "peer sub"], "{}", stderr(&out));
+    assert_eq!(
+        said,
+        ["driver agents/data", "peer .", "peer agents", "peer fixed", "peer sub"],
+        "{}",
+        stderr(&out)
+    );
 }
 
 /// The same for a `serve`, with a directory only the peer has: what is
@@ -508,6 +526,8 @@ fn a_call_does_not_tell_the_peer_where_the_driver_is() {
     let inputs = temp.write("inputs.jsonl", INPUTS);
     let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a listener");
     let port = listener.local_addr().expect("its address").port();
+    // (The test knocks itself once the run is over, so a driver that never
+    // connected fails it and does not hang it.)
     let heard = std::thread::spawn(move || {
         let (mut sock, _) = listener.accept().expect("the driver connects");
         let mut reader = BufReader::new(sock.try_clone().expect("a clone"));
@@ -526,6 +546,7 @@ fn a_call_does_not_tell_the_peer_where_the_driver_is() {
         &["--peers", peers.to_str().expect("a path")],
         &[],
     );
+    let _ = TcpStream::connect(("127.0.0.1", port));
     let heard = heard.join().expect("the peer heard a call");
     assert!(heard.contains("\"type\":\"call\""), "{heard}");
     let dir = temp.dir.file_name().expect("a name").to_string_lossy().to_string();

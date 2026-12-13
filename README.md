@@ -377,7 +377,7 @@ cargo run --manifest-path rust-engine/Cargo.toml -- mcp                      # t
 cargo run --manifest-path rust-engine/Cargo.toml -- mcp --listen 127.0.0.1:8787  # the same server over Streamable HTTP (mcpfs mounts this)
 cargo run --manifest-path rust-engine/Cargo.toml -- run net.json --inputs in.jsonl --mount https://host.example/mcp  # a run whose neurons call the mounted tools by name
 cargo run --manifest-path rust-engine/Cargo.toml -- run net.json --inputs in.jsonl --peers peers.json  # some calls run on another machine (P0, decision 0013)
-cargo run --manifest-path rust-engine/Cargo.toml -- peer --listen 127.0.0.1:7301 --token <hex>   # the worker that side of the wire
+cargo run --manifest-path rust-engine/Cargo.toml -- peer --listen 127.0.0.1:7301 --token <hex>   # the worker that side of the wire: start it in its copy of the network file's directory
 npm run demo:p2p                                                             # four engines, three graphs, one answer: the composability demo
 ```
 

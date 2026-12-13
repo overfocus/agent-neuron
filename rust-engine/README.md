@@ -140,7 +140,7 @@ target/debug/neuron-engine check <file>
 target/debug/neuron-engine run <file> --inputs <jsonl> --confine <json>   # every program held to its neuron's `may` (decision 0018, macOS)
 neuron-engine --version                             # `neuron-engine 0.0.0 <commit>`: the commit it was built from
 neuron-engine mcp                                   # the M3 server on stdin/stdout
-neuron-engine peer --listen 127.0.0.1:7301 --token <hex> [--name b]   # a peer (P0, decision 0013)
+neuron-engine peer --listen 127.0.0.1:7301 --token <hex> [--name b]   # a peer (P0, decision 0013); programs start where it was started
 neuron-engine peer --listen 127.0.0.1:7302 --token <hex> --network f.network.json [--peers g.json]  # a peer that is one neuron (P0.5)
 cd .. && npm run demo:p2p                            # three peers + a driver, the nested graph demo
 ```
@@ -404,15 +404,15 @@ surface.
 ## P0 — one call on a peer (decision 0013, docs/P2P.md)
 
 The seam of a peer-to-peer run, not yet the protocol: `run --peers <file>` names
-the machines that execute some of the network's `run` neurons, and
+the machines that execute some of the network's neurons, and
 `neuron-engine peer --listen <addr> --token <hex> [--name <n>]` is the worker.
 
 - **The peers file** is a side file, as `--grants` is (decision 0010):
   `{version: 0, self?, peers: [{name, address, token}], placement: {neuron id:
   peer name}}`, closed, the token 16 to 128 hex characters compared in constant
   time at the handshake. Errors name the file. A placement that names a neuron
-  the network does not declare, or one that is not `run`, refuses the run at
-  the plant.
+  the network does not declare, or one that is not `run`, `serve` or `network`,
+  refuses the run at the plant.
 - **The wire** is newline-delimited JSON over TCP, `v` 1: a `hello`, then
   `call` / `done` pairs, one call at a time per connection. The call carries
   what the local host would give the program (argv, the `env` names, the one
@@ -431,10 +431,13 @@ the machines that execute some of the network's `run` neurons, and
   sends the way from the network file's directory to the neuron's working
   directory (`agents`, `../shared`, or nothing when they are one), and the
   worker follows it from the directory **it was started in**. So put the same
-  tree of files on both machines and start the worker where the network file
-  would be; the driver's own paths are never sent. Only a `cwd` written
+  tree of files on both machines, refer to neuron files and composed files by
+  relative paths, and start the worker where the network file would be (for a
+  file hosted with its own `--peers`, where that file would be); the driver's own paths are never sent. Only a `cwd` written
   absolute in the file crosses as it is. A directory that is not there fails
-  the call (or the start) as `no working directory <path>`.
+  the call (or the start) as `no working directory <path>`. Update workers with
+  the driver: one from before 2026-12-13 cannot start a relative executable
+  (`./tool`) in a directory below its own.
 - **A quiet connection is not a dead one.** Once the handshake is over (5 s),
   the worker sets no limit on how long a driver may say nothing: an idle
   `serve` goes on, and so does a long call. A driver that closes its
