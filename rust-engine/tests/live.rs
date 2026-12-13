@@ -237,7 +237,7 @@ fn a_serve_that_fails_for_good_in_the_start_up_does_not_date_the_run_back() {
     let net = temp.write(
         "net.json",
         &format!(
-            r#"{{"version": 0, "name": "gone", "neurons": [{{"id": "src", "source": true}}, {{"id": "a", "serve": ["python3", "{prog}", "0", "{}", "gone"]}}, {{"id": "b", "serve": ["python3", "{prog}", "600"], "timeout": 2000}}], "links": [{{"from": "src", "to": "a"}}, {{"from": "src", "to": "b"}}]}}"#,
+            r#"{{"version": 0, "name": "gone", "neurons": [{{"id": "src", "source": true}}, {{"id": "a", "serve": ["python3", "{prog}", "0", "{}", "gone"]}}, {{"id": "b", "serve": ["python3", "{prog}", "1000"], "timeout": 2000}}], "links": [{{"from": "src", "to": "a"}}, {{"from": "src", "to": "b"}}]}}"#,
             temp.path("marker").to_string_lossy()
         ),
     );
