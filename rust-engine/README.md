@@ -447,6 +447,15 @@ the machines that execute some of the network's neurons, and
   keepalive about 30 s after it was last heard, and its call or
   `serve` ends then; a shorter outage goes unnoticed. On a system other than macOS and Linux (x86-64, ARM64) the
   worker does not ask.
+- **A `serve` is back when its peer is.** A peer that cannot be reached, or that
+  says nothing for 5 s to a new connection, is *away*, which is not a program
+  that does not start: it does not count towards the five failed starts (3.2).
+  The engine tries again at most 2 s after the last attempt, for as long as the
+  run is open. Meanwhile an input waits as long as the neuron's `timeout`, then
+  fails with code `start`, never started. The program that answers afterwards
+  is a new one, without the old one's state. An outage has two `restart` notes:
+  the first attempt, and the start that reached the peer. While a run is
+  starting a peer that is away still refuses it, as a failed first start does.
 - **A network as one neuron (P0.5).** `--network <file>` makes the peer one
   neuron whose inside is a graph: the call's payload enters the file's `entry`,
   the file's `exit` answers, an inner failure is the composed `inner` error with

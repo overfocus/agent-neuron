@@ -91,8 +91,14 @@ pub enum Ev {
     /// The start failure carries the reason the wire gave, so the engine
     /// refuses or restarts for the same reasons a local start would — never
     /// for silence (the start deadline is the last word of a peer that says
-    /// nothing at all, finding 5, 0014).
-    ServeStartFailed { server: usize, gen: usize, why: String },
+    /// nothing at all, finding 5, 0014). `away` says that it was the peer that
+    /// could not be reached or stopped answering, not the start that failed.
+    ServeStartFailed {
+        server: usize,
+        gen: usize,
+        why: String,
+        away: bool,
+    },
     /// An http request finished (SPEC 3.3): the engine finds the call by `idx`.
     HttpDone { idx: usize, out: crate::http::HttpOut },
     /// A tick from a side surface (the desk accepted an answer): the engine

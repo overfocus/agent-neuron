@@ -1965,6 +1965,174 @@ fn a_serve_peer_that_never_answers_its_start_fails_by_the_deadline() {
     );
 }
 
+/// A live run of `src -> s`, where `s` is a counting serve placed on the peer
+/// at `port`: its input and its answers, and the stream it writes.
+struct Outage {
+    child: Child,
+    stdin: std::process::ChildStdin,
+    answers: std::sync::mpsc::Receiver<String>,
+    stream: PathBuf,
+}
+
+impl Outage {
+    fn start(temp: &Temp, port: u16, timeout: u64) -> Outage {
+        let net = temp.write(
+            "net.json",
+            &format!(
+                r#"{{"version": 0, "name": "outage", "neurons": [{{"id": "src", "source": true}}, {{"id": "s", "serve": ["python3", "{}"], "timeout": {timeout}}}], "links": [{{"from": "src", "to": "s"}}]}}"#,
+                progs("counter_serve.py")
+            ),
+        );
+        let peers = temp.write("peers.json", &peers_text(port, TOKEN, "{\"s\": \"b\"}"));
+        let stream = temp.path("stream.jsonl");
+        let mut child = Command::new(engine())
+            .arg("run")
+            .arg(&net)
+            .args(["--inputs", "-", "--ping", "500", "--peers"])
+            .arg(&peers)
+            .arg("--stream")
+            .arg(&stream)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("the run starts");
+        let stdin = child.stdin.take().expect("stdin");
+        let out = child.stdout.take().expect("stdout");
+        let (tx, answers) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for text in BufReader::new(out).lines().map_while(Result::ok) {
+                let _ = tx.send(text);
+            }
+        });
+        Outage {
+            child,
+            stdin,
+            answers,
+            stream,
+        }
+    }
+    fn say(&mut self) {
+        line(&mut self.stdin, r#"{"source": "src", "payload": {}}"#);
+    }
+    fn answer(&self, within_ms: u64) -> Option<String> {
+        self.answers.recv_timeout(std::time::Duration::from_millis(within_ms)).ok()
+    }
+    fn events(&self) -> Vec<Value> {
+        stream_until(&self.stream, "signal", 0)
+    }
+}
+
+impl Drop for Outage {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+/// A peer that is away is not a program that does not start: however long it
+/// takes, the neuron is back when the peer is. An input waits for that as
+/// long as the neuron's `timeout`, and then fails, never started.
+#[test]
+fn a_serve_is_back_when_its_peer_is() {
+    let temp = Temp::new("outage");
+    let port = free_port();
+    let peer = start_worker(port, TOKEN, "b", &[], &["--serve"]);
+    let mut live = Outage::start(&temp, port, 3000);
+    live.say();
+    assert_eq!(live.answer(10_000).as_deref(), Some("{\"count\":1}"));
+    drop(peer);
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    live.say();
+    // Long enough for far more than five attempts to reach it.
+    std::thread::sleep(std::time::Duration::from_millis(8000));
+    let seen = live.events();
+    let errors: Vec<&Value> = seen.iter().filter(|e| field(e, "type") == "error").collect();
+    assert_eq!(errors.len(), 1, "{seen:?}");
+    assert_eq!(field(errors[0], "code"), "start");
+    assert!(
+        field(errors[0], "message").starts_with("neuron failed to start: peer b"),
+        "{errors:?}"
+    );
+    let at = |e: &Value| e.get("t").and_then(Value::as_i64).expect("a time");
+    let asked = seen
+        .iter()
+        .filter(|e| field(e, "type") == "signal")
+        .map(at)
+        .max()
+        .expect("two signals");
+    let waited = at(errors[0]) - asked;
+    assert!((2900..3600).contains(&waited), "it waited {waited} ms");
+
+    // The peer is back, with an input already waiting for it.
+    live.say();
+    let _peer = start_worker(port, TOKEN, "b", &[], &["--serve"]);
+    assert_eq!(live.answer(10_000).as_deref(), Some("{\"count\":1}"), "a new process answers");
+    live.say();
+    assert_eq!(live.answer(3000).as_deref(), Some("{\"count\":2}"), "and goes on");
+    // One note as the engine lost it and tried again, one as it was back.
+    let notes = live.events().iter().filter(|e| field(e, "what") == "restart").count();
+    assert_eq!(notes, 2, "{:?}", live.events());
+    assert!(live.events().iter().all(|e| field(e, "what") != "term"), "{:?}", live.events());
+}
+
+/// Forwards to a port until it is told to be `silent`: then it takes every
+/// byte and every connection and passes nothing on, as a link that is down.
+fn link(to: u16, silent: std::sync::Arc<std::sync::atomic::AtomicBool>) -> u16 {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("the link listens");
+    let port = listener.local_addr().expect("its address").port();
+    std::thread::spawn(move || {
+        let mut held = Vec::new();
+        for a in listener.incoming().map_while(Result::ok) {
+            if silent.load(Ordering::SeqCst) {
+                held.push(a);
+                continue;
+            }
+            let Ok(b) = TcpStream::connect(("127.0.0.1", to)) else { continue };
+            for (from, into) in [(&a, &b), (&b, &a)] {
+                let (mut from, mut into) = (from.try_clone().expect("a clone"), into.try_clone().expect("a clone"));
+                let silent = silent.clone();
+                std::thread::spawn(move || {
+                    let mut buf = [0u8; 4096];
+                    while let Ok(n) = std::io::Read::read(&mut from, &mut buf) {
+                        if silent.load(Ordering::SeqCst) {
+                            if n == 0 {
+                                return;
+                            }
+                            continue;
+                        }
+                        if n == 0 || into.write_all(&buf[..n]).is_err() {
+                            let _ = into.shutdown(std::net::Shutdown::Both);
+                            return;
+                        }
+                    }
+                });
+            }
+        }
+    });
+    port
+}
+
+/// The same over a link that goes silent: no connection is refused or closed,
+/// so every attempt ends by its own limit.
+#[test]
+fn a_serve_is_back_when_its_silent_link_is() {
+    let temp = Temp::new("silent-link");
+    let port = free_port();
+    let _peer = start_worker(port, TOKEN, "b", &[], &["--serve"]);
+    let silent = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let mut live = Outage::start(&temp, link(port, silent.clone()), 1000);
+    live.say();
+    assert_eq!(live.answer(10_000).as_deref(), Some("{\"count\":1}"));
+    silent.store(true, Ordering::SeqCst);
+    // The fifth attempt in a row used to fail the neuron after about 9 s.
+    std::thread::sleep(std::time::Duration::from_millis(13_000));
+    silent.store(false, Ordering::SeqCst);
+    std::thread::sleep(std::time::Duration::from_millis(4000));
+    live.say();
+    assert_eq!(live.answer(3000).as_deref(), Some("{\"count\":1}"), "{:?}", live.events());
+}
+
 /// Unused today, kept for the next test that needs a live write: the same
 /// helper the desk and http suites use.
 #[allow(dead_code)]

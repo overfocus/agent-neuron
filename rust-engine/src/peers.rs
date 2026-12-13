@@ -155,6 +155,9 @@ pub struct ServeReq {
     pub cwd: Option<std::path::PathBuf>,
     pub env: Vec<String>,
     pub timeout: u64,
+    /// Not the run's first start of it: the engine tries again by itself, so
+    /// a peer that says nothing is given up soon.
+    pub again: bool,
 }
 
 /// One hosted serve (decision 0013, P1): the connection the driver keeps for
@@ -166,6 +169,8 @@ struct ServeConn {
     sock: Arc<Mutex<Option<TcpStream>>>,
     tx: std::sync::mpsc::Sender<String>,
     stderr: Arc<Mutex<String>>,
+    /// The peer has answered the serve start.
+    taken: Arc<AtomicBool>,
 }
 
 /// A peer that is one neuron (decision 0013): a network file behind one
@@ -577,8 +582,9 @@ impl Peers {
             sock: Arc::new(Mutex::new(None)),
             tx: lines_tx,
             stderr: Arc::new(Mutex::new(String::new())),
+            taken: Arc::new(AtomicBool::new(false)),
         };
-        let (sock, stderr) = (conn.sock.clone(), conn.stderr.clone());
+        let (sock, stderr, taken) = (conn.sock.clone(), conn.stderr.clone(), conn.taken.clone());
         self.serves.insert((node, gen), conn);
         // The lines the engine writes for the process go out from a writer of
         // its own: the decision thread only ever queues one, and a wire that
@@ -605,6 +611,7 @@ impl Peers {
                     writer: sock_tx,
                     sock,
                     stderr,
+                    taken,
                 },
                 post,
             )
@@ -631,6 +638,17 @@ impl Peers {
                 }
             }
         }
+    }
+
+    /// Whether the peer has answered the start of this process, whatever the
+    /// program did since.
+    pub fn serve_taken(&self, node: usize, gen: usize) -> bool {
+        self.serves.get(&(node, gen)).is_some_and(|c| c.taken.load(Ordering::SeqCst))
+    }
+
+    /// A peer's name in the peers file.
+    pub fn name(&self, peer: usize) -> String {
+        self.list.get(peer).map(|p| p.name.clone()).unwrap_or_default()
     }
 
     /// The stderr head the peer's `down` message carried (6.1's crash
@@ -775,6 +793,7 @@ struct ServeDispatchInit {
     writer: std::sync::mpsc::Sender<TcpStream>,
     sock: Arc<Mutex<Option<TcpStream>>>,
     stderr: Arc<Mutex<String>>,
+    taken: Arc<AtomicBool>,
 }
 
 /// The driver's thread for one hosted serve (decision 0013, P1): connect,
@@ -792,16 +811,21 @@ fn serve_dispatch(p: &Peer, local: &str, init: ServeDispatchInit, post: host::Po
         writer,
         sock,
         stderr,
+        taken,
     } = init;
-    let start_failed = |why: String| {
+    let failed = |why: String, away: bool| {
         post.post(host::Ev::ServeStartFailed {
             server: node,
             gen,
             why: format!("peer {}: {}", p.name, why),
+            away,
         });
     };
+    // The peer answered and would not, or the peer was not there to answer.
+    let start_failed = |why: String| failed(why, false);
+    let away = |why: String| failed(why, true);
     let Some(mut stream) = connect(p) else {
-        return start_failed(format!("cannot reach {}:{}", p.host, p.port));
+        return away(format!("cannot reach {}:{}", p.host, p.port));
     };
     let watcher = match stream.try_clone() {
         Ok(s) => s,
@@ -813,7 +837,13 @@ fn serve_dispatch(p: &Peer, local: &str, init: ServeDispatchInit, post: host::Po
     // The start's own window: past the node's timeout with the connect
     // margin, so the engine's armed deadline answers first and this read
     // carries only the peer's own word.
-    let read_timeout = req.timeout.saturating_add(BACKSTOP_MS).saturating_add(CONNECT_MS);
+    let read_timeout = match req.again {
+        true => CONNECT_MS,
+        false => req.timeout.saturating_add(BACKSTOP_MS).saturating_add(CONNECT_MS),
+    };
+    // A peer that vanished is noticed here too, and not only by the timeout
+    // of a call or a ping: its worker gives the program up as soon.
+    host::watch_the_far_end(&stream);
     let _ = stream.set_read_timeout(Some(Duration::from_millis(read_timeout)));
     let _ = stream.set_write_timeout(Some(Duration::from_millis(CONNECT_MS)));
     let mut reader = BufReader::new(match stream.try_clone() {
@@ -827,14 +857,14 @@ fn serve_dispatch(p: &Peer, local: &str, init: ServeDispatchInit, post: host::Po
         .str("token", p.token.clone())
         .build();
     if let Err(e) = write_line(&mut stream, &hello) {
-        return start_failed(e);
+        return away(e);
     }
     let reply = match read_line(&mut reader, HELLO_CAP) {
         Ok(text) => match json::parse(&text) {
             Ok(v) => v,
             Err(e) => return start_failed(format!("the handshake is not JSON ({})", e)),
         },
-        Err(e) => return start_failed(e),
+        Err(e) => return away(e),
     };
     if reply.get("ok").and_then(Value::as_bool) != Some(true) {
         let why = reply.get("error").and_then(Value::as_str).unwrap_or("the handshake was refused");
@@ -856,14 +886,14 @@ fn serve_dispatch(p: &Peer, local: &str, init: ServeDispatchInit, post: host::Po
         .str("hello", req.hello.clone())
         .build();
     if let Err(e) = write_line(&mut stream, &start_line) {
-        return start_failed(e);
+        return away(e);
     }
     let spawned = match read_line(&mut reader, WIRE_CAP) {
         Ok(text) => match json::parse(&text) {
             Ok(v) => v,
             Err(e) => return start_failed(format!("the serve start is not JSON ({})", e)),
         },
-        Err(e) => return start_failed(e),
+        Err(e) => return away(e),
     };
     if spawned.get("ok").and_then(Value::as_bool) != Some(true) {
         let why = spawned
@@ -875,14 +905,22 @@ fn serve_dispatch(p: &Peer, local: &str, init: ServeDispatchInit, post: host::Po
     // From here this thread only reads: the socket goes to the writer, and
     // the process's lines relay as they were read. The ids stay on this side
     // of the wire: node and generation name the events, never a message.
+    taken.store(true, Ordering::SeqCst);
     let _ = reader.get_ref().set_read_timeout(None);
     if writer.send(stream).is_err() {
         return;
     }
+    let mut said_something = false;
     loop {
         let text = match read_line(&mut reader, WIRE_CAP) {
             Ok(t) => t,
+            // The connection ended without the worker's `down`: the worker or
+            // the link is gone, not the program.
+            Err(_) if !said_something => return away("the connection was lost before the program was ready".into()),
             Err(_) => {
+                if let Ok(mut head) = stderr.lock() {
+                    *head = format!("the connection to peer {} was lost", p.name);
+                }
                 post.post(host::Ev::L1Down {
                     server: node,
                     gen,
@@ -901,6 +939,7 @@ fn serve_dispatch(p: &Peer, local: &str, init: ServeDispatchInit, post: host::Po
         };
         match msg.get("type").and_then(Value::as_str).unwrap_or("") {
             "ready" | "line" => {
+                said_something = true;
                 post.post(host::Ev::L1Line {
                     server: node,
                     gen,

@@ -191,6 +191,8 @@ struct Work {
     reserved: bool,
     committed: bool,
     reserve_at: u64,
+    /// Level 1: when the call began to wait for a process or a slot.
+    queued_at: u64,
     /// Composed call: the inner root signal, its failure flag, whether `exit`
     /// has replied.
     inner_root: Option<u64>,
@@ -324,6 +326,12 @@ struct Serve {
     cur: Option<Proc>,
     ping_n: u64,
     ping_open: Option<u64>,
+    /// When the last process that was ready went down.
+    down_at: u64,
+    /// A serve on a peer: the attempts in a row that did not reach the peer (0
+    /// when the last one did), and which outage of the run that is.
+    away: u64,
+    outage: usize,
     /// The kill graces under way, one for each terminated group somebody is
     /// left of (6.3). They live here, not on `cur`: the process record is gone
     /// by then, and the next process may be up, or have crashed as well.
@@ -491,6 +499,11 @@ enum Wake {
     },
     RestartDue {
         server: usize,
+    },
+    /// A queued call has waited its `timeout` for a peer that is away.
+    AwayLimit {
+        work: usize,
+        outage: usize,
     },
     PingTick {
         server: usize,
@@ -1596,7 +1609,7 @@ impl Engine {
     /// start failure with the wire's own word, for a generation the engine
     /// still waits on; a late word about a generation already replaced is
     /// dropped, as its lines are (3.2's generation checks).
-    fn host_serve_start_failed(&mut self, server: usize, gen: usize, why: String) {
+    fn host_serve_start_failed(&mut self, server: usize, gen: usize, why: String, away: bool) {
         let valid = self
             .serves
             .get(&server)
@@ -1606,7 +1619,7 @@ impl Engine {
         if !valid {
             return;
         }
-        self.start_failed(server, gen, why);
+        self.start_failed(server, gen, why, away);
     }
 
     /// The end of a real run (SPEC 3.2's shutdown, Appendix C): stdin closed
@@ -1792,7 +1805,7 @@ impl Engine {
             host::Ev::L0Done { l0, out, started } => self.host_l0_done(l0, out, started),
             host::Ev::L1Line { server, gen, line } => self.consume_line(server, gen, line),
             host::Ev::L1Down { server, gen, exited } => self.host_l1_down(server, gen, exited),
-            host::Ev::ServeStartFailed { server, gen, why } => self.host_serve_start_failed(server, gen, why),
+            host::Ev::ServeStartFailed { server, gen, why, away } => self.host_serve_start_failed(server, gen, why, away),
             host::Ev::HttpDone { idx, out } => self.host_http_done(idx, out),
             host::Ev::Desk => self.drain_desk(),
             host::Ev::Inject(inp) => self.live_inject(*inp),
@@ -1825,6 +1838,7 @@ impl Engine {
             Wake::L0Grace { proc } => self.fire_l0_grace(proc),
             Wake::ServeGrace { server, gen } => self.fire_serve_grace(server, gen),
             Wake::RestartDue { server } => self.fire_restart_due(server),
+            Wake::AwayLimit { work, outage } => self.fire_away_limit(work, outage),
             Wake::PingTick { server, gen } => self.fire_ping_tick(server, gen),
             Wake::PongArrive { server, gen, n } => self.fire_pong_arrive(server, gen, n),
             Wake::PongDeadline { server, gen, n } => self.fire_pong_deadline(server, gen, n),
@@ -2927,6 +2941,7 @@ impl Engine {
             reserved: false,
             committed: false,
             reserve_at: 0,
+            queued_at: 0,
             inner_root: None,
             fail_inner: false,
             exit_replied: false,
@@ -3030,8 +3045,13 @@ impl Engine {
                         let s = self.new_serve(node);
                         self.serves.insert(node, s);
                     }
+                    self.works[work].queued_at = self.now;
                     if let Some(s) = self.serves.get_mut(&node) {
                         s.queue.push_back(work);
+                        if s.away > 0 {
+                            let (limit, outage) = (self.now + s.timeout, s.outage);
+                            self.arm(limit, Wake::AwayLimit { work, outage });
+                        }
                     }
                 }
             }
@@ -3057,6 +3077,9 @@ impl Engine {
             cur: None,
             ping_n: 0,
             ping_open: None,
+            down_at: 0,
+            away: 0,
+            outage: 0,
             graces: Vec::new(),
         }
     }
@@ -4225,6 +4248,10 @@ fn remaining_value(ceiling: &Units, pool: &Units) -> Value {
     Value::Obj(entries)
 }
 
+/// The longest pause between two attempts to reach a peer that is away: short,
+/// for a call may be waiting and an attempt costs one connection.
+const AWAY_RETRY_MS: u64 = 2000;
+
 fn backoff(f: u64) -> u64 {
     100u64.saturating_mul(1u64 << f.min(16)).min(5000)
 }
@@ -4483,10 +4510,10 @@ impl Engine {
             match line {
                 Line::Obj(v) => match self.ready_line_error(&v, 1) {
                     None => self.ready_ok(node, gen, v.get("maxInflight").and_then(|x| x.as_u64())),
-                    Some(why) => self.start_failed(node, gen, why),
+                    Some(why) => self.start_failed(node, gen, why, false),
                 },
                 Line::Text(_) | Line::Overlong => {
-                    self.start_failed(node, gen, "the first line is not a ready object".into());
+                    self.start_failed(node, gen, "the first line is not a ready object".into(), false);
                 }
             }
             return;
@@ -4777,6 +4804,7 @@ impl Engine {
                     cwd: cwd.clone(),
                     env: env.clone(),
                     timeout: self.nodes[node].timeout,
+                    again: gen > 1,
                 };
                 let post = self.host().post_handle();
                 match self.peers.as_mut() {
@@ -4853,7 +4881,10 @@ impl Engine {
             return;
         }
         let timeout = self.serves.get(&server).map(|s| s.timeout).unwrap_or(0);
-        self.start_failed(server, gen, format!("no ready within {} ms", timeout));
+        // A peer that has not even taken the start by now is away; one that
+        // has says nothing about its program.
+        let away = self.nodes[server].peer.is_some() && self.peers.as_ref().is_some_and(|p| !p.serve_taken(server, gen));
+        self.start_failed(server, gen, format!("no ready within {} ms", timeout), away);
     }
 
     /// A start failed (no ready, a `ready` of the wrong shape, a spawn that
@@ -4881,7 +4912,12 @@ impl Engine {
     /// the engine does not restart a neuron whose first start fails); a later
     /// one is a failed start, with the backoff and the limit of 5. The real
     /// host's group is term'd at once, its grace armed if it may survive.
-    fn start_failed(&mut self, server: usize, gen: usize, reason: String) {
+    ///
+    /// `away`: the peer could not be reached, which says nothing about the
+    /// program and counts for nothing: the engine goes on trying until the
+    /// peer is back or the run is over. (Not while the run starts: nothing
+    /// limits that wait, so there it counts as any failed start.)
+    fn start_failed(&mut self, server: usize, gen: usize, reason: String, away: bool) {
         let real = self.is_real();
         let procs = self.serves.get(&server).map(|s| s.procs).unwrap_or(0);
         if procs <= 1 {
@@ -4922,8 +4958,15 @@ impl Engine {
                 None => (false, false, false, None),
             }
         };
+        let away = away && self.reporting;
         if let Some(s) = self.serves.get_mut(&server) {
-            s.f += 1;
+            if away {
+                // The failure that took the process was the link's as well.
+                s.f = 0;
+            } else {
+                s.f += 1;
+                s.away = 0;
+            }
         }
         let grace = if real {
             match gid {
@@ -4936,7 +4979,8 @@ impl Engine {
                     is_alive
                 }
                 None => {
-                    if alive || survivor {
+                    // Nothing was told to stop on a peer that was not reached.
+                    if (alive || survivor) && !away {
                         self.emit_node_note(server, "term");
                     }
                     false
@@ -4960,11 +5004,51 @@ impl Engine {
         // waits for a restart to free its queue (finding 6, 0014); before
         // the limit, the backoff schedules the next start.
         let f = self.serves.get(&server).map(|s| s.f).unwrap_or(0);
-        if f >= 5 {
+        if away {
+            self.peer_is_away(server);
+        } else if f >= 5 {
             self.serve_failed_at_limit(server);
         } else {
             self.arm(self.now + backoff(f), Wake::RestartDue { server });
         }
+        self.finish_check(None);
+    }
+
+    /// An attempt did not reach the peer of a serve: try again soon, and from
+    /// the first such attempt on a call waits no longer than the neuron's
+    /// `timeout`, counted from when it began to wait or the process was lost,
+    /// whichever is later.
+    fn peer_is_away(&mut self, server: usize) {
+        let Some(s) = self.serves.get_mut(&server) else { return };
+        s.away += 1;
+        let (attempts, timeout, down_at) = (s.away, s.timeout, s.down_at);
+        if attempts == 1 {
+            s.outage += 1;
+            let outage = s.outage;
+            for work in s.queue.clone() {
+                let since = self.works[work].queued_at.max(down_at);
+                self.arm(self.now.max(since + timeout), Wake::AwayLimit { work, outage });
+            }
+        }
+        self.arm(self.now + backoff(attempts).min(AWAY_RETRY_MS), Wake::RestartDue { server });
+    }
+
+    /// The peer is still away, and this call has waited for it long enough.
+    /// Nothing of it ever started.
+    fn fire_away_limit(&mut self, work: usize, outage: usize) {
+        let node = self.works[work].node;
+        let Some(s) = self.serves.get_mut(&node) else { return };
+        if s.away == 0 || s.outage != outage || self.works[work].done || self.works[work].st != WSt::Queued {
+            return;
+        }
+        s.queue.retain(|&w| w != work);
+        let peer = match (&self.peers, self.nodes[node].peer) {
+            (Some(peers), Some(p)) => peers.name(p),
+            _ => String::new(),
+        };
+        self.commit_call(work);
+        self.emit_fail(work, "start", &format!("neuron failed to start: peer {} cannot be reached", peer));
+        self.set_done(work);
         self.finish_check(None);
     }
 
@@ -5002,6 +5086,11 @@ impl Engine {
             p.ready = true;
             p.ready_at = self.now;
             p.max_inflight = max.unwrap_or(1).max(1);
+            // Back on a peer that was away: the attempts in between started no
+            // process and have no note, so the one that did is noted here.
+            if std::mem::take(&mut s.away) > 0 {
+                self.emit_node_note(server, "restart");
+            }
         }
         self.arm(self.now + self.ping_every, Wake::PingTick { server, gen });
         self.drain_serve(server);
@@ -5047,7 +5136,7 @@ impl Engine {
             } else {
                 "stdout closed before it was ready".to_string()
             };
-            self.start_failed(server, gen, reason);
+            self.start_failed(server, gen, reason, false);
         }
     }
 
@@ -5110,7 +5199,7 @@ impl Engine {
         }
         // A protocol error at the first line: the first start refuses the
         // engine; a later one is a failed start (3.2, Appendix C).
-        self.start_failed(server, gen, reason.unwrap_or_default());
+        self.start_failed(server, gen, reason.unwrap_or_default(), false);
     }
 
     /// The kill grace of a terminated group (6.3): 2000 ms later whatever is
@@ -5262,6 +5351,7 @@ impl Engine {
                 drop(p);
             }
             s.down = true;
+            s.down_at = now;
             s.ping_open = None;
             let life = now.saturating_sub(ready_at);
             if hang || life < 1000 {
@@ -5301,7 +5391,8 @@ impl Engine {
         if !other_open {
             return;
         }
-        self.spawn_process(server, true);
+        let away = self.serves.get(&server).is_some_and(|s| s.away > 0);
+        self.spawn_process(server, !away);
     }
 
     // -- Pings (3.2, CONFORMANCE 4.4) ----------------------------------------
