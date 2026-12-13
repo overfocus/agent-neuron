@@ -86,7 +86,9 @@ of my own, written into a scratch directory outside the repository.
   with one message on stderr (9.1), and the run is untouched by it. What a
   full pipe does not take is kept and written as the reader resumes, so its
   lines are always whole; a reader that takes nothing for 1 s, has not taken
-  the rest 1 s after the run ends, or falls 64 MiB behind is cut off.
+  the rest 1 s after the run ends, or falls 64 MiB behind is cut off. A write
+  that fails (a full disk) ends the stream, not the run, with one message on
+  stderr and the reason; a reader that closes its end gets none.
   The same holds for a pipe or socket the engine inherits open (`--stream
   >(cmd)` in a shell), whose flags it never changes: others may hold it, and
   what they write can land between the engine's lines, or inside one while the

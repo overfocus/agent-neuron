@@ -322,7 +322,8 @@ impl Out {
             }
             let Some(file) = &self.file else { break };
             match file.as_ref().write(self.pending.as_slices().0) {
-                Ok(n) if n > 0 => {
+                Ok(0) => self.fail(&ErrorKind::WriteZero.into()),
+                Ok(n) => {
                     self.pending.drain(..n);
                     self.moved = Instant::now();
                     wait = STREAM_RETRY;
@@ -332,8 +333,7 @@ impl Out {
                     self.cut_off_if_stalled();
                     break;
                 }
-                // Any other failure is the stream's, never the run's.
-                _ => self.close(),
+                Err(e) => self.fail(&e),
             }
         }
         wait
@@ -341,15 +341,25 @@ impl Out {
 
     fn cut_off_if_stalled(&mut self) {
         if self.moved.elapsed() > STREAM_GRACE {
-            self.cut_off(&format!("took nothing for {} ms", STREAM_GRACE_MS));
+            self.cut_off(&format!("the stream's reader took nothing for {} ms", STREAM_GRACE_MS));
+        }
+    }
+
+    /// A write failed: the stream's failure, never the run's (9.1). What it
+    /// holds is not the whole of the trace, so that is said, unless it was the
+    /// reader that closed its end: that one knows.
+    fn fail(&mut self, e: &std::io::Error) {
+        match e.kind() {
+            ErrorKind::BrokenPipe | ErrorKind::ConnectionReset => self.close(),
+            _ => self.cut_off(&format!("the stream cannot be written ({})", e)),
         }
     }
 
     fn cut_off(&mut self, why: &str) {
         self.close();
-        let line = format!("the stream's reader {}; it is cut off (the run is unaffected)", why);
+        let line = format!("{}; it is cut off (the run is unaffected)", why);
         if self.own.stderr {
-            // Its reader is the one that stopped: saying so now would wait for it.
+            // Its reader may be the one that stopped: saying so now would wait for it.
             self.unsaid = Some(line);
         } else {
             crate::host::say(&line);
@@ -421,7 +431,7 @@ impl Stream {
         out.pending.push_back(b'\n');
         out.flush(STREAM_RETRY);
         if out.pending.len() > STREAM_BACKLOG {
-            out.cut_off(&format!("fell more than {} MiB behind", STREAM_BACKLOG >> 20));
+            out.cut_off(&format!("the stream's reader fell more than {} MiB behind", STREAM_BACKLOG >> 20));
         }
         // The rest is written as the reader takes it, not at the next event:
         // a quiet run would leave its reader in the middle of a line.
@@ -465,7 +475,7 @@ impl Stream {
                     drop(out);
                     std::thread::sleep(STREAM_RETRY_MAX);
                 }
-                Err(_) => out.close(),
+                Err(e) => out.fail(&e),
             }
         }
     }
@@ -497,7 +507,10 @@ impl Stream {
                 return out.unsaid.take();
             }
             if began.elapsed() > STREAM_GRACE {
-                out.cut_off(&format!("had not taken the rest {} ms after the run", STREAM_GRACE_MS));
+                out.cut_off(&format!(
+                    "the stream's reader had not taken the rest {} ms after the run",
+                    STREAM_GRACE_MS
+                ));
                 return out.unsaid.take();
             }
             drop(out);
