@@ -226,6 +226,42 @@ fn a_serve_that_dies_while_another_starts_is_restarted() {
     assert_eq!(code, 0, "{}", stderr.join("\n"));
 }
 
+/// A serve that fails for good during the start-up ends it later than the last
+/// `ready`: time zero is that end, so no input of an ordinary run is dated
+/// before it and `b`, which is well, answers every one in time.
+#[test]
+fn a_serve_that_fails_for_good_in_the_start_up_does_not_date_the_run_back() {
+    let temp = Temp::new("start-gone");
+    let stream = temp.path("stream.jsonl");
+    let prog = progs("serve_start.py");
+    let net = temp.write(
+        "net.json",
+        &format!(
+            r#"{{"version": 0, "name": "gone", "neurons": [{{"id": "src", "source": true}}, {{"id": "a", "serve": ["python3", "{prog}", "0", "{}", "gone"]}}, {{"id": "b", "serve": ["python3", "{prog}", "600"], "timeout": 2000}}], "links": [{{"from": "src", "to": "a"}}, {{"from": "src", "to": "b"}}]}}"#,
+            temp.path("marker").to_string_lossy()
+        ),
+    );
+    let inputs = temp.write(
+        "inputs.jsonl",
+        "{\"at\": 0, \"source\": \"src\", \"payload\": 1}\n{\"at\": 500, \"source\": \"src\", \"payload\": 2}\n",
+    );
+    let out = Command::new(env!("CARGO_BIN_EXE_neuron-engine"))
+        .arg("run")
+        .arg(&net)
+        .arg("--inputs")
+        .arg(&inputs)
+        .arg("--stream")
+        .arg(&stream)
+        .current_dir(&temp.dir)
+        .output()
+        .expect("the engine runs");
+    let all = std::fs::read_to_string(&stream).expect("the stream");
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(all.matches("\"type\":\"quiet\"").count(), 2, "`b` answers both: {all}{said}");
+    assert_eq!(all.matches("\"code\":\"start\"").count(), 2, "`a` is failed: {all}{said}");
+    assert!(!all.contains("\"code\":\"timeout\""), "{all}");
+}
+
 #[test]
 fn a_line_the_engine_refuses_does_not_end_the_run() {
     let temp = Temp::new("refusals");
