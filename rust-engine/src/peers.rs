@@ -1199,7 +1199,7 @@ fn serve(stream: TcpStream, token: &str, name: &str, graph: Option<Hosted>) {
                         .set("out", cancelled_outcome(name))
                         .set("started", Value::Bool(false))
                         .build();
-                    if write_line(&mut writer, &reply).is_err() {
+                    if write_or_hang_up(&mut writer, &reply).is_err() {
                         return;
                     }
                     continue;
@@ -1211,7 +1211,7 @@ fn serve(stream: TcpStream, token: &str, name: &str, graph: Option<Hosted>) {
                     Some(hosted) => execute_graph(hosted, &call, name, &cancels, &dead),
                     None => execute_program(&call, name, &cancels, &dead),
                 };
-                if write_line(&mut writer, &done).is_err() {
+                if write_or_hang_up(&mut writer, &done).is_err() {
                     return;
                 }
             }
@@ -1348,7 +1348,7 @@ fn serve_host_conn(stream: TcpStream, token: &str, name: &str) {
                         .set("exited", Value::Bool(exited))
                         .str("stderr", head)
                         .build();
-                    let _ = write_line(&mut relay_writer, &done);
+                    let _ = write_or_hang_up(&mut relay_writer, &done);
                     return;
                 }
                 _ => None,
@@ -1359,8 +1359,7 @@ fn serve_host_conn(stream: TcpStream, token: &str, name: &str) {
                 // would read next is not whole. Both ends hear of it: the
                 // driver's engine has the death it needs, and the loop below
                 // stops the program, which nobody relays any more.
-                if write_line(&mut relay_writer, &w).is_err() {
-                    let _ = relay_writer.shutdown(std::net::Shutdown::Both);
+                if write_or_hang_up(&mut relay_writer, &w).is_err() {
                     return;
                 }
             }
@@ -1787,6 +1786,18 @@ fn write_line(w: &mut TcpStream, v: &Value) -> Result<(), String> {
     w.write_all(line.as_bytes())
         .and_then(|_| w.flush())
         .map_err(|e| format!("the wire failed ({})", e))
+}
+
+/// A worker's line to a driver that is owed it. One that cannot be written
+/// ends the connection for both ends, whoever else holds the socket: the
+/// driver would wait for the rest of it, or take what follows for something
+/// else.
+fn write_or_hang_up(w: &mut TcpStream, v: &Value) -> Result<(), String> {
+    let wrote = write_line(w, v);
+    if wrote.is_err() {
+        let _ = w.shutdown(std::net::Shutdown::Both);
+    }
+    wrote
 }
 
 fn refuse(w: &mut TcpStream, why: &str) {

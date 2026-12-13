@@ -1622,10 +1622,11 @@ fn a_serve_whose_driver_stops_reading_is_stopped() {
     reader.read_line(&mut ok).expect("the start is answered");
     assert!(ok.contains("\"ok\":true"), "{ok}");
     // Nothing is read from here on; the connection stays open. The worker's
-    // write gives up after 5 s, and the program has 2 s to end by itself.
+    // write gives up once the socket has taken nothing for 5 s (about 15 s in
+    // all, as the buffers fill), and the program has 2 s to end by itself.
     let mut pid = String::new();
     let mut gone = false;
-    for _ in 0..200 {
+    for _ in 0..600 {
         std::thread::sleep(std::time::Duration::from_millis(100));
         pid = std::fs::read_to_string(&pid_file).unwrap_or_default();
         let alive = |pid: &str| {
@@ -1644,7 +1645,7 @@ fn a_serve_whose_driver_stops_reading_is_stopped() {
         let _ = Command::new("/bin/kill").args(["-9", &pid]).status();
     }
     drop(sock);
-    assert!(gone, "the program is still up after 20 s");
+    assert!(gone, "the program is still up after 60 s");
 }
 
 /// Slots cross the wire the same way they hold locally: the ready's
