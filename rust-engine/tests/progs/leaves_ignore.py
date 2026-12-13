@@ -7,7 +7,7 @@ import subprocess, sys, time
 #
 # The leader has to outlive the call's timeout: a program that ends by itself
 # completes its call with that outcome (the trace reports it before the
-# timeout), and the group's later stop at the end of the run happens silently
+# timeout), and what it left in its group is killed silently with the call
 # (decision 0001), so the notes could never appear.
 data = sys.stdin.read()
 subprocess.Popen(["sh", "-c", "trap '' TERM; sleep 60"])

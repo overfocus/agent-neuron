@@ -1626,6 +1626,13 @@ impl Engine {
         self.start_failed(server, gen, why, away);
     }
 
+    /// The groups of level 0 calls that still have a member. A call of long ago
+    /// keeps its id here, which may be a stranger's by now: asked just before
+    /// the groups are signalled.
+    fn l0_groups(&self) -> Vec<i32> {
+        self.l0s.iter().filter_map(|p| p.gid).filter(|g| host::group_is_ours(*g)).collect()
+    }
+
     /// The end of a real run (SPEC 3.2's shutdown, Appendix C): stdin closed
     /// everywhere, then SIGTERM to what still lives after 2 s and SIGKILL 2 s
     /// later, silently; the run returns after the processes are gone. The
@@ -1649,10 +1656,8 @@ impl Engine {
             self.host().l1_close(*node, *gen);
         }
         serve_gids.extend(self.grace_gids());
-        // Finished calls' groups that left a member behind are stopped the
-        // same way (decision 0001: the engine kills a call's process group).
-        let l0_gids: Vec<i32> = self.l0s.iter().filter_map(|p| p.gid).filter(|g| host::group_is_ours(*g)).collect();
         self.host().end_run(&serve_gids);
+        let l0_gids = self.l0_groups();
         if !l0_gids.is_empty() {
             self.host().end_run(&l0_gids);
         }
@@ -1679,8 +1684,8 @@ impl Engine {
             }
         }
         serve_gids.extend(self.grace_gids());
-        let l0_gids: Vec<i32> = self.l0s.iter().filter_map(|p| p.gid).filter(|g| host::group_is_ours(*g)).collect();
         self.host().end_refused(&serve_gids);
+        let l0_gids = self.l0_groups();
         if !l0_gids.is_empty() {
             self.host().end_refused(&l0_gids);
         }
@@ -2051,8 +2056,8 @@ impl Engine {
             }
         }
         // The program is over (its output and exit arrived); with `leaves` a
-        // member of the group survives, until the engine stops it silently at
-        // the end of the run (5.4).
+        // member of the group survives, until the engine silently kills it
+        // (the real host does right after this) or the run ends (5.4).
         if let Some(l0) = self.works[work].l0 {
             self.l0s[l0].leader_alive = false;
         }
@@ -6247,6 +6252,28 @@ mod ties {
             }
         }
 
+        /// Gives the first call's entry the id of a group that the engine did
+        /// not start, as if it had been reused: that group outlives `end`,
+        /// which must still stop the second call's.
+        fn a_stranger_survives(tag: &str, end: fn(&mut Engine)) {
+            use std::os::unix::process::CommandExt;
+            let mut calls = Calls::new(tag, 9_000);
+            let mut stranger = std::process::Command::new("/bin/sleep")
+                .arg("30")
+                .process_group(0)
+                .spawn()
+                .expect("sleep starts");
+            let [a, b] = [0, 1].map(|l0| calls.eng.l0s[l0].gid.expect("a group"));
+            calls.eng.l0s[0].gid = Some(stranger.id() as i32);
+            end(&mut calls.eng);
+            let survived = stranger.try_wait().expect("its state").is_none();
+            let _ = stranger.kill();
+            let _ = stranger.wait();
+            host::kill_group(a);
+            assert!(survived, "a group the engine did not start was signalled");
+            assert!(!host::group_alive(b), "the engine's own group is still there");
+        }
+
         /// The outcome of a call as the host would queue it, read at `t`.
         fn answer_at(&self, work: usize, t: u64) {
             let l0 = self.eng.works[work].l0.expect("the call runs");
@@ -6280,6 +6307,17 @@ mod ties {
 
     fn seen(t: &str, neuron: &str) -> (String, String) {
         (t.to_string(), neuron.to_string())
+    }
+
+    /// A call's id may be another program's by the time the run ends (#83).
+    #[test]
+    fn the_end_of_a_run_leaves_a_reused_id_alone() {
+        Calls::a_stranger_survives("stranger-end", Engine::end_run_quietly);
+    }
+
+    #[test]
+    fn leftovers_are_killed_but_not_a_reused_id() {
+        Calls::a_stranger_survives("stranger-left", Engine::kill_leftovers);
     }
 
     /// SPEC 6.2 rule 7: a call times out only if it is strictly longer than
