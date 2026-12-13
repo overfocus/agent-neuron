@@ -1,0 +1,15 @@
+{
+  "version": 0,
+  "description": "The network inside a composed neuron.",
+  "neurons": [
+    {
+      "id": "e",
+      "serve": [
+        "neuron-e"
+      ]
+    }
+  ],
+  "links": [],
+  "entry": "e",
+  "exit": "e"
+}

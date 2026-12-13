@@ -1,0 +1,24 @@
+{
+  "version": 0,
+  "name": "l1-stale-cut-and-no-cancel-reply-is-a-hang",
+  "description": "A stale call's slot is kept from the cancel: with no reply for it, the process is treated as hung timeout ms after the cancel, not after the call began (SPEC 3.2).",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "a",
+      "serve": [
+        "neuron-a"
+      ],
+      "timeout": 100
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "a"
+    }
+  ]
+}

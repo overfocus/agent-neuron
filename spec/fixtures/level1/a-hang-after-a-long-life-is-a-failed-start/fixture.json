@@ -1,0 +1,21 @@
+{
+  "fixture": 0,
+  "description": "A process killed because a cancelled call was never answered counts as a failed start however long it lived: the restart waits 200 ms, not 100 (SPEC 3.2).",
+  "notes": true,
+  "inputs": [
+    {"at":1500,"source":"s","payload":1},
+    {"at":2100,"source":"s","payload":2}
+  ],
+  "script": {
+    "a": {"starts":[{},{}],"calls":[{"when":1,"reply":{"hang":true}},{"when":2,"after":5,"reply":{"quiet":true}}]}
+  },
+  "expect": [
+    {"type":"signal","t":1500,"id":"#1","from":"s","to":["a"],"trace":"#1","hops":0,"payload":{"type":"json","data":1}},
+    {"type":"error","t":2000,"id":"#1","from":"s","to":["a"],"trace":"#1","hops":0,"payload":{"type":"json","data":1},"neuron":"a","message":"timed out after 500 ms","code":"timeout"},
+    {"type":"note","t":2000,"neuron":"a","what":"cancel"},
+    {"type":"signal","t":2100,"id":"#2","from":"s","to":["a"],"trace":"#2","hops":0,"payload":{"type":"json","data":2}},
+    {"type":"note","t":2500,"neuron":"a","what":"term"},
+    {"type":"note","t":2700,"neuron":"a","what":"restart"},
+    {"type":"quiet","t":2705,"id":"#3","from":"a","to":["s"],"trace":"#2","replyTo":"#2","hops":1}
+  ]
+}

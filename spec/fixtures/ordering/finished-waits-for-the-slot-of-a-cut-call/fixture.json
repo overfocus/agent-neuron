@@ -1,0 +1,22 @@
+{
+  "fixture": 0,
+  "description": "A cut level 1 call keeps its slot until the neuron replies for it, so its trace is unfinished until then: the new call, in another slot, answers and finishes first (SPEC 6.2 rules 6 and 8).",
+  "notes": true,
+  "finished": true,
+  "inputs": [
+    {"at":0,"source":"s","payload":1,"replaces":"k"},
+    {"at":30,"source":"s","payload":2,"replaces":"k"}
+  ],
+  "script": {
+    "a": {"starts":[{"maxInflight":2}],"calls":[{"when":1,"reply":{"hang":true},"onCancel":{"after":20,"reply":{"quiet":true}}},{"when":2,"after":5,"reply":{"quiet":true}}]}
+  },
+  "expect": [
+    {"type":"signal","t":0,"id":"#1","from":"s","to":["a"],"trace":"#1","hops":0,"payload":{"type":"json","data":1},"replaces":"k"},
+    {"type":"signal","t":30,"id":"#2","from":"s","to":["a"],"trace":"#2","hops":0,"payload":{"type":"json","data":2},"replaces":"k"},
+    {"type":"drop","t":30,"id":"#1","from":"s","to":["a"],"trace":"#1","hops":0,"payload":{"type":"json","data":1},"neuron":"a","reason":"replaced","phase":"running"},
+    {"type":"note","t":30,"neuron":"a","what":"cancel"},
+    {"type":"quiet","t":35,"id":"#3","from":"a","to":["s"],"trace":"#2","replyTo":"#2","hops":1},
+    {"type":"finished","t":35,"trace":"#2","status":"done"},
+    {"type":"finished","t":50,"trace":"#1","status":"done"}
+  ]
+}

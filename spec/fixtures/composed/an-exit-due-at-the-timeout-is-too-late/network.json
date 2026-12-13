@@ -1,0 +1,22 @@
+{
+  "version": 0,
+  "name": "an-exit-due-at-the-timeout-is-too-late",
+  "description": "The timeout of a composed neuron is set before anything inside it starts, so an inner answer due at that very instant comes after it: the call times out (SPEC 6.2 rules 1 and 7).",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "diag",
+      "network": "inner.network.json",
+      "timeout": 100
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "diag"
+    }
+  ]
+}

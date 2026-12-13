@@ -131,7 +131,7 @@ of my own, written into a scratch directory outside the repository.
 cargo fmt --check                                   # max_width 140 (rustfmt.toml)
 cargo clippy --all-targets -- -D warnings           # zero
 cargo test                                          # 192: mcp 22, real 31, check 20, confine 22, desk 17, http 13, live 5, peers 43, result 5, settings 7, args 4, version 1, unit 2
-cargo run --manifest-path rust-engine/Cargo.toml -- conform spec/fixtures   # 348, 0, 0
+cargo run --manifest-path rust-engine/Cargo.toml -- conform spec/fixtures   # 364, 0, 0
 cargo run --manifest-path rust-engine/Cargo.toml -- conform spec/probes     # 10, 0, 0
 target/debug/neuron-engine run spec/examples/alerts.network.json --inputs spec/examples/alerts.inputs.jsonl --trace alert.json
 target/debug/neuron-engine run spec/examples/alerts-python-serve.network.json --inputs spec/examples/alerts.inputs.jsonl
@@ -809,14 +809,16 @@ scanner walks the raw text's array spans and finds each rule's anchor key), so
 rules to the strings the runner carries. A rule about a whole file whose key
 is absent sits at `1:1`; the columns count characters.
 
-Places where the fixtures pin behaviour beyond the literal text, and how this
+Places where the fixtures pin behaviour beyond the literal text, or did until
+the text was settled (issues #22 to #29, marked *in SPEC*), and how this
 engine reads it (all checked black-box against the TypeScript engine or taken
 from fixtures):
 
 - The restart delay counts from the failure's detection, and a due restart is
   skipped silently when a kill grace is the only thing keeping the run open
   (`failures/l1-process-exits-and-leaves-a-survivor`; a probe against the
-  TypeScript engine agreed that the delay does not wait for the grace).
+  TypeScript engine agreed that the delay does not wait for the grace; the skip
+  is *in SPEC* 6.2 rule 6).
 - A pong deadline keeps the run open only while other work does: the run-over
   rule does not count it (probe: the TypeScript engine ends the run with a
   pending pong deadline; `CONFORMANCE` 4.1's list of things that keep a run
@@ -827,10 +829,10 @@ from fixtures):
   delays and idle pings do not (`runend/` fixtures).
 - The `budget:` message is `budget: needs <cost> <unit>, <pool> left`
   (CONFORMANCE 3.4's fixtures pin it); with several short units the first in
-  the neuron's cost order is named (no fixture pins the case).
+  the neuron's cost order is named (*in SPEC* 6.1).
 - The trace's `finished` checks run after the stale drops a new signal caused
-  and before its own delivery effects, and again after a reply step's queue
-  drain (`budget/a-cut-call-commits-its-reservation`,
+  and before its own delivery effects (*in SPEC* 6.2 rule 8), and again after a
+  reply step's queue drain (`budget/a-cut-call-commits-its-reservation`,
   `budget/a-queued-level-1-call-checks-when-its-slot-frees`, a probe of mine).
 - A level 0 cancelled call's group (and the kill grace) keep the run open and
   delay the call's `commit` and the trace's `finished` to the kill

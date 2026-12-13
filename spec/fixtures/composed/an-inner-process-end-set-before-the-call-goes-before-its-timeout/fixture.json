@@ -1,0 +1,15 @@
+{
+  "fixture": 0,
+  "description": "The process of an inner neuron is shared by the calls of the instance and its end was set before the call began, so at the instant of the call's timeout it goes first: the call fails for its inside, not for its timeout (SPEC 6.2 rules 1 and 7).",
+  "notes": true,
+  "inputs": [
+    {"at":0,"source":"s","payload":1}
+  ],
+  "script": {
+    "diag/e": {"starts":[{"end":{"after":100}}],"calls":[{"reply":{"hang":true}}]}
+  },
+  "expect": [
+    {"type":"signal","t":0,"id":"#1","from":"s","to":["diag"],"trace":"#1","hops":0,"payload":{"type":"json","data":1}},
+    {"type":"error","t":100,"id":"#1","from":"s","to":["diag"],"trace":"#1","hops":0,"payload":{"type":"json","data":1},"neuron":"diag","message":"no answer: an inner neuron failed","code":"inner"}
+  ]
+}

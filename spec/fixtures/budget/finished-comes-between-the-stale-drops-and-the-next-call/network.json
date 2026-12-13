@@ -1,0 +1,43 @@
+{
+  "version": 0,
+  "name": "finished-comes-between-the-stale-drops-and-the-next-call",
+  "description": "A signal that makes the last work of a trace stale: all its drops, with the notes of the cuts, then that trace's finished, then the calls the signal starts (SPEC 6.2 rules 2 and 8).",
+  "budget": {
+    "credits": 5,
+    "calls": 9
+  },
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "a",
+      "run": [
+        "neuron-a"
+      ],
+      "cost": {
+        "calls": 1
+      }
+    },
+    {
+      "id": "b",
+      "run": [
+        "neuron-b"
+      ],
+      "cost": {
+        "credits": 1
+      }
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "a"
+    },
+    {
+      "from": "s",
+      "to": "b"
+    }
+  ]
+}

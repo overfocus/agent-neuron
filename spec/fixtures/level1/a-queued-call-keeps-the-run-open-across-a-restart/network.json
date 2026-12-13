@@ -1,0 +1,24 @@
+{
+  "version": 0,
+  "name": "a-queued-call-keeps-the-run-open-across-a-restart",
+  "description": "A call queued behind one that crashes is work: the run stays open through the restart delay, and the call runs on the new process (SPEC 6.2 rule 6).",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "a",
+      "serve": [
+        "neuron-a"
+      ],
+      "timeout": 1000
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "a"
+    }
+  ]
+}
