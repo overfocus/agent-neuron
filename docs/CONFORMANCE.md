@@ -106,7 +106,9 @@ were set (SPEC 6.2 rule 1), with these fixed points so that engines agree:
 - A call that ends at the very instant its input goes stale counts as stale (6.2 rule 5); with
   an injection that replaces it, this follows from the first point.
 - **A call's outcome due at the instant of its `timeout` is processed first** (SPEC 6.2 rule 7):
-  a program's reply wake-up is set before the call's timeout wake-up, so the reply wins.
+  a program's reply wake-up is set before the call's timeout wake-up, so the reply wins. A composed neuron's
+  call is the exception: its timeout wake-up is set before its input reaches `entry`, so before every wake-up of
+  its inside, and an inner reply due at that instant comes too late.
 - A scripted process that ends (by its own script or by a signal) is known to the engine at
   that same instant, without a wake-up of its own: the exit is processed inside the step that
   ended it.
@@ -337,5 +339,3 @@ Not covered, on purpose or for lack of a model:
   and for a level 1 process that exits by itself. It does not model one for a level 0 timeout, a level 0 output over
   1 MiB, a level 1 hang or an over-long line, nor a member that ends by itself during the grace.
 - **A composed neuron's `exit` reply carrying `to`**: only its `replaces` is pinned (SPEC 2.6).
-- **A restart delay and a pending kill grace racing**: a restart that is due while the old group is still being
-  killed.

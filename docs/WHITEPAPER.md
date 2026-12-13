@@ -292,8 +292,9 @@ not state. The three most important (conformance-python.md, "Ambiguities and gap
    engines or the sentence are wrong, and no fixture decides it.
 
 Five smaller ones (the `budget` message format, the place of `finished`, the failed-start count, the hang
-timer of a cancelled slot, a trailing space after `signal S:`) are in conformance-python.md. None is fixed
-in the specification yet.
+timer of a cancelled slot, a trailing space after `signal S:`) are in conformance-python.md. All eight were
+settled in the specification on 2026-12-13 (issues #22 to #29), each as the engine already behaved and each with a
+fixture; for the third, the sentence was wrong and the engines right.
 
 ### 5.5 The second complete engine, in Rust
 

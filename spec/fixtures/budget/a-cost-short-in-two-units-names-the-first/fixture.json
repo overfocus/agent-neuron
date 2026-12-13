@@ -1,0 +1,15 @@
+{
+  "fixture": 0,
+  "description": "A cost the pool cannot cover in two units: the message names the first of them in the order the cost lists its units, what it needs and what is left (SPEC 6.1).",
+  "notes": true,
+  "inputs": [
+    {"at":0,"source":"s","payload":1}
+  ],
+  "script": {
+    "a": {"calls":[{"reply":{"quiet":true}}]}
+  },
+  "expect": [
+    {"type":"signal","t":0,"id":"#1","from":"s","to":["a"],"trace":"#1","hops":0,"payload":{"type":"json","data":1}},
+    {"type":"error","t":0,"id":"#1","from":"s","to":["a"],"trace":"#1","hops":0,"payload":{"type":"json","data":1},"neuron":"a","message":"budget: needs 3 credits, 1 left","code":"budget"}
+  ]
+}

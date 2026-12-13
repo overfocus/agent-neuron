@@ -1,0 +1,39 @@
+{
+  "version": 0,
+  "name": "a-restart-is-made-while-a-cancelled-call-is-being-killed",
+  "description": "A cancelled call whose program is not yet gone keeps the run open as work does, so a restart that falls due meanwhile is made; only the kill grace of a crashed process leaves it out (SPEC 6.2 rule 6).",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "r",
+      "source": true
+    },
+    {
+      "id": "a",
+      "serve": [
+        "neuron-a"
+      ],
+      "timeout": 1000
+    },
+    {
+      "id": "b",
+      "run": [
+        "neuron-b"
+      ],
+      "timeout": 100
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "a"
+    },
+    {
+      "from": "r",
+      "to": "b"
+    }
+  ]
+}

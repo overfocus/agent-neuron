@@ -1,0 +1,23 @@
+{
+  "fixture": 0,
+  "description": "A cancelled call whose program is not yet gone keeps the run open as work does, so a restart that falls due meanwhile is made; only the kill grace of a crashed process leaves it out (SPEC 6.2 rule 6).",
+  "notes": true,
+  "inputs": [
+    {"at":0,"source":"s","payload":1},
+    {"at":0,"source":"r","payload":2}
+  ],
+  "script": {
+    "a": {"starts":[{"end":{"after":50}},{}],"calls":[{"reply":{"hang":true}}]},
+    "b": {"calls":[{"reply":{"hang":true},"ignoreTerm":true}]}
+  },
+  "expect": [
+    {"type":"signal","t":0,"id":"#1","from":"s","to":["a"],"trace":"#1","hops":0,"payload":{"type":"json","data":1}},
+    {"type":"signal","t":0,"id":"#2","from":"r","to":["b"],"trace":"#2","hops":0,"payload":{"type":"json","data":2}},
+    {"type":"error","t":50,"id":"#1","from":"s","to":["a"],"trace":"#1","hops":0,"payload":{"type":"json","data":1},"neuron":"a","message":"process failed","code":"crash"},
+    {"type":"error","t":100,"id":"#2","from":"r","to":["b"],"trace":"#2","hops":0,"payload":{"type":"json","data":2},"neuron":"b","message":"timed out after 100 ms","code":"timeout"},
+    {"type":"note","t":100,"neuron":"b","what":"cancel"},
+    {"type":"note","t":100,"neuron":"b","what":"term"},
+    {"type":"note","t":250,"neuron":"a","what":"restart"},
+    {"type":"note","t":2100,"neuron":"b","what":"kill"}
+  ]
+}

@@ -1,0 +1,21 @@
+{
+  "fixture": 0,
+  "description": "A stale call's slot is kept from the cancel: with no reply for it, the process is treated as hung timeout ms after the cancel, not after the call began (SPEC 3.2).",
+  "notes": true,
+  "inputs": [
+    {"at":0,"source":"s","payload":1,"replaces":"k"},
+    {"at":30,"source":"s","payload":2,"replaces":"k"}
+  ],
+  "script": {
+    "a": {"starts":[{},{}],"calls":[{"when":1,"reply":{"hang":true}},{"when":2,"after":5,"reply":{"answer":"two"}}]}
+  },
+  "expect": [
+    {"type":"signal","t":0,"id":"#1","from":"s","to":["a"],"trace":"#1","hops":0,"payload":{"type":"json","data":1},"replaces":"k"},
+    {"type":"signal","t":30,"id":"#2","from":"s","to":["a"],"trace":"#2","hops":0,"payload":{"type":"json","data":2},"replaces":"k"},
+    {"type":"drop","t":30,"id":"#1","from":"s","to":["a"],"trace":"#1","hops":0,"payload":{"type":"json","data":1},"neuron":"a","reason":"replaced","phase":"running"},
+    {"type":"note","t":30,"neuron":"a","what":"cancel"},
+    {"type":"note","t":130,"neuron":"a","what":"term"},
+    {"type":"note","t":330,"neuron":"a","what":"restart"},
+    {"type":"answer","t":335,"id":"#3","from":"a","to":["s"],"trace":"#2","replyTo":"#2","hops":1,"payload":{"type":"text","text":"two"}}
+  ]
+}
