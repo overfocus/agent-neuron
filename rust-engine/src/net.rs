@@ -137,6 +137,10 @@ pub struct Node {
     /// the directory of its neuron file, for an entry that names one; `None`
     /// for a neuron written inline, whose settings sit beside the network file.
     pub settings_dir: Option<PathBuf>,
+    /// Whether the author wrote `cwd` as an absolute path. A neuron file's
+    /// relative one is made whole as the file is read (2.10), so `opts.cwd`
+    /// does not tell; a peer has to know (docs/P2P.md).
+    pub cwd_absolute: bool,
 }
 
 /// The ground (SPEC 4.5, decision 0012): the link layer's strength — a value
@@ -982,7 +986,7 @@ fn link(lv: &Value, i: usize, scan: &Scan, span: Span, out: &mut Vec<Diag>) -> L
 /// `timeout`, `env`, `may` and `maxInflight` only to narrow them. Its `args` (decision 0022)
 /// are appended to the file's command, after its own arguments, and are gone
 /// from the neuron returned: nothing after this knows of them.
-fn neuron_of_file(nv: &Value, i: usize, dir: Option<&Path>, scan: &Scan, span: Span, out: &mut Vec<Diag>) -> Option<Value> {
+fn neuron_of_file(nv: &Value, i: usize, dir: Option<&Path>, scan: &Scan, span: Span, out: &mut Vec<Diag>) -> Option<(Value, bool)> {
     let before = out.len();
     let id = nv.get("id").and_then(|v| v.as_str()).unwrap_or("");
     let what = format!("neurons[{}] ({})", i, id);
@@ -1249,6 +1253,7 @@ fn neuron_of_file(nv: &Value, i: usize, dir: Option<&Path>, scan: &Scan, span: S
             command.extend(args);
         }
     }
+    let absolute = of.get("cwd").and_then(|v| v.as_str()).is_some_and(|c| Path::new(c).is_absolute());
     if program {
         // The file's relative paths are relative to the file's own directory,
         // so the working directory is written whole.
@@ -1258,7 +1263,7 @@ fn neuron_of_file(nv: &Value, i: usize, dir: Option<&Path>, scan: &Scan, span: S
         merged.retain(|(k, _)| k != "cwd");
         merged.push(("cwd".to_string(), Value::Str(whole)));
     }
-    Some(Value::Obj(merged))
+    Some((Value::Obj(merged), absolute))
 }
 
 fn neuron(nv: &Value, i: usize, dir: Option<&Path>, scan: &Scan, span: Span, out: &mut Vec<Diag>) -> Node {
@@ -1276,7 +1281,7 @@ fn neuron(nv: &Value, i: usize, dir: Option<&Path>, scan: &Scan, span: Span, out
             std::path::absolute(&parent).unwrap_or(parent)
         });
         return match neuron_of_file(nv, i, dir, scan, span, out) {
-            Some(inline) => {
+            Some((inline, absolute)) => {
                 // The inline form is checked against its own file's settings,
                 // not the network's: the network's directory is not offered.
                 let mut node = neuron(&inline, i, None, scan, span, out);
@@ -1284,6 +1289,7 @@ fn neuron(nv: &Value, i: usize, dir: Option<&Path>, scan: &Scan, span: Span, out
                     settings_checked(d, &node, scan, span, out);
                 }
                 node.settings_dir = own_dir;
+                node.cwd_absolute = absolute;
                 node
             }
             None => Node {
@@ -1363,6 +1369,7 @@ fn neuron(nv: &Value, i: usize, dir: Option<&Path>, scan: &Scan, span: Span, out
             kind,
             opts: Opts::default(),
             settings_dir: None,
+            cwd_absolute: false,
         };
     }
     let is_network = matches!(kind, Kind::Network(_));
@@ -1533,6 +1540,7 @@ fn neuron(nv: &Value, i: usize, dir: Option<&Path>, scan: &Scan, span: Span, out
         desc,
         at,
         kind,
+        cwd_absolute: opts.cwd.as_deref().is_some_and(|c| Path::new(c).is_absolute()),
         opts,
         settings_dir: None,
     };
@@ -1641,6 +1649,7 @@ fn empty_node(kind: Kind) -> Node {
         kind,
         opts: Opts::default(),
         settings_dir: None,
+        cwd_absolute: false,
     }
 }
 

@@ -35,7 +35,7 @@ use crate::net::{Kind, NetFiles, Network};
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream, ToSocketAddrs};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -89,6 +89,39 @@ struct Call {
     sock: Arc<Mutex<Option<TcpStream>>>,
     cancelled: Arc<AtomicBool>,
     done: Arc<AtomicBool>,
+}
+
+/// Where a placed `run` or `serve` starts, as the peer is told: the path from
+/// the directory of the network's file to the neuron's own working directory
+/// (2.4), which the peer takes from the directory it was started in, so the
+/// same tree of files may lie anywhere on either machine. `None` is that
+/// directory itself. Only a `cwd` that is written absolute is sent so: the
+/// driver's paths mean nothing over there.
+pub fn cwd_on_a_peer(n: &crate::net::Node, declared_in: &Path, root: &Path) -> Option<PathBuf> {
+    if !matches!(n.kind, crate::net::Kind::Run(_) | crate::net::Kind::Serve(_)) {
+        return None;
+    }
+    let cwd = Path::new(n.opts.cwd.as_deref().unwrap_or("."));
+    if n.cwd_absolute {
+        return Some(cwd.to_path_buf());
+    }
+    let cwd = crate::net::normalized_path(&declared_in.join(cwd));
+    let root = crate::net::normalized_path(root);
+    let shared = cwd.components().zip(root.components()).take_while(|(a, b)| a == b).count();
+    let up = root.components().skip(shared).map(|_| std::path::Component::ParentDir);
+    let way: PathBuf = up.chain(cwd.components().skip(shared)).collect();
+    Some(way).filter(|w| !w.as_os_str().is_empty())
+}
+
+/// The worker's side of it: the directory a program starts in, whole.
+/// (A worker whose own directory was deleted has none to follow a way from:
+/// the way is left as it was told, and the start fails by that name.)
+fn cwd_here(told: Option<&Value>) -> Option<PathBuf> {
+    let here = std::env::current_dir().ok();
+    match told.and_then(Value::as_str) {
+        Some(way) => Some(here.unwrap_or_default().join(way)),
+        None => here,
+    }
 }
 
 /// What one dispatch carries: the level 0 call as the local host would run it.
@@ -1267,7 +1300,7 @@ fn serve_host_conn(stream: TcpStream, token: &str, name: &str) {
         .and_then(Value::as_arr)
         .map(|a| a.iter().filter_map(|s| s.as_str().map(|s| s.to_string())).collect())
         .unwrap_or_default();
-    let cwd = start.get("cwd").and_then(Value::as_str).map(std::path::PathBuf::from);
+    let cwd = cwd_here(start.get("cwd"));
     let hello = start.get("hello").and_then(Value::as_str).unwrap_or("").to_string();
     let node = start.get("node").and_then(Value::as_str).unwrap_or("serve").to_string();
     // The spawn is the local one: its own process group, stdin for the
@@ -1530,7 +1563,7 @@ fn execute_program(call: &Value, name: &str, cancels: &Mutex<HashSet<i64>>, dead
         .and_then(Value::as_arr)
         .map(|a| a.iter().filter_map(|s| s.as_str().map(|s| s.to_string())).collect())
         .unwrap_or_default();
-    let cwd = call.get("cwd").and_then(Value::as_str).map(std::path::PathBuf::from);
+    let cwd = cwd_here(call.get("cwd"));
     let input = call.get("input").and_then(Value::as_str).unwrap_or("");
     let timeout = call.get("timeout").and_then(Value::as_u64).unwrap_or(30_000).min(3_600_000);
     // The spawn is the point of no return: a cancel already in for this id

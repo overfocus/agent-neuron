@@ -390,7 +390,8 @@ struct INode {
     /// The program of a `run` or `serve` neuron, and the working directory it
     /// runs in: the `cwd` option, else the directory of the file that declares
     /// the neuron (SPEC 2.4), and the `env` names (2.4). The real host reads
-    /// them; the scripted host ignores them.
+    /// them; the scripted host ignores them. A placed neuron's directory is
+    /// the one the peer is told (`cwd_on_a_peer`).
     cmd: Vec<String>,
     cwd: Option<PathBuf>,
     env: Vec<String>,
@@ -685,6 +686,9 @@ pub struct Engine {
     /// False on the real host while its serve programs are still starting:
     /// nothing is reported before the engine's clock starts.
     reporting: bool,
+    /// The directory of the network's own file: what a placed program's
+    /// directory is told relative to.
+    root: PathBuf,
     answers: Vec<(String, PVal)>,
     /// A live run (decision 0020): a producer outside may still inject, so
     /// the run is not over (6.2 rule 6) however quiet it is. Cleared when the
@@ -813,6 +817,7 @@ impl Engine {
             real: None,
             stream: None,
             reporting: false,
+            root: PathBuf::new(),
             answers: Vec::new(),
             live_inputs: false,
             answer_sink: None,
@@ -1041,6 +1046,7 @@ impl Engine {
         // An absent or empty base means the current directory, as before.
         let base = base.map(PathBuf::from).unwrap_or_default();
         let base = crate::net::normalized_path(&base);
+        self.root = base.clone();
         self.plant_net(outer, files, 0, None, "", base)?;
         // Placement, checked against the tree this engine planted (P2): a key
         // is a node path (`audit` at the top, `review/wrap` inside a composed
@@ -1222,6 +1228,10 @@ impl Engine {
                     }
                 })
                 .or_else(|| Some(dir.clone()));
+            let cwd = match peer {
+                Some(_) => crate::peers::cwd_on_a_peer(n, &dir, &self.root),
+                None => cwd,
+            };
             // Confined (decision 0018): the command becomes the sandbox's,
             // with a profile built from this neuron's `may`. An entry the
             // sandbox cannot hold refuses the plant, before anything starts.

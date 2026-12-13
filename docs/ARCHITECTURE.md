@@ -86,6 +86,7 @@ RUST ENGINE  rust-engine/src
 WIRE (peers; newline JSON over TCP; token handshake)
   hello{v:1,token,peer} -> hello{ok,mode: program|graph|serve}
   call{id,argv|graph,cwd,env,input,timeout} -> done{id,out,started}      cancel{id}
+    cwd = way from the network file's dir to the neuron's, followed from the worker's start dir; absent if the same; absolute only if the file says so
   inject{source,payload,replaces?,budget?}   no reply; refusal on worker stderr "refused an injection: ..."
   one call at a time per connection; calls overlap across connections
   worker modes
