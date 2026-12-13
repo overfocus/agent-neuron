@@ -1651,7 +1651,7 @@ impl Engine {
         serve_gids.extend(self.grace_gids());
         // Finished calls' groups that left a member behind are stopped the
         // same way (decision 0001: the engine kills a call's process group).
-        let l0_gids: Vec<i32> = self.l0s.iter().filter_map(|p| p.gid).filter(|g| host::group_alive(*g)).collect();
+        let l0_gids: Vec<i32> = self.l0s.iter().filter_map(|p| p.gid).filter(|g| host::group_is_ours(*g)).collect();
         self.host().end_run(&serve_gids);
         if !l0_gids.is_empty() {
             self.host().end_run(&l0_gids);
@@ -1679,7 +1679,7 @@ impl Engine {
             }
         }
         serve_gids.extend(self.grace_gids());
-        let l0_gids: Vec<i32> = self.l0s.iter().filter_map(|p| p.gid).collect();
+        let l0_gids: Vec<i32> = self.l0s.iter().filter_map(|p| p.gid).filter(|g| host::group_is_ours(*g)).collect();
         self.host().end_refused(&serve_gids);
         if !l0_gids.is_empty() {
             self.host().end_refused(&l0_gids);
@@ -3520,6 +3520,12 @@ impl Engine {
                 return;
             }
             self.l0_finished(work, out);
+            // The call ended by itself, and what its program left in the group
+            // does not outlive it (decision 0001). Nothing is reported: the
+            // notes are for a call the engine ended (6.3).
+            if let Some(gid) = gid.filter(|g| host::group_is_ours(*g)) {
+                host::kill_group(gid);
+            }
             self.finish_check(None);
             return;
         }

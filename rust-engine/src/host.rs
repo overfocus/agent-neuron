@@ -333,6 +333,12 @@ fn registered_groups() -> Vec<i32> {
     LIVE.lock().map(|l| l.clone()).unwrap_or_default()
 }
 
+/// Is this still the group the engine started? A group that ended has left the
+/// list, whoever has its id by now.
+pub fn group_is_ours(gid: i32) -> bool {
+    registered_groups().contains(&gid) && group_alive(gid)
+}
+
 /// Every live group the process still knows of, killed at once: the MCP
 /// server's stdin-EOF exit uses it (a client gone mid-run leaves no programs
 /// behind, and the polite `end_run` discipline needs a process to keep

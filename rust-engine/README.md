@@ -123,14 +123,17 @@ of my own, written into a scratch directory outside the repository.
   hang clears it; 5 is failure). SIGTERM to a group, SIGKILL 2 s later, with
   the `term`/`kill` notes of 6.3; the notes of a cancelled level 0 call land
   at its timeout; the engine tears itself (SIGINT/SIGTERM to the CLI) down
-  through a self-pipe that kills every registered group.
+  through a self-pipe that kills every registered group, and a group stays
+  registered until its last member is gone. What a level 0 program left in its
+  group is killed as its call ends, here and on a peer, without a note; a child
+  that should outlive the call has to leave the group (`setsid`).
 
 ### How to run everything
 
 ```sh
 cargo fmt --check                                   # max_width 140 (rustfmt.toml)
 cargo clippy --all-targets -- -D warnings           # zero
-cargo test                                          # 317: unit 26, args 4, check 24, composed_identity 7, confine 24, desk 17, http 18, live 11, mcp 31, mcp_http 8, mounts 16, peers 57, real 61, result 5, settings 7, version 1
+cargo test                                          # 319: unit 26, args 4, check 24, composed_identity 7, confine 24, desk 17, http 18, live 12, mcp 31, mcp_http 8, mounts 16, peers 58, real 61, result 5, settings 7, version 1
 cargo run --manifest-path rust-engine/Cargo.toml -- conform spec/fixtures   # 365, 0, 0
 cargo run --manifest-path rust-engine/Cargo.toml -- conform spec/probes     # 10, 0, 0
 target/debug/neuron-engine run spec/examples/alerts.network.json --inputs spec/examples/alerts.inputs.jsonl --trace alert.json
@@ -554,7 +557,7 @@ closes and nothing is left. Anything that can write a line is a producer.
   0.33 KB per injection whatever the payload's size (it was 2.6 KB, payload included), 10.6 MiB at
   the end against 59 MiB, and the time per injection stays at 0.05 ms where it had risen to 0.09.
   At one injection a second that is about 29 MiB a day: weeks, not for ever.
-- Covered by `tests/live.rs` (5): an answer while standard input is still open and the run waiting
+- Covered by `tests/live.rs`: an answer while standard input is still open and the run waiting
   quietly after it, a `serve` neuron keeping its state across injections, each refusal with the run
   going on, a live key replacing running work, and the flags.
 
