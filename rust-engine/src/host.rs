@@ -390,6 +390,13 @@ fn spawn(cmd: &[String], cwd: Option<&Path>, env_names: &[String], settings: &[(
     let Some(name) = cmd.first() else {
         return Err(std::io::Error::other("an empty command"));
     };
+    // Said by name: the system's own error is the one of a missing program.
+    if let Some(dir) = cwd.filter(|d| !d.as_os_str().is_empty() && !d.is_dir()) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            format!("no working directory {}", dir.display()),
+        ));
+    }
     // A relative executable is relative to the program's working directory
     // (2.3); on darwin the spawn's own chdir around the exec, so the engine
     // resolves it against the cwd itself and passes an absolute path. A bare

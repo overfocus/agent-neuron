@@ -415,8 +415,8 @@ the machines that execute some of the network's `run` neurons, and
   the plant.
 - **The wire** is newline-delimited JSON over TCP, `v` 1: a `hello`, then
   `call` / `done` pairs, one call at a time per connection. The call carries
-  exactly what the local host would give the program (argv, cwd, the `env`
-  names, the one stdin value, the timeout); the peer executes it with the same
+  what the local host would give the program (argv, the `env` names, the one
+  stdin value, the timeout), and where it starts (below); the peer executes it with the same
   `host` code (its own process group, the 1 MiB cap, the 100 ms settle) and
   returns the outcome classified — `answer`, `quiet`, `junk`, `exit`, `signal`,
   `overlong` — so 6.1 applies to one machine's program and another's
@@ -427,6 +427,14 @@ the machines that execute some of the network's `run` neurons, and
   asks the peer to stop, and keeps the run open through the 2 s grace, as a
   group's kill does; a peer that cannot be reached fails the call `exit 127`,
   as a missing executable does.
+- **A placed program starts in the peer's copy of its directory.** The driver
+  sends the way from the network file's directory to the neuron's working
+  directory (`agents`, `../shared`, or nothing when they are one), and the
+  worker follows it from the directory **it was started in**. So put the same
+  tree of files on both machines and start the worker where the network file
+  would be; the driver's own paths are never sent. Only a `cwd` written
+  absolute in the file crosses as it is. A directory that is not there fails
+  the call (or the start) as `no working directory <path>`.
 - **A quiet connection is not a dead one.** Once the handshake is over (5 s),
   the worker sets no limit on how long a driver may say nothing: an idle
   `serve` goes on, and so does a long call. A driver that closes its
@@ -450,7 +458,7 @@ the machines that execute some of the network's `run` neurons, and
 - **Whose timeout it is.** The caller's: it reports a placed call's `timeout` and
   cancels the call. The worker keeps only a backstop 5 s later, for a caller that
   is not heard from, so its own count of the same time is never an `inner` error.
-- **What is not placed.** `serve`, `http` and `human` neurons, and a composed
+- **What is not placed.** `http` and `human` neurons, and a composed
   node inside another network (an instance is placed whole). The ground does not
   replicate, budgets are the driver's, and quiescence is single-machine. The rest
   is docs/P2P.md's P1-P4.

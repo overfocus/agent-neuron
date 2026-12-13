@@ -182,6 +182,7 @@ fn free_port() -> u16 {
 struct Worker {
     child: Child,
     _stderr: BufReader<std::process::ChildStderr>,
+    _home: Option<Temp>,
 }
 
 impl Drop for Worker {
@@ -207,7 +208,17 @@ impl Worker {
 }
 
 fn start_worker(port: u16, token: &str, name: &str, env: &[(&str, &str)], extra: &[&str]) -> Worker {
+    let home = Temp::new("worker");
+    let mut worker = start_worker_in(&home.dir, port, token, name, env, extra);
+    worker._home = Some(home);
+    worker
+}
+
+/// A worker started in this directory. (What it starts runs there, and may
+/// write there: `start_worker` gives each worker an empty one.)
+fn start_worker_in(dir: &Path, port: u16, token: &str, name: &str, env: &[(&str, &str)], extra: &[&str]) -> Worker {
     let mut cmd = Command::new(engine());
+    cmd.current_dir(dir);
     cmd.arg("peer")
         .arg("--listen")
         .arg(format!("127.0.0.1:{}", port))
@@ -229,7 +240,11 @@ fn start_worker(port: u16, token: &str, name: &str, env: &[(&str, &str)], extra:
     let mut line = String::new();
     reader.read_line(&mut line).expect("the peer's readiness line");
     assert!(line.contains("listening"), "the peer said: {line}");
-    Worker { child, _stderr: reader }
+    Worker {
+        child,
+        _stderr: reader,
+        _home: None,
+    }
 }
 
 fn peers_text(port: u16, token: &str, placement: &str) -> String {
@@ -371,12 +386,13 @@ fn a_peer_call_is_the_local_call() {
 }
 
 #[test]
-fn a_peer_call_carries_the_working_directory_and_the_environment() {
+fn a_peer_call_carries_the_environment_and_runs_where_the_peer_is() {
     let temp = Temp::new("env");
     let net = temp.write("net.json", NET_ENV);
     let inputs = temp.write("inputs.jsonl", INPUTS);
     let port = free_port();
-    let _peer = start_worker(port, TOKEN, "b", &[("PEER_X", "hello-from-the-peer")], &[]);
+    let home = Temp::new("env-peer");
+    let _peer = start_worker_in(&home.dir, port, TOKEN, "b", &[("PEER_X", "hello-from-the-peer")], &[]);
     let peers = temp.write("peers.json", &peers_text(port, TOKEN, "{\"worker\": \"b\"}"));
     let out = run(
         &temp,
@@ -389,10 +405,131 @@ fn a_peer_call_carries_the_working_directory_and_the_environment() {
     assert!(out.status.success(), "the run failed: {}", stderr(&out));
     let said = stdout(&out);
     assert!(said.contains("hello-from-the-peer"), "the env did not cross: {said}");
-    assert!(
-        said.contains(&temp.dir.to_string_lossy().to_string()),
-        "the cwd did not cross: {said}"
+    let name = |t: &Temp| t.dir.file_name().expect("a name").to_string_lossy().to_string();
+    assert!(said.contains(&name(&home)), "not the peer's directory: {said}");
+    assert!(!said.contains(&name(&temp)), "the driver's directory: {said}");
+}
+
+/// The same files on two machines, at different places: a program starts in
+/// the peer's copy of its own directory, whichever way the file names that
+/// (the network's own directory, `cwd`, a neuron file's directory), and an
+/// absolute `cwd` is meant as it is written.
+#[test]
+fn a_placed_program_starts_in_the_peers_copy_of_its_directory() {
+    let (here, there) = (Temp::new("tree-driver"), Temp::new("tree-peer"));
+    let fixed = there.dir.join("fixed");
+    for (tree, who) in [(&here, "driver"), (&there, "peer")] {
+        for dir in [".", "sub", "agents", "fixed"] {
+            std::fs::create_dir_all(tree.dir.join(dir)).expect("a directory");
+            let say = format!("cat > /dev/null; echo '\"{who} {dir}\"'\n");
+            std::fs::write(tree.dir.join(dir).join("where.sh"), say).expect("a program");
+        }
+    }
+    here.write(
+        "agents/own.neuron.json",
+        r#"{"version": 0, "description": "in its own file", "run": ["/bin/sh", "where.sh"]}"#,
     );
+    let net = here.write(
+        "net.json",
+        &format!(
+            r#"{{
+  "version": 0,
+  "name": "tree",
+  "neurons": [
+    {{"id": "src", "source": true}},
+    {{"id": "top", "run": ["/bin/sh", "where.sh"]}},
+    {{"id": "sub", "run": ["/bin/sh", "where.sh"], "cwd": "sub"}},
+    {{"id": "own", "neuron": "agents/own.neuron.json"}},
+    {{"id": "abs", "run": ["/bin/sh", "where.sh"], "cwd": "{}"}}
+  ],
+  "links": [{{"from": "src", "to": "top"}}, {{"from": "src", "to": "sub"}}, {{"from": "src", "to": "own"}}, {{"from": "src", "to": "abs"}}]
+}}
+"#,
+            fixed.display()
+        ),
+    );
+    let inputs = here.write("inputs.jsonl", INPUTS);
+    let port = free_port();
+    let _peer = start_worker_in(&there.dir, port, TOKEN, "b", &[], &[]);
+    let peers = here.write(
+        "peers.json",
+        &peers_text(port, TOKEN, "{\"top\": \"b\", \"sub\": \"b\", \"own\": \"b\", \"abs\": \"b\"}"),
+    );
+    let out = run(
+        &here,
+        &net,
+        &inputs,
+        &here.path("trace.json"),
+        &["--peers", peers.to_str().expect("a path")],
+        &[],
+    );
+    let mut said: Vec<String> = stdout(&out).lines().map(str::to_string).collect();
+    said.sort();
+    assert_eq!(said, ["peer .", "peer agents", "peer fixed", "peer sub"], "{}", stderr(&out));
+}
+
+/// The same for a `serve`, with a directory only the peer has: what is
+/// missing there is named.
+#[test]
+fn a_placed_serve_starts_in_the_peers_directory() {
+    let (here, there) = (Temp::new("serve-driver"), Temp::new("serve-peer"));
+    std::fs::copy(progs("counter_serve.py"), there.path("counter.py")).expect("the program");
+    let net = |cwd: &str| {
+        format!(
+            r#"{{"version": 0, "name": "n", "neurons": [{{"id": "src", "source": true}}, {{"id": "s", "serve": ["python3", "counter.py"]{cwd}}}], "links": [{{"from": "src", "to": "s"}}]}}"#
+        )
+    };
+    let inputs = here.write("inputs.jsonl", INPUTS);
+    let port = free_port();
+    let _peer = start_worker_in(&there.dir, port, TOKEN, "b", &[], &["--serve"]);
+    let peers = here.write("peers.json", &peers_text(port, TOKEN, "{\"s\": \"b\"}"));
+    let go = |file: &Path| {
+        run(
+            &here,
+            file,
+            &inputs,
+            &here.path("trace.json"),
+            &["--peers", peers.to_str().expect("a path")],
+            &[],
+        )
+    };
+    let out = go(&here.write("net.json", &net("")));
+    assert_eq!(stdout(&out).trim(), "{\"count\":1}", "{}", stderr(&out));
+    let out = go(&here.write("gone.json", &net(", \"cwd\": \"gone\"")));
+    let why = stderr(&out);
+    assert!(why.contains("no working directory") && why.contains("gone"), "{why}");
+}
+
+/// The driver's own paths stay with it: they name nothing on a peer.
+#[test]
+fn a_call_does_not_tell_the_peer_where_the_driver_is() {
+    let temp = Temp::new("told");
+    let net = temp.write("net.json", NET_ENV);
+    let inputs = temp.write("inputs.jsonl", INPUTS);
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a listener");
+    let port = listener.local_addr().expect("its address").port();
+    let heard = std::thread::spawn(move || {
+        let (mut sock, _) = listener.accept().expect("the driver connects");
+        let mut reader = BufReader::new(sock.try_clone().expect("a clone"));
+        let (mut hello, mut call) = (String::new(), String::new());
+        reader.read_line(&mut hello).expect("a hello");
+        line(&mut sock, r#"{"type":"hello","v":1,"peer":"b","mode":"program","ok":true}"#);
+        reader.read_line(&mut call).expect("a call");
+        hello + &call
+    });
+    let peers = temp.write("peers.json", &peers_text(port, TOKEN, "{\"worker\": \"b\"}"));
+    run(
+        &temp,
+        &net,
+        &inputs,
+        &temp.path("trace.json"),
+        &["--peers", peers.to_str().expect("a path")],
+        &[],
+    );
+    let heard = heard.join().expect("the peer heard a call");
+    assert!(heard.contains("\"type\":\"call\""), "{heard}");
+    let dir = temp.dir.file_name().expect("a name").to_string_lossy().to_string();
+    assert!(!heard.contains(&dir), "{heard}");
 }
 
 #[test]
@@ -2438,6 +2575,7 @@ fn a_worker_whose_stream_cannot_be_written_goes_on_answering() {
     let mut worker = Worker {
         child,
         _stderr: BufReader::new(stderr),
+        _home: None,
     };
     assert!(worker.stderr_line().contains("listening"));
     // Refused injections, on a connection of their own, fill the stderr.
