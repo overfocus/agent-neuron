@@ -85,7 +85,14 @@ pub enum Ev {
     L1Line { server: usize, gen: usize, line: Line },
     /// A level 1 process's stdout closed (`exited: false`) or the process
     /// exited (`exited: true`, after the settle).
-    L1Down { server: usize, gen: usize, exited: bool },
+    /// `lost`: the process was on a peer and the connection to it ended, so
+    /// nothing is known of the program itself.
+    L1Down {
+        server: usize,
+        gen: usize,
+        exited: bool,
+        lost: bool,
+    },
     /// A serve start the worker could not even take (decision 0013, P1):
     /// unreachable, a handshake mode it does not speak, a spawn it rejected.
     /// The start failure carries the reason the wire gave, so the engine
@@ -947,6 +954,7 @@ impl Host {
                         server: node,
                         gen,
                         exited: false,
+                        lost: false,
                     },
                 );
             })
@@ -987,6 +995,7 @@ impl Host {
                         server: node,
                         gen,
                         exited: true,
+                        lost: false,
                     },
                 );
             })

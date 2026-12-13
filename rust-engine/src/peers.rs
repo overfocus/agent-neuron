@@ -171,6 +171,8 @@ struct ServeConn {
     stderr: Arc<Mutex<String>>,
     /// The peer has answered the serve start.
     taken: Arc<AtomicBool>,
+    /// The engine gave this process up; set under the lock of `sock`.
+    gone: Arc<AtomicBool>,
 }
 
 /// A peer that is one neuron (decision 0013): a network file behind one
@@ -583,8 +585,9 @@ impl Peers {
             tx: lines_tx,
             stderr: Arc::new(Mutex::new(String::new())),
             taken: Arc::new(AtomicBool::new(false)),
+            gone: Arc::new(AtomicBool::new(false)),
         };
-        let (sock, stderr, taken) = (conn.sock.clone(), conn.stderr.clone(), conn.taken.clone());
+        let (sock, stderr, taken, gone) = (conn.sock.clone(), conn.stderr.clone(), conn.taken.clone(), conn.gone.clone());
         self.serves.insert((node, gen), conn);
         // The lines the engine writes for the process go out from a writer of
         // its own: the decision thread only ever queues one, and a wire that
@@ -612,6 +615,7 @@ impl Peers {
                     sock,
                     stderr,
                     taken,
+                    gone,
                 },
                 post,
             )
@@ -633,6 +637,7 @@ impl Peers {
     pub fn serve_abort(&mut self, node: usize, gen: usize) {
         if let Some(conn) = self.serves.remove(&(node, gen)) {
             if let Ok(mut slot) = conn.sock.lock() {
+                conn.gone.store(true, Ordering::SeqCst);
                 if let Some(s) = slot.take() {
                     let _ = s.shutdown(std::net::Shutdown::Both);
                 }
@@ -794,6 +799,7 @@ struct ServeDispatchInit {
     sock: Arc<Mutex<Option<TcpStream>>>,
     stderr: Arc<Mutex<String>>,
     taken: Arc<AtomicBool>,
+    gone: Arc<AtomicBool>,
 }
 
 /// The driver's thread for one hosted serve (decision 0013, P1): connect,
@@ -812,6 +818,7 @@ fn serve_dispatch(p: &Peer, local: &str, init: ServeDispatchInit, post: host::Po
         sock,
         stderr,
         taken,
+        gone,
     } = init;
     let failed = |why: String, away: bool| {
         post.post(host::Ev::ServeStartFailed {
@@ -831,7 +838,12 @@ fn serve_dispatch(p: &Peer, local: &str, init: ServeDispatchInit, post: host::Po
         Ok(s) => s,
         Err(e) => return start_failed(format!("cannot use the connection ({})", e)),
     };
+    // The engine may have given this attempt up while it was connecting: then
+    // no one would ever end what it starts.
     if let Ok(mut slot) = sock.lock() {
+        if gone.load(Ordering::SeqCst) {
+            return;
+        }
         *slot = Some(watcher);
     }
     // The start's own window: past the node's timeout with the connect
@@ -925,6 +937,7 @@ fn serve_dispatch(p: &Peer, local: &str, init: ServeDispatchInit, post: host::Po
                     server: node,
                     gen,
                     exited: false,
+                    lost: true,
                 });
                 return;
             }
@@ -934,6 +947,7 @@ fn serve_dispatch(p: &Peer, local: &str, init: ServeDispatchInit, post: host::Po
                 server: node,
                 gen,
                 exited: false,
+                lost: false,
             });
             return;
         };
@@ -954,6 +968,7 @@ fn serve_dispatch(p: &Peer, local: &str, init: ServeDispatchInit, post: host::Po
                     server: node,
                     gen,
                     exited: msg.get("exited").and_then(Value::as_bool).unwrap_or(true),
+                    lost: false,
                 });
                 return;
             }
@@ -964,6 +979,7 @@ fn serve_dispatch(p: &Peer, local: &str, init: ServeDispatchInit, post: host::Po
                     server: node,
                     gen,
                     exited: false,
+                    lost: false,
                 });
                 return;
             }

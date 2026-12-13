@@ -332,6 +332,10 @@ struct Serve {
     /// when the last one did), and which outage of the run that is.
     away: u64,
     outage: usize,
+    /// The connection to the peer is what ended the process, and how many of
+    /// them in a row it ended soon after the start.
+    lost: bool,
+    losses: u64,
     /// The kill graces under way, one for each terminated group somebody is
     /// left of (6.3). They live here, not on `cur`: the process record is gone
     /// by then, and the next process may be up, or have crashed as well.
@@ -1804,7 +1808,7 @@ impl Engine {
         match m.ev {
             host::Ev::L0Done { l0, out, started } => self.host_l0_done(l0, out, started),
             host::Ev::L1Line { server, gen, line } => self.consume_line(server, gen, line),
-            host::Ev::L1Down { server, gen, exited } => self.host_l1_down(server, gen, exited),
+            host::Ev::L1Down { server, gen, exited, lost } => self.host_l1_down(server, gen, exited, lost),
             host::Ev::ServeStartFailed { server, gen, why, away } => self.host_serve_start_failed(server, gen, why, away),
             host::Ev::HttpDone { idx, out } => self.host_http_done(idx, out),
             host::Ev::Desk => self.drain_desk(),
@@ -3080,6 +3084,8 @@ impl Engine {
             down_at: 0,
             away: 0,
             outage: 0,
+            lost: false,
+            losses: 0,
             graces: Vec::new(),
         }
     }
@@ -4965,7 +4971,10 @@ impl Engine {
                 s.f = 0;
             } else {
                 s.f += 1;
-                s.away = 0;
+                // Reached again, and the start failed: noted as any restart.
+                if std::mem::take(&mut s.away) > 0 {
+                    self.emit_node_note(server, "restart");
+                }
             }
         }
         let grace = if real {
@@ -5042,12 +5051,18 @@ impl Engine {
             return;
         }
         s.queue.retain(|&w| w != work);
+        let gen = s.procs;
         let peer = match (&self.peers, self.nodes[node].peer) {
             (Some(peers), Some(p)) => peers.name(p),
             _ => String::new(),
         };
         self.commit_call(work);
-        self.emit_fail(work, "start", &format!("neuron failed to start: peer {} cannot be reached", peer));
+        // Back, with a program that is not ready yet, is as late for the call.
+        let why = match self.peers.as_ref().is_some_and(|p| p.serve_taken(node, gen)) {
+            true => format!("peer {} was away and its program is not ready yet", peer),
+            false => format!("peer {} cannot be reached", peer),
+        };
+        self.emit_fail(work, "start", &format!("neuron failed to start: {}", why));
         self.set_done(work);
         self.finish_check(None);
     }
@@ -5108,12 +5123,13 @@ impl Engine {
         }
         s.ping_open = None;
         s.f = 0;
+        s.losses = 0;
     }
 
     /// A level 1 process went down on the real host (Appendix C: noticed when
     /// it exits, after the settle, or when its stdout closes): a process past
     /// its ready is a crash; one before it never really started.
-    fn host_l1_down(&mut self, server: usize, gen: usize, exited: bool) {
+    fn host_l1_down(&mut self, server: usize, gen: usize, exited: bool, lost: bool) {
         let valid = self
             .serves
             .get(&server)
@@ -5125,6 +5141,9 @@ impl Engine {
         }
         let ready = self.proc_of(server).map(|p| p.ready).unwrap_or(false);
         if ready {
+            if let Some(s) = self.serves.get_mut(&server) {
+                s.lost = lost;
+            }
             self.process_down(server, !exited, false);
         } else {
             let reason = if self.nodes[server].peer.is_some() {
@@ -5354,18 +5373,25 @@ impl Engine {
             s.down_at = now;
             s.ping_open = None;
             let life = now.saturating_sub(ready_at);
-            if hang || life < 1000 {
-                s.f += 1;
-            } else {
+            let lost = std::mem::take(&mut s.lost);
+            if !hang && life >= 1000 {
                 s.f = 0;
+                s.losses = 0;
+            } else if lost {
+                // The link's failure, not the program's: it only makes the
+                // engine wait longer before it tries again.
+                s.losses += 1;
+            } else {
+                s.f += 1;
             }
             s.f >= 5
         };
         if at_limit {
             self.serve_failed_at_limit(server);
         } else {
-            let f = self.serves.get(&server).map(|s| s.f).unwrap_or(0);
-            self.arm(self.now + backoff(f), Wake::RestartDue { server });
+            let (f, losses) = self.serves.get(&server).map(|s| (s.f, s.losses)).unwrap_or((0, 0));
+            let wait = backoff(f).max(backoff(losses).min(AWAY_RETRY_MS));
+            self.arm(self.now + wait, Wake::RestartDue { server });
         }
         self.finish_check(None);
     }

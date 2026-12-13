@@ -130,7 +130,7 @@ of my own, written into a scratch directory outside the repository.
 ```sh
 cargo fmt --check                                   # max_width 140 (rustfmt.toml)
 cargo clippy --all-targets -- -D warnings           # zero
-cargo test                                          # 192: mcp 22, real 31, check 20, confine 22, desk 17, http 13, live 5, peers 43, result 5, settings 7, args 4, version 1, unit 2
+cargo test                                          # 315: unit 26, args 4, check 24, composed_identity 7, confine 24, desk 17, http 18, live 9, mcp 31, mcp_http 8, mounts 16, peers 57, real 61, result 5, settings 7, version 1
 cargo run --manifest-path rust-engine/Cargo.toml -- conform spec/fixtures   # 365, 0, 0
 cargo run --manifest-path rust-engine/Cargo.toml -- conform spec/probes     # 10, 0, 0
 target/debug/neuron-engine run spec/examples/alerts.network.json --inputs spec/examples/alerts.inputs.jsonl --trace alert.json
@@ -447,15 +447,18 @@ the machines that execute some of the network's neurons, and
   keepalive about 30 s after it was last heard, and its call or
   `serve` ends then; a shorter outage goes unnoticed. On a system other than macOS and Linux (x86-64, ARM64) the
   worker does not ask.
-- **A `serve` is back when its peer is.** A peer that cannot be reached, or that
-  says nothing for 5 s to a new connection, is *away*, which is not a program
-  that does not start: it does not count towards the five failed starts (3.2).
-  The engine tries again at most 2 s after the last attempt, for as long as the
-  run is open. Meanwhile an input waits as long as the neuron's `timeout`, then
-  fails with code `start`, never started. The program that answers afterwards
-  is a new one, without the old one's state. An outage has two `restart` notes:
-  the first attempt, and the start that reached the peer. While a run is
-  starting a peer that is away still refuses it, as a failed first start does.
+- **A `serve` is back when its peer is.** A peer is *away* when it cannot be
+  reached, when it says nothing to a new connection for 5 s (or the neuron's
+  `timeout`, if shorter), or when the connection is lost before the program is
+  ready. That is not a program that does not start: it does not count towards
+  the five failed starts (3.2), nor does a connection lost soon after the
+  start. The engine tries again at most 2 s after the last attempt, for as long
+  as the run is open. Meanwhile an input waits as long as the neuron's
+  `timeout`, then fails with code `start`, never started. The program that
+  answers afterwards is a new one, without the old one's state. An outage has
+  two `restart` notes: the first attempt, and the start that reached the peer.
+  While a run is starting, a peer that is away counts as any failed start: the
+  neuron's first one refuses the run.
 - **A network as one neuron (P0.5).** `--network <file>` makes the peer one
   neuron whose inside is a graph: the call's payload enters the file's `entry`,
   the file's `exit` answers, an inner failure is the composed `inner` error with

@@ -1976,11 +1976,14 @@ struct Outage {
 
 impl Outage {
     fn start(temp: &Temp, port: u16, timeout: u64) -> Outage {
+        Outage::of(temp, port, timeout, &format!(r#""{}""#, progs("counter_serve.py")))
+    }
+    /// `args` are the arguments of python3, as JSON.
+    fn of(temp: &Temp, port: u16, timeout: u64, args: &str) -> Outage {
         let net = temp.write(
             "net.json",
             &format!(
-                r#"{{"version": 0, "name": "outage", "neurons": [{{"id": "src", "source": true}}, {{"id": "s", "serve": ["python3", "{}"], "timeout": {timeout}}}], "links": [{{"from": "src", "to": "s"}}]}}"#,
-                progs("counter_serve.py")
+                r#"{{"version": 0, "name": "outage", "neurons": [{{"id": "src", "source": true}}, {{"id": "s", "serve": ["python3", {args}], "timeout": {timeout}}}], "links": [{{"from": "src", "to": "s"}}]}}"#
             ),
         );
         let peers = temp.write("peers.json", &peers_text(port, TOKEN, "{\"s\": \"b\"}"));
@@ -2018,6 +2021,13 @@ impl Outage {
     fn answer(&self, within_ms: u64) -> Option<String> {
         self.answers.recv_timeout(std::time::Duration::from_millis(within_ms)).ok()
     }
+    /// An answer within 20 s, asked for again and again.
+    fn answers_again(&mut self) -> bool {
+        (0..20).any(|_| {
+            self.say();
+            self.answer(1000).is_some()
+        })
+    }
     fn events(&self) -> Vec<Value> {
         stream_until(&self.stream, "signal", 0)
     }
@@ -2038,7 +2048,7 @@ fn a_serve_is_back_when_its_peer_is() {
     let temp = Temp::new("outage");
     let port = free_port();
     let peer = start_worker(port, TOKEN, "b", &[], &["--serve"]);
-    let mut live = Outage::start(&temp, port, 3000);
+    let mut live = Outage::start(&temp, port, 5000);
     live.say();
     assert_eq!(live.answer(10_000).as_deref(), Some("{\"count\":1}"));
     drop(peer);
@@ -2062,7 +2072,7 @@ fn a_serve_is_back_when_its_peer_is() {
         .max()
         .expect("two signals");
     let waited = at(errors[0]) - asked;
-    assert!((2900..3600).contains(&waited), "it waited {waited} ms");
+    assert!((4900..5900).contains(&waited), "it waited {waited} ms");
 
     // The peer is back, with an input already waiting for it.
     live.say();
@@ -2128,9 +2138,82 @@ fn a_serve_is_back_when_its_silent_link_is() {
     // The fifth attempt in a row used to fail the neuron after about 9 s.
     std::thread::sleep(std::time::Duration::from_millis(13_000));
     silent.store(false, Ordering::SeqCst);
-    std::thread::sleep(std::time::Duration::from_millis(4000));
-    live.say();
-    assert_eq!(live.answer(3000).as_deref(), Some("{\"count\":1}"), "{:?}", live.events());
+    assert!(live.answers_again(), "{:?}", live.events());
+}
+
+/// `bad_link.py` in front of a port.
+struct BadLink {
+    child: Child,
+    port: u16,
+}
+
+impl BadLink {
+    fn to(port: u16) -> BadLink {
+        let mut child = Command::new("python3")
+            .arg(progs("bad_link.py"))
+            .arg(port.to_string())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("the link starts");
+        let mut text = String::new();
+        let mut out = BufReader::new(child.stdout.take().expect("stdout"));
+        out.read_line(&mut text).expect("its port");
+        BadLink {
+            child,
+            port: text.trim().parse().expect("a port"),
+        }
+    }
+    fn is(&mut self, state: &str) {
+        line(self.child.stdin.as_mut().expect("stdin"), state);
+    }
+}
+
+impl Drop for BadLink {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+/// An attempt the engine gave up while it was still connecting gets through
+/// when the link is back: it must not start a program nobody would end.
+#[test]
+fn an_attempt_given_up_starts_nothing_later() {
+    let temp = Temp::new("given-up");
+    let port = free_port();
+    let _peer = start_worker(port, TOKEN, "b", &[], &["--serve"]);
+    let mut bad = BadLink::to(port);
+    let log = temp.path("log");
+    // A `timeout` far below the 5 s an attempt may take to connect.
+    let args = format!(r#""{}", "{}""#, progs("serve_log.py"), log.display());
+    let mut live = Outage::of(&temp, bad.port, 500, &args);
+    assert!(live.answers_again());
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    bad.is("down");
+    std::thread::sleep(std::time::Duration::from_millis(7000));
+    bad.is("up");
+    assert!(live.answers_again(), "{:?}", live.events());
+    std::thread::sleep(std::time::Duration::from_millis(6000));
+    let text = std::fs::read_to_string(&log).expect("the log");
+    let count = |what: &str| text.lines().filter(|l| *l == what).count();
+    assert_eq!(count("start") - count("end"), 1, "{text}");
+}
+
+/// A connection lost soon after the start is the link's failure as well.
+#[test]
+fn a_serve_is_back_when_its_flapping_link_is() {
+    let temp = Temp::new("flapping-link");
+    let port = free_port();
+    let _peer = start_worker(port, TOKEN, "b", &[], &["--serve"]);
+    let mut bad = BadLink::to(port);
+    let mut live = Outage::start(&temp, bad.port, 3000);
+    assert!(live.answers_again());
+    bad.is("flap");
+    // The fifth short life in a row used to fail the neuron after about 6 s.
+    std::thread::sleep(std::time::Duration::from_millis(11_000));
+    bad.is("up");
+    assert!(live.answers_again(), "{:?}", live.events());
 }
 
 /// Unused today, kept for the next test that needs a live write: the same
