@@ -818,7 +818,8 @@ from fixtures):
   skipped silently when a kill grace is the only thing keeping the run open
   (`failures/l1-process-exits-and-leaves-a-survivor`; a probe against the
   TypeScript engine agreed that the delay does not wait for the grace; the skip
-  is *in SPEC* 6.2 rule 6).
+  is *in SPEC* 6.2 rule 6). A live run and a hosted file are open while work
+  may still arrive, so there the restart is always made.
 - A pong deadline keeps the run open only while other work does: the run-over
   rule does not count it (probe: the TypeScript engine ends the run with a
   pending pong deadline; `CONFORMANCE` 4.1's list of things that keep a run

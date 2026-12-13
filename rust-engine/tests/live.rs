@@ -180,6 +180,26 @@ fn a_serve_neuron_keeps_its_state_across_live_injections() {
     assert_eq!(code, 0, "{}", stderr.join("\n"));
 }
 
+/// A serve process that dies while nothing runs is restarted: the producer may
+/// still inject, so the run is open (6.2 rule 6). The input comes well after
+/// the restart was due.
+#[test]
+fn a_serve_neuron_that_dies_idle_is_restarted_for_the_next_injection() {
+    let temp = Temp::new("idle-death");
+    let stream = temp.path("stream.jsonl");
+    let net = network(&format!("\"serve\": [\"python3\", \"{}\"]", progs("serve_once.py")));
+    let mut live = Live::start(&temp, &net, &["--stream", &stream.to_string_lossy()]);
+    live.say("{\"source\": \"src\", \"payload\": 1}");
+    let first = live.answer();
+    std::thread::sleep(Duration::from_millis(1500));
+    let so_far = std::fs::read_to_string(&stream).expect("the stream");
+    assert_eq!(so_far.matches("\"what\":\"restart\"").count(), 1, "{}", so_far);
+    live.say("{\"source\": \"src\", \"payload\": 2}");
+    assert_ne!(live.answer(), first, "a new process answers");
+    let (code, stderr) = live.finish();
+    assert_eq!(code, 0, "{}", stderr.join("\n"));
+}
+
 #[test]
 fn a_line_the_engine_refuses_does_not_end_the_run() {
     let temp = Temp::new("refusals");
