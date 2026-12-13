@@ -2267,6 +2267,63 @@ fn a_hosted_file_is_fed_at_its_source() {
     );
 }
 
+/// A worker whose stream can take no more goes on answering, and says so once
+/// when there is room on its stderr, which nobody reads here until the end.
+#[test]
+fn a_worker_whose_stream_cannot_be_written_goes_on_answering() {
+    let temp = Temp::new("graph-stream-full");
+    let file = temp.write("both.network.json", FED_AND_CALLED);
+    let port = free_port();
+    // The file size limit stands in for a full disk.
+    let mut child = Command::new("/bin/sh")
+        .args(["-c", "trap '' XFSZ; ulimit -f 8; exec \"$0\" \"$@\""])
+        .arg(engine())
+        .args(["peer", "--listen", &format!("127.0.0.1:{port}"), "--token", TOKEN, "--network"])
+        .arg(file)
+        .arg("--stream")
+        .arg(temp.path("stream.jsonl"))
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("the peer starts");
+    let stderr = child.stderr.take().expect("piped stderr");
+    let mut worker = Worker {
+        child,
+        _stderr: BufReader::new(stderr),
+    };
+    assert!(worker.stderr_line().contains("listening"));
+    // Refused injections, on a connection of their own, fill the stderr.
+    let (mut noise, _noise_reader) = wire(port);
+    for _ in 0..3000 {
+        line(&mut noise, r#"{"type":"inject","source":"inbox","at":1,"payload":1}"#);
+    }
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    let (mut sock, mut reader) = wire(port);
+    sock.set_read_timeout(Some(std::time::Duration::from_secs(10)))
+        .expect("a read timeout");
+    let input = format!("{{\\\"pad\\\":\\\"{}\\\"}}", "x".repeat(1500));
+    for id in 1..=12 {
+        line(
+            &mut sock,
+            &format!(r#"{{"type":"call","id":{id},"node":"x","argv":[],"env":[],"input":"{input}","timeout":5000}}"#),
+        );
+        let mut done = String::new();
+        reader
+            .read_line(&mut done)
+            .unwrap_or_else(|e| panic!("call {id} is not answered: {e}"));
+        assert!(done.contains("\"answer\""), "{done}");
+    }
+    drop(noise);
+    let message = loop {
+        let l = worker.stderr_line();
+        assert!(!l.is_empty(), "the worker ended");
+        if l.contains("the stream") {
+            break l;
+        }
+    };
+    assert!(message.contains("the stream cannot be written"), "{message}");
+}
+
 /// One hosted file is both called and fed: the call is answered on the wire
 /// with the first reply of `exit`, the injection is answered to nobody, and
 /// the worker's stream has both traces, the call's from the caller's door.

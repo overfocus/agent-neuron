@@ -95,6 +95,8 @@ of my own, written into a scratch directory outside the repository.
   the events, each line whole. The run's own output still waits for a reader
   that stopped, and the stream fills the pipe they share: one that never
   resumes keeps the run from exiting and, on stdout, from writing its trace.
+  A write that fails (a full disk) ends the stream, not the run, with one
+  message on stderr and the reason; a reader that closes its end gets none.
 - `neuron-engine check <file>` (SPEC 2.7): the closed schema's errors
   (duplicate ids, a link naming an unknown id with the nearest-id suggestion,
   a duplicated link, a link into a source, the composed-file rules —

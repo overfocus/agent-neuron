@@ -1395,6 +1395,63 @@ fn an_inherited_pipe_whose_reader_resumes_gets_every_event_whole() {
     );
 }
 
+/// The command's engine under a file size limit, which stands in for a full
+/// disk: a write past it fails.
+fn run_with_a_file_limit(temp: &Temp, args: &[&str], stdin: std::process::Stdio) -> Output {
+    Command::new("/bin/sh")
+        .args(["-c", "trap '' XFSZ; ulimit -f 8; exec \"$0\" \"$@\""])
+        .arg(engine())
+        .arg("run")
+        .arg(temp.path("network.json"))
+        .args(args)
+        .current_dir(temp.dir.clone())
+        .stdin(stdin)
+        .output()
+        .expect("the engine runs")
+}
+
+/// A stream file that can take no more: the run goes on (9.1), and says once
+/// that the file is not the whole of it, and why.
+#[test]
+fn a_stream_that_cannot_be_written_says_so_once() {
+    let temp = Temp::new("stream-full");
+    temp.write("network.json", &serve_network(1, 5000));
+    let inputs = filling_inputs_every(&temp, 0);
+    let args = ["--inputs", &inputs.to_string_lossy(), "--stream", "s.jsonl"];
+    let out = run_with_a_file_limit(&temp, &args, std::process::Stdio::null());
+    let said = stderr(&out);
+    assert!(out.status.success(), "{said}");
+    assert!(has(&said, "ran "), "the run is whole: {said}");
+    assert_eq!(count(&said, "the stream cannot be written"), 1, "{said}");
+    assert!(has(&said, "too large"), "the reason: {said}");
+}
+
+/// A live run keeps no other record of its events than the stream.
+#[test]
+fn a_live_run_says_its_stream_cannot_be_written() {
+    let temp = Temp::new("stream-full-live");
+    temp.write("network.json", &serve_network(1, 5000));
+    let line = format!("{{\"source\": \"src\", \"payload\": {{\"pad\": \"{}\"}}}}\n", "x".repeat(1800));
+    let lines = temp.write("lines.jsonl", &line.repeat(40));
+    let stdin = std::fs::File::open(lines).unwrap().into();
+    let out = run_with_a_file_limit(&temp, &["--inputs", "-", "--stream", "s.jsonl"], stdin);
+    let said = stderr(&out);
+    assert!(out.status.success(), "{said}");
+    assert_eq!(count(&said, "the stream cannot be written"), 1, "{said}");
+}
+
+/// A reader that closes its end has had what it wanted (`| head`): no word of it.
+#[test]
+fn a_reader_that_closes_its_stream_is_no_failure() {
+    let temp = Temp::new("stream-closed");
+    temp.write("network.json", &serve_network(1, 5000));
+    let mut child = inherited_stream_command(&temp, &filling_inputs(&temp)).spawn().unwrap();
+    drop(child.stdout.take());
+    assert!(child.wait().unwrap().success());
+    let said = std::fs::read_to_string(temp.path("stderr.log")).unwrap();
+    assert!(has(&said, "ran ") && !has(&said, "the stream"), "{said}");
+}
+
 /// `--stream /dev/stdout | consumer`: the answers go down the same pipe, so a
 /// consumer that pauses must not find one inside a line of the other.
 #[test]
