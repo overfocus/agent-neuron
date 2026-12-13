@@ -85,14 +85,27 @@ pub enum Ev {
     L1Line { server: usize, gen: usize, line: Line },
     /// A level 1 process's stdout closed (`exited: false`) or the process
     /// exited (`exited: true`, after the settle).
-    L1Down { server: usize, gen: usize, exited: bool },
+    /// `lost`: the process was on a peer and the connection to it ended, so
+    /// nothing is known of the program itself.
+    L1Down {
+        server: usize,
+        gen: usize,
+        exited: bool,
+        lost: bool,
+    },
     /// A serve start the worker could not even take (decision 0013, P1):
     /// unreachable, a handshake mode it does not speak, a spawn it rejected.
     /// The start failure carries the reason the wire gave, so the engine
     /// refuses or restarts for the same reasons a local start would — never
     /// for silence (the start deadline is the last word of a peer that says
-    /// nothing at all, finding 5, 0014).
-    ServeStartFailed { server: usize, gen: usize, why: String },
+    /// nothing at all, finding 5, 0014). `away` says that it was the peer that
+    /// could not be reached or stopped answering, not the start that failed.
+    ServeStartFailed {
+        server: usize,
+        gen: usize,
+        why: String,
+        away: bool,
+    },
     /// An http request finished (SPEC 3.3): the engine finds the call by `idx`.
     HttpDone { idx: usize, out: crate::http::HttpOut },
     /// A tick from a side surface (the desk accepted an answer): the engine
@@ -941,6 +954,7 @@ impl Host {
                         server: node,
                         gen,
                         exited: false,
+                        lost: false,
                     },
                 );
             })
@@ -981,6 +995,7 @@ impl Host {
                         server: node,
                         gen,
                         exited: true,
+                        lost: false,
                     },
                 );
             })
