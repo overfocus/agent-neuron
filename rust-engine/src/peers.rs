@@ -1071,6 +1071,7 @@ fn handshake(stream: TcpStream, token: &str, name: &str, mode: &str) -> Option<(
         Err(_) => return None,
     });
     let mut writer = stream;
+    host::watch_the_far_end(&writer);
     let Ok(line) = read_line(&mut reader, HELLO_CAP) else { return None };
     let Ok(hello) = json::parse(&line) else {
         refuse(&mut writer, "the hello is not JSON");
@@ -1198,7 +1199,7 @@ fn serve(stream: TcpStream, token: &str, name: &str, graph: Option<Hosted>) {
                         .set("out", cancelled_outcome(name))
                         .set("started", Value::Bool(false))
                         .build();
-                    if write_line(&mut writer, &reply).is_err() {
+                    if write_or_hang_up(&mut writer, &reply).is_err() {
                         return;
                     }
                     continue;
@@ -1210,7 +1211,7 @@ fn serve(stream: TcpStream, token: &str, name: &str, graph: Option<Hosted>) {
                     Some(hosted) => execute_graph(hosted, &call, name, &cancels, &dead),
                     None => execute_program(&call, name, &cancels, &dead),
                 };
-                if write_line(&mut writer, &done).is_err() {
+                if write_or_hang_up(&mut writer, &done).is_err() {
                     return;
                 }
             }
@@ -1249,6 +1250,10 @@ fn serve_host_conn(stream: TcpStream, token: &str, name: &str) {
     let Ok(start) = json::parse(line.trim()) else {
         return;
     };
+    // The handshake's read timeout covers the start line and no more: an idle
+    // serve, or one at work on a long call, has nothing to say for as long as
+    // it takes (#74). A driver that is gone is noticed by `watch_the_far_end`.
+    let _ = reader.get_ref().set_read_timeout(None);
     if start.get("type").and_then(Value::as_str) != Some("serve_start") {
         return;
     }
@@ -1343,16 +1348,18 @@ fn serve_host_conn(stream: TcpStream, token: &str, name: &str) {
                         .set("exited", Value::Bool(exited))
                         .str("stderr", head)
                         .build();
-                    let _ = write_line(&mut relay_writer, &done);
+                    let _ = write_or_hang_up(&mut relay_writer, &done);
                     return;
                 }
                 _ => None,
             };
             if let Some(w) = wire {
                 first = false;
-                // The wire is gone: the driver's own read fails next and its
-                // engine hears the death it needs.
-                if write_line(&mut relay_writer, &w).is_err() {
+                // The wire is gone, or the driver stopped reading: what it
+                // would read next is not whole. Both ends hear of it: the
+                // driver's engine has the death it needs, and the loop below
+                // stops the program, which nobody relays any more.
+                if write_or_hang_up(&mut relay_writer, &w).is_err() {
                     return;
                 }
             }
@@ -1779,6 +1786,18 @@ fn write_line(w: &mut TcpStream, v: &Value) -> Result<(), String> {
     w.write_all(line.as_bytes())
         .and_then(|_| w.flush())
         .map_err(|e| format!("the wire failed ({})", e))
+}
+
+/// A worker's line to a driver that is owed it. One that cannot be written
+/// ends the connection for both ends, whoever else holds the socket: the
+/// driver would wait for the rest of it, or take what follows for something
+/// else.
+fn write_or_hang_up(w: &mut TcpStream, v: &Value) -> Result<(), String> {
+    let wrote = write_line(w, v);
+    if wrote.is_err() {
+        let _ = w.shutdown(std::net::Shutdown::Both);
+    }
+    wrote
 }
 
 fn refuse(w: &mut TcpStream, why: &str) {

@@ -427,6 +427,15 @@ the machines that execute some of the network's `run` neurons, and
   asks the peer to stop, and keeps the run open through the 2 s grace, as a
   group's kill does; a peer that cannot be reached fails the call `exit 127`,
   as a missing executable does.
+- **A quiet connection is not a dead one.** Once the handshake is over (5 s),
+  the worker sets no limit on how long a driver may say nothing: an idle
+  `serve` goes on, and so does a long call. A driver that closes its
+  connection ends what it started on it, and so does one that has stopped
+  reading, once a line for it cannot be written. One that vanished
+  without a word (asleep, unplugged, its VPN down) is noticed by TCP's own
+  keepalive about 30 s after it was last heard, and its call or
+  `serve` ends then; a shorter outage goes unnoticed. On a system other than macOS and Linux (x86-64, ARM64) the
+  worker does not ask.
 - **A network as one neuron (P0.5).** `--network <file>` makes the peer one
   neuron whose inside is a graph: the call's payload enters the file's `entry`,
   the file's `exit` answers, an inner failure is the composed `inner` error with

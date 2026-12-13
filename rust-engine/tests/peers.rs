@@ -1549,6 +1549,105 @@ fn a_serve_on_a_peer_answers_like_a_local_one() {
     }
 }
 
+/// A wire with nothing to carry is not a dead one: a call that takes longer
+/// than the handshake may (5 s), and a serve that sits idle as long, go on.
+#[test]
+fn a_serve_on_a_peer_may_be_silent_for_longer_than_a_handshake() {
+    let temp = Temp::new("peer-serve-silent");
+    let net = temp.write(
+        "net.json",
+        &format!(
+            r#"{{
+  "version": 0,
+  "name": "silent",
+  "neurons": [
+    {{"id": "src", "description": "in", "source": true}},
+    {{"id": "slow", "description": "answers late", "serve": ["python3", "{}", "6500"], "timeout": 20000}},
+    {{"id": "idle", "description": "counts its calls", "serve": ["python3", "{}"], "timeout": 20000}}
+  ],
+  "links": [{{"from": "src", "to": "slow"}}, {{"from": "src", "to": "idle"}}]
+}}
+"#,
+            progs("serve.py"),
+            progs("counter_serve.py")
+        ),
+    );
+    let inputs = temp.write(
+        "inputs.jsonl",
+        "{\"at\": 0, \"source\": \"src\", \"payload\": {\"n\": 1}}\n{\"at\": 6000, \"source\": \"src\", \"payload\": {\"n\": 2}}\n",
+    );
+    let port = free_port();
+    let _peer = start_worker(port, TOKEN, "b", &[], &["--serve"]);
+    let peers = temp.write("peers.json", &peers_text(port, TOKEN, "{\"slow\": \"b\", \"idle\": \"b\"}"));
+    let trace = temp.path("trace.json");
+    let remote = run(&temp, &net, &inputs, &trace, &["--peers", peers.to_str().expect("a path")], &[]);
+    assert!(remote.status.success(), "the peer run failed: {}", stderr(&remote));
+    let out = stdout(&remote);
+    for answer in ["{\"n\":2}", "{\"n\":4}", "{\"count\":1}", "{\"count\":2}"] {
+        assert!(out.contains(answer), "no {answer}: {out}");
+    }
+    let troubles: Vec<Value> = events(&trace)
+        .into_iter()
+        .filter(|e| ["error", "note"].contains(&field(e, "type")))
+        .collect();
+    assert!(troubles.is_empty(), "{troubles:?}");
+}
+
+/// A driver that has stopped reading cannot be told anything, so the worker
+/// ends the connection and the program with it, whatever the driver does.
+#[test]
+fn a_serve_whose_driver_stops_reading_is_stopped() {
+    let temp = Temp::new("peer-serve-deaf");
+    let pid_file = temp.path("pid");
+    let port = free_port();
+    let _peer = start_worker(port, TOKEN, "b", &[], &["--serve"]);
+    let (mut sock, mut reader) = wire(port);
+    let start = Obj::new()
+        .str("type", "serve_start")
+        .str("node", "s")
+        .set(
+            "argv",
+            Value::Arr(
+                ["python3", &progs("serve_flood.py"), pid_file.to_str().expect("a path")]
+                    .iter()
+                    .map(|a| Value::Str(a.to_string()))
+                    .collect(),
+            ),
+        )
+        .set("env", Value::Arr(Vec::new()))
+        .str("hello", "{}")
+        .build();
+    line(&mut sock, &json::write(&start));
+    let mut ok = String::new();
+    reader.read_line(&mut ok).expect("the start is answered");
+    assert!(ok.contains("\"ok\":true"), "{ok}");
+    // Nothing is read from here on; the connection stays open. The worker's
+    // write gives up once the socket has taken nothing for 5 s (about 15 s in
+    // all, as the buffers fill), and the program has 2 s to end by itself.
+    let mut pid = String::new();
+    let mut gone = false;
+    for _ in 0..600 {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        pid = std::fs::read_to_string(&pid_file).unwrap_or_default();
+        let alive = |pid: &str| {
+            Command::new("/bin/kill")
+                .args(["-0", pid])
+                .stderr(Stdio::null())
+                .status()
+                .is_ok_and(|s| s.success())
+        };
+        if !pid.is_empty() && !alive(&pid) {
+            gone = true;
+            break;
+        }
+    }
+    if !gone && !pid.is_empty() {
+        let _ = Command::new("/bin/kill").args(["-9", &pid]).status();
+    }
+    drop(sock);
+    assert!(gone, "the program is still up after 60 s");
+}
+
 /// Slots cross the wire the same way they hold locally: the ready's
 /// `maxInflight` of 2 rides the relayed ready line, three calls of 200 ms
 /// arrive 50 ms apart — two run, the third queues — and all three answer in

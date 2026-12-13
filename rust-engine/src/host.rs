@@ -204,6 +204,64 @@ extern "C" {
     fn write(fd: i32, buf: *const core::ffi::c_void, n: usize) -> isize;
 }
 
+// -- A connection whose far end is gone ---------------------------------------
+
+/// Quiet for this long, the far end of a connection is asked if it is there;
+/// then this often, and after this many questions unanswered it is gone.
+const PROBE_AFTER_S: i32 = 15;
+const PROBE_EVERY_S: i32 = 5;
+const PROBES: i32 = 3;
+
+extern "C" {
+    fn setsockopt(fd: i32, level: i32, name: i32, value: *const core::ffi::c_void, len: u32) -> i32;
+}
+
+/// The socket options `watch_the_far_end` sets: (level, name, value), with
+/// the numbers of each system's own headers.
+#[cfg(target_os = "macos")]
+const FAR_END: [(i32, i32, i32); 5] = [
+    (0xffff, 0x0008, 1),                               // SO_KEEPALIVE
+    (6, 0x10, PROBE_AFTER_S),                          // TCP_KEEPALIVE
+    (6, 0x101, PROBE_EVERY_S),                         // TCP_KEEPINTVL
+    (6, 0x102, PROBES),                                // TCP_KEEPCNT
+    (6, 0x80, PROBE_AFTER_S + PROBE_EVERY_S * PROBES), // TCP_RXT_CONNDROPTIME, in s
+];
+#[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")))]
+const FAR_END: [(i32, i32, i32); 5] = [
+    (1, 9, 1),                                                // SO_KEEPALIVE
+    (6, 4, PROBE_AFTER_S),                                    // TCP_KEEPIDLE
+    (6, 5, PROBE_EVERY_S),                                    // TCP_KEEPINTVL
+    (6, 6, PROBES),                                           // TCP_KEEPCNT
+    (6, 18, (PROBE_AFTER_S + PROBE_EVERY_S * PROBES) * 1000), // TCP_USER_TIMEOUT, in ms
+];
+#[cfg(not(any(
+    target_os = "macos",
+    all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64"))
+)))]
+const FAR_END: [(i32, i32, i32); 0] = [];
+
+/// Have the system close this connection when its far end has vanished (a
+/// machine asleep or unplugged, a VPN that went down) without a word, about
+/// 30 s after it was last heard: a blocked read then fails. A far end that is
+/// there answers by itself, however long its program has nothing to say, and
+/// an outage shorter than that goes unnoticed. The last option is the same
+/// limit for bytes sent and never acknowledged, which the questions do not
+/// cover. An option the system refuses is left as it was.
+pub fn watch_the_far_end(sock: &std::net::TcpStream) {
+    use std::os::fd::AsRawFd;
+    for (level, name, value) in FAR_END {
+        unsafe {
+            setsockopt(
+                sock.as_raw_fd(),
+                level,
+                name,
+                (&value as *const i32).cast(),
+                std::mem::size_of::<i32>() as u32,
+            );
+        }
+    }
+}
+
 /// Does the process group still have a member? A probe with signal 0 (POSIX).
 /// A leader the engine has not reaped yet still counts, and a leftover zombie
 /// grandchild can hold the answer true for a moment; both are honest readings
@@ -1021,6 +1079,27 @@ impl Host {
 #[cfg(test)]
 mod probe {
     use super::*;
+
+    /// Every option of `watch_the_far_end` is one this system takes, and reads
+    /// back as it was set. (What the system then does with a far end that
+    /// vanished needs a network to lose: loopback always answers.)
+    #[test]
+    fn the_far_end_of_a_connection_is_watched() {
+        use std::os::fd::AsRawFd;
+        extern "C" {
+            fn getsockopt(fd: i32, level: i32, name: i32, value: *mut core::ffi::c_void, len: *mut u32) -> i32;
+        }
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a listener");
+        let sock = std::net::TcpStream::connect(listener.local_addr().expect("its address")).expect("a connection");
+        watch_the_far_end(&sock);
+        for (level, name, want) in FAR_END {
+            let (mut got, mut len) = (0i32, 4u32);
+            let ok = unsafe { getsockopt(sock.as_raw_fd(), level, name, (&mut got as *mut i32).cast(), &mut len) };
+            assert_eq!(ok, 0, "option {name:#x}: {}", std::io::Error::last_os_error());
+            // A flag reads back as any value but 0.
+            assert!(got == want || (want == 1 && got != 0), "option {name:#x}: {got}, not {want}");
+        }
+    }
 
     /// The real host's level 0 round trip on one call of `echo`, asserted so
     /// a spawning failure names itself here and not hidden in a run.
