@@ -1,4 +1,5 @@
-// A closed JSON value with parser and writer, standard library only.
+// A closed JSON value with parser and writer, standard library only. The parser
+// takes the grammar of RFC 8259 and nothing else.
 //
 // The engine reads network files, fixture files and protocol lines as JSON and
 // writes events as JSON. Amounts in budgets are integers the JSON readers hold
@@ -271,6 +272,13 @@ impl<'a> Parser<'a> {
                         _ => return Err(format!("bad escape \\{}", e as char)),
                     }
                 }
+                0x00..=0x1f => {
+                    return Err(format!(
+                        "a control character in a string at byte {} (write it as \\u{:04x})",
+                        self.pos - 1,
+                        c
+                    ))
+                }
                 _ => {
                     // Collect the raw UTF-8 sequence starting at c.
                     let start = self.pos - 1;
@@ -290,25 +298,40 @@ impl<'a> Parser<'a> {
             return Err("short \\u escape".into());
         }
         let s = std::str::from_utf8(&self.bytes[self.pos..self.pos + 4]).map_err(|_| "bad \\u".to_string())?;
+        // `from_str_radix` would take a sign as well.
+        if !s.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err("bad \\u".into());
+        }
         let v = u32::from_str_radix(s, 16).map_err(|_| "bad \\u".to_string())?;
         self.pos += 4;
         Ok(v)
+    }
+    /// One digit or more.
+    fn digits(&mut self) -> Result<(), String> {
+        let start = self.pos;
+        while matches!(self.peek(), Some(c) if c.is_ascii_digit()) {
+            self.pos += 1;
+        }
+        if self.pos == start {
+            return Err(format!("expected a digit at byte {}", start));
+        }
+        Ok(())
     }
     fn number(&mut self) -> Result<Value, String> {
         let start = self.pos;
         if self.peek() == Some(b'-') {
             self.pos += 1;
         }
-        while matches!(self.peek(), Some(c) if c.is_ascii_digit()) {
-            self.pos += 1;
+        let whole = self.pos;
+        self.digits()?;
+        if self.bytes[whole] == b'0' && self.pos > whole + 1 {
+            return Err(format!("a number with a leading zero at byte {}", start));
         }
         let mut is_float = false;
         if self.peek() == Some(b'.') {
             is_float = true;
             self.pos += 1;
-            while matches!(self.peek(), Some(c) if c.is_ascii_digit()) {
-                self.pos += 1;
-            }
+            self.digits()?;
         }
         if matches!(self.peek(), Some(b'e') | Some(b'E')) {
             is_float = true;
@@ -316,9 +339,7 @@ impl<'a> Parser<'a> {
             if matches!(self.peek(), Some(b'+') | Some(b'-')) {
                 self.pos += 1;
             }
-            while matches!(self.peek(), Some(c) if c.is_ascii_digit()) {
-                self.pos += 1;
-            }
+            self.digits()?;
         }
         let text = std::str::from_utf8(&self.bytes[start..self.pos]).map_err(|_| "bad number".to_string())?;
         if !is_float {
@@ -476,6 +497,62 @@ mod tests {
                 error.contains(text) && error.contains("finite") && error.contains("byte 0"),
                 "{error}"
             );
+        }
+    }
+
+    /// Only the grammar of RFC 8259 is JSON (#41).
+    #[test]
+    fn what_is_not_json_is_refused() {
+        let numbers = [
+            "01",
+            "-01",
+            "00",
+            "1.",
+            "-1.",
+            "1.e5",
+            ".1",
+            "-.1",
+            "-",
+            "+1",
+            "1e",
+            "1e+",
+            "1.5e-",
+            "0x10",
+            "1_000",
+            "NaN",
+            "Infinity",
+            "-Infinity",
+        ];
+        let strings = [
+            "\"a\nb\"",
+            "\"a\tb\"",
+            "\"\u{0}\"",
+            "\"\u{1f}\"",
+            "{\"a\tb\":1}",
+            r#""\u+041""#,
+            r#""\u 041""#,
+            r#""\x41""#,
+        ];
+        let accepted: Vec<&str> = numbers.into_iter().chain(strings).filter(|text| parse(text).is_ok()).collect();
+        assert!(accepted.is_empty(), "accepted: {accepted:?}");
+    }
+
+    #[test]
+    fn what_is_json_is_still_read() {
+        for (text, as_written) in [
+            ("0", "0"),
+            ("-0", "0"),
+            ("10", "10"),
+            ("0.5", "0.5"),
+            ("-0.10", "-0.1"),
+            ("0e0", "0"),
+            ("1E+2", "100"),
+            ("1.50e-1", "0.15"),
+            ("\"\u{7f}é😀\"", "\"\u{7f}é😀\""),
+            (r#""Aé\n\t\u0000""#, r#""Aé\n\t\u0000""#),
+            (" [ 1 ,\t2\r\n] ", "[1,2]"),
+        ] {
+            assert_eq!(parse(text).map(|value| super::write(&value)).as_deref(), Ok(as_written), "{text}");
         }
     }
 
