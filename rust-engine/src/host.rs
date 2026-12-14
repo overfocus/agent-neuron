@@ -382,15 +382,15 @@ pub fn spawn_group(c: &mut std::process::Command) -> std::io::Result<std::proces
     GROUPS.start(|| c.process_group(0).spawn())
 }
 
-pub fn unregister_group(gid: i32) {
+fn unregister_group(gid: i32) {
     GROUPS.lock().live.retain(|g| *g != gid);
 }
 
 /// The leader of a group was reaped: the group leaves the list once nobody is
 /// left of it. Its id cannot be given to another process while it has a
 /// member, so it is watched closely and dropped soon after the last one went.
-fn leader_reaped(gid: i32) {
-    if group_alive(gid) {
+pub fn leader_reaped(gid: i32) {
+    if group_is_ours(gid) {
         let watch = thread::Builder::new().name("group-watch".into()).spawn(move || {
             while group_alive(gid) {
                 sleep_ms(20);

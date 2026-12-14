@@ -1659,7 +1659,8 @@ to the text, what it leaves out and what it chose where the text is silent. Its 
 - **POSIX only**: process groups, `kill(-pid)` and `sh`-style programs; no Windows.
 - **Engine defaults** (decision 0001): when a call ends the engine kills its
   program's process group; a call settles 100 ms after the process exits even if
-  a child still holds stdout open; the CLI kills every running group on SIGINT, SIGTERM or SIGHUP.
+  a child still holds stdout open; the CLI kills every running group on SIGINT, SIGTERM or SIGHUP
+  (unless SIGHUP was ignored as it started).
 - **Ids** are numbered per run, and every trace says so in its header
   (`"ids": {"signal":"run-numbered","trace":"run-numbered"}`); they are opaque strings (TRACE.md).
 - **`check` positions** point at the key of the offending member.
