@@ -253,7 +253,7 @@ and no escape. A line that is anything else is an error (2.7), and the engine re
 file that is there and cannot be read (no permission, a directory, a link to nothing, not UTF-8). Only
 the names in `env` are passed: a name the file has and the neuron does not list reaches no program,
 and a neuron that lists none never has the file read. An engine MUST NOT report a value: not in an
-event, a note, the trace or a finding of `check`, which names the file and the line and never the
+event, a note, the trace or a finding of `check`, which names the file, and the line or the reason, and never the
 text. The file is no field of the network: nothing names it, and an engine that starts no programs
 ignores it. The engine reads it, so the program needs nothing in its `may` for it.
 
@@ -451,7 +451,7 @@ file or in a neuron's own file (2.4) (errors); an `each` that is not `true`, or 
 file or in a neuron's own file (2.4) (errors); a `retry` that is not an object of `times` (an integer of at least 1) and, optionally, `wait` (an
 integer from 0 to 3600000), or one on a `human` or `source` neuron, in a network file or in a neuron's own file (2.4); on an entry that names a
 neuron's file, a `retry` with a `wait`, with more `times` than the file's, or over a file that has no `retry` (2.10) (errors); a settings file of a neuron that lists `env` names that cannot be read, or with a line that is not
-`NAME=value` (2.4) (error, naming the file and the line, never the text); `args` on an entry whose file is an `http` or `human` neuron (error; on a neuron written
+`NAME=value` (2.4) (error, naming the file, and the line or the reason, never the text); `args` on an entry whose file is an `http` or `human` neuron (error; on a neuron written
 inline `args` is an unknown field, and a string of it that is not a literal is a schema violation, 2).
 
 ### 2.8 Field budget (informative)
