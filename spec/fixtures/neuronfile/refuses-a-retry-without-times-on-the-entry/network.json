@@ -1,0 +1,22 @@
+{
+  "version": 0,
+  "name": "refuses-a-retry-without-times-on-the-entry",
+  "description": "The entry is checked by its own rules too (2.10): its retry has no times, so check refuses and the engine refuses to start, though the file's retry is right.",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "a",
+      "neuron": "a.neuron.json",
+      "retry": {}
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "a"
+    }
+  ]
+}

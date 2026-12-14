@@ -1,0 +1,11 @@
+{
+  "fixture": 0,
+  "description": "The neuron's file is checked by its own rules before the entry is laid over it (2.10): its timeout is a string, and the entry's 100 ms does not excuse it, so check refuses and the engine refuses to start.",
+  "refuses": true,
+  "inputs": [
+    {"at":0,"source":"s","payload":1}
+  ],
+  "expect": [
+
+  ]
+}

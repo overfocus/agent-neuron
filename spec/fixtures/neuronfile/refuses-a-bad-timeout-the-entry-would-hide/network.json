@@ -1,0 +1,22 @@
+{
+  "version": 0,
+  "name": "refuses-a-bad-timeout-the-entry-would-hide",
+  "description": "The neuron's file is checked by its own rules before the entry is laid over it (2.10): its timeout is a string, and the entry's 100 ms does not excuse it, so check refuses and the engine refuses to start.",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "a",
+      "neuron": "a.neuron.json",
+      "timeout": 100
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "a"
+    }
+  ]
+}

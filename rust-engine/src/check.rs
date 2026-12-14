@@ -175,7 +175,8 @@ fn warnings(net: &crate::net::Network, scan: &Scan, file: &str, dir: &Path) -> V
                     crate::net::Kind::Run(_) => "run",
                     _ => "serve",
                 };
-                if !findable(cmd.first().map(|s| s.as_str()).unwrap_or(""), n.opts.cwd.as_deref(), dir) {
+                // A refused neuron has no command: its error is said already.
+                if cmd.first().is_some_and(|exe| !findable(exe, n.opts.cwd.as_deref(), dir)) {
                     out.push(warn(
                         scan,
                         span,

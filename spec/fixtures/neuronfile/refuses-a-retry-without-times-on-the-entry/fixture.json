@@ -1,0 +1,11 @@
+{
+  "fixture": 0,
+  "description": "The entry is checked by its own rules too (2.10): its retry has no times, so check refuses and the engine refuses to start, though the file's retry is right.",
+  "refuses": true,
+  "inputs": [
+    {"at":0,"source":"s","payload":1}
+  ],
+  "expect": [
+
+  ]
+}
