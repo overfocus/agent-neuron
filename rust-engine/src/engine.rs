@@ -1332,6 +1332,7 @@ impl Engine {
         if self.refused.is_some() {
             return Ok(());
         }
+        self.inputs_ok()?;
         for node in 0..self.nodes.len() {
             if matches!(self.nodes[node].kind, Kind::Serve(_)) {
                 if !self.serves.contains_key(&node) {
@@ -1439,20 +1440,6 @@ impl Engine {
     // -----------------------------------------------------------------------
 
     pub fn run(&mut self) -> RunOutcome {
-        // Injections the engine refuses to the producer (SPEC 4.1, 10.2) stop
-        // the run before it starts.
-        for inp in &self.inputs {
-            if inp.replaces.as_ref().map(|k| k.len() > 256).unwrap_or(false) {
-                self.refused = Some("an injection carries a replaces key longer than 256 bytes".into());
-                break;
-            }
-            if let Some(units) = &inp.budget {
-                if let Err(why) = self.injection_budget_ok(units) {
-                    self.refused = Some(format!("an injection was refused to the producer: {}", why));
-                    break;
-                }
-            }
-        }
         if let Some(refused) = self.refused.take() {
             let mut outcome = RunOutcome::empty();
             outcome.refused = Some(refused);
@@ -2546,6 +2533,28 @@ impl Engine {
             }
         }
         out
+    }
+
+    /// An injection the engine refuses to the producer (SPEC 4.1, 10.2)
+    /// refuses the run, before any program of it is started.
+    fn inputs_ok(&self) -> Result<(), String> {
+        for inp in &self.inputs {
+            // (In a fixture an unknown source is the fixture's own mistake.)
+            if self.is_real() && self.find_source(&inp.source).is_none() {
+                return Err(format!(
+                    "an injection names '{}', which is not a source of this network",
+                    inp.source
+                ));
+            }
+            if inp.replaces.as_ref().is_some_and(|k| k.len() > 256) {
+                return Err("an injection carries a replaces key longer than 256 bytes".into());
+            }
+            if let Some(units) = &inp.budget {
+                self.injection_budget_ok(units)
+                    .map_err(|why| format!("an injection was refused to the producer: {}", why))?;
+            }
+        }
+        Ok(())
     }
 
     fn injection_budget_ok(&self, units: &Units) -> Result<(), String> {

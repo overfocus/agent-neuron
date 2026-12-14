@@ -1555,6 +1555,26 @@ fn a_deadline_stops_the_groups_still_waiting_for_their_kill() {
     assert_eq!(alive, Vec::<String>::new(), "still alive after the run");
 }
 
+/// A run refused for one of its inputs starts no program: the server goes on,
+/// and would keep whatever the run left.
+#[test]
+fn a_run_refused_for_an_input_starts_no_program() {
+    let mut c = Client::start();
+    handshake(&mut c);
+    let temp = Temp::new("refused-input");
+    let pids = temp.write("pids", "");
+    let prog = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/progs/serve_leaves.py");
+    let args = format!(r#"["python3", "{}", "{}", "60000"]"#, prog.display(), pids);
+    let net = temp.write("net.json", &network("refused-input", &[("s", "\"serve\"", &args, "")]));
+    let inputs = r#"[{"at":0,"source":"src","payload":1,"budget":{"credits":1}}]"#;
+    let reply = c.rpc(3, &run_call(&net, inputs, ""));
+    let (started, _) = left_behind(Path::new(&pids));
+    let (body, is_error) = c.tool_body(&reply);
+    let text = json::write(&body);
+    assert!(is_error && text.contains("carries a budget but the file has none"), "{text}");
+    assert_eq!(started, 0, "{text}");
+}
+
 // -- Five failed starts fail the serve (finding 6, 0014) --------------------
 
 /// The serve runs once and erases its own executable; the first start is
