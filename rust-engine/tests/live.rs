@@ -316,6 +316,7 @@ fn a_line_the_engine_refuses_does_not_end_the_run() {
     let mut live = Live::start(&temp, &network(ECHO), &["--stream", &stream.to_string_lossy()]);
     for (line, why) in [
         ("{ not json", "not JSON"),
+        ("\u{a0}{\"source\": \"src\", \"payload\": 1}", "not JSON"),
         (
             "{\"at\": 5, \"source\": \"src\", \"payload\": 1}",
             "`at` counts from the start of a run",

@@ -595,7 +595,7 @@ pub fn outcome_of(status: &std::process::ExitStatus, data: &[u8], over: bool, st
             stderr: stderr.to_string(),
         };
     }
-    if data.iter().all(|b| matches!(b, b' ' | b'\t' | b'\n' | b'\r')) {
+    if data.iter().all(json::is_space) {
         return L0Out::Quiet;
     }
     match json_of(data) {

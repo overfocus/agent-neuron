@@ -351,7 +351,7 @@ fn shape_body(status: u16, body: &[u8]) -> Option<HttpOut> {
         Ok(t) => t,
         Err(_) => return Some(HttpOut::Err("http: the body is not UTF-8".into())),
     };
-    match json::parse(text.trim()) {
+    match json::parse(text) {
         Ok(v) => Some(HttpOut::Answer(v)),
         Err(_) => Some(HttpOut::Err(format!(
             "http: the server's 2xx body is not one JSON value: {}",

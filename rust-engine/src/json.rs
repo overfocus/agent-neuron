@@ -1,5 +1,6 @@
 // A closed JSON value with parser and writer, standard library only. The parser
-// takes the grammar of RFC 8259 and nothing else.
+// takes the grammar of RFC 8259 and nothing else, within the limits that
+// rust-engine/README.md names.
 //
 // The engine reads network files, fixture files and protocol lines as JSON and
 // writes events as JSON. Amounts in budgets are integers the JSON readers hold
@@ -116,6 +117,16 @@ impl Value {
     }
 }
 
+/// The whitespace JSON allows around a value: these four and no other.
+pub fn is_space(byte: &u8) -> bool {
+    matches!(byte, b' ' | b'\t' | b'\n' | b'\r')
+}
+
+/// A line with nothing on it.
+pub fn is_blank(text: &str) -> bool {
+    text.as_bytes().iter().all(is_space)
+}
+
 pub fn parse(text: &str) -> Result<Value, String> {
     let mut p = Parser {
         bytes: text.as_bytes(),
@@ -137,11 +148,8 @@ struct Parser<'a> {
 
 impl<'a> Parser<'a> {
     fn skip_ws(&mut self) {
-        while self.pos < self.bytes.len() {
-            match self.bytes[self.pos] {
-                b' ' | b'\t' | b'\n' | b'\r' => self.pos += 1,
-                _ => break,
-            }
+        while self.bytes.get(self.pos).is_some_and(is_space) {
+            self.pos += 1;
         }
     }
     fn peek(&self) -> Option<u8> {
@@ -551,6 +559,7 @@ mod tests {
             ("\"\u{7f}é😀\"", "\"\u{7f}é😀\""),
             (r#""Aé\n\t\u0000""#, r#""Aé\n\t\u0000""#),
             (" [ 1 ,\t2\r\n] ", "[1,2]"),
+            (r#""\u00E9\uD83D\ude00""#, "\"é😀\""),
         ] {
             assert_eq!(parse(text).map(|value| super::write(&value)).as_deref(), Ok(as_written), "{text}");
         }

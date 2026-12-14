@@ -174,7 +174,7 @@ pub fn serve() {
             }
         };
         let line = line.trim_end_matches(['\r', '\n']);
-        if line.trim().is_empty() {
+        if json::is_blank(line) {
             continue;
         }
         if let Some(reply) = server.frame(line) {

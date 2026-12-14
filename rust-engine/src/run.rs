@@ -56,8 +56,7 @@ pub fn read_inputs(path: &str) -> Result<Vec<fixture::Input>, String> {
     let text = std::fs::read_to_string(path).map_err(|e| format!("{}: cannot read ({})", path, e))?;
     let mut inputs = Vec::new();
     for (i, line) in text.lines().enumerate() {
-        let line = line.trim();
-        if line.is_empty() {
+        if crate::json::is_blank(line) {
             continue;
         }
         let v = crate::json::parse(line).map_err(|e| format!("{} line {}: not JSON ({})", path, i + 1, e))?;
@@ -235,11 +234,10 @@ fn read_live_inputs(post: crate::host::Post) {
     };
     for (i, line) in std::io::stdin().lock().lines().enumerate() {
         let Ok(line) = line else { break };
-        let line = line.trim();
-        if line.is_empty() {
+        if crate::json::is_blank(&line) {
             continue;
         }
-        let input = match crate::json::parse(line)
+        let input = match crate::json::parse(&line)
             .map_err(|e| format!("not JSON ({})", e))
             .and_then(live_input_of)
         {

@@ -165,7 +165,7 @@ Rules you will hit:
 
 ## 2. The network file (normative)
 
-In every place this document says JSON, it means the grammar of RFC 8259. An engine MUST NOT put
+**JSON**, here and in every other section, is the grammar of RFC 8259. An engine MUST NOT put
 malformed JSON right as it reads it: `01`, `1.` and a raw tab or line break inside a string are not JSON.
 
 One UTF-8 JSON object. The schema ([spec/network.schema.json](../spec/network.schema.json))

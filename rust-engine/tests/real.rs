@@ -908,6 +908,10 @@ fn malformed_json_is_refused_and_not_put_right() {
         );
         assert!(has(&stderr(&out), "line 1: not JSON"), "{payload}: {}", stderr(&out));
     }
+    let spaced = temp.write("spaced.jsonl", "\u{a0}{\"at\": 0, \"source\": \"src\", \"payload\": 1}\u{c}\n");
+    let out = run_cli(&temp, &cat(""), &spaced, &[]);
+    assert_eq!((out.status.code(), stdout(&out).as_str()), (Some(1), ""), "{}", stderr(&out));
+    assert!(has(&stderr(&out), "line 1: not JSON"), "{}", stderr(&out));
     for printed in ["01", "1.", r#"\"a\\tb\""#, r#"\"a\\nb\""#] {
         let run = format!(r#"["/usr/bin/printf", "{printed}"]"#);
         let net = temp.write("network.json", &network("", &[("a", "\"run\"", &run, "")]));
