@@ -153,12 +153,14 @@ fn wait_stopped(child: &mut Child, gid: i32, status: &mut Option<ExitStatus>, gr
     let deadline = Instant::now() + grace;
     loop {
         if status.is_none() {
-            *status = child.try_wait()?;
-            if status.is_some() {
+            let reaped = child.try_wait();
+            // An error: it is not there to be reaped any more.
+            if !matches!(reaped, Ok(None)) {
                 host::leader_reaped(gid);
             }
+            *status = reaped?;
         }
-        if status.is_some() && !host::group_is_ours(gid) {
+        if status.is_some() && !host::group_alive(gid) {
             return Ok(true);
         }
         if Instant::now() >= deadline {
@@ -176,13 +178,13 @@ fn stop_helper(child: &mut Child, gid: i32, name: &str, dir: &Path, first: Durat
     if matches!(wait_stopped(child, gid, &mut status, first), Ok(true)) {
         return Ok(status.expect("a stopped helper has a status"));
     }
-    if host::group_is_ours(gid) {
+    if host::group_alive(gid) {
         host::term_group(gid);
     }
     if matches!(wait_stopped(child, gid, &mut status, HELPER_GRACE), Ok(true)) {
         return Ok(status.expect("a stopped helper has a status"));
     }
-    if host::group_is_ours(gid) {
+    if host::group_alive(gid) {
         host::kill_group(gid);
     }
     match wait_stopped(child, gid, &mut status, HELPER_GRACE) {
@@ -294,8 +296,29 @@ mod tests {
         helper.wait().expect("the helper is reaped");
         assert!(host::group_alive(gid), "it left something");
         let stopped = stop_helper(&mut helper, gid, "the mounter", Path::new("m"), Duration::ZERO);
-        let left = host::group_alive(gid);
+        let left = host::has_member(gid);
         host::kill_group(gid);
         assert!(stopped.is_ok() && !left, "{stopped:?}, left: {left}");
+        let unlisted = (0..100).any(|_| {
+            host::sleep_ms(10);
+            !host::group_is_listed(gid)
+        });
+        assert!(unlisted, "its id is still on the list");
+    }
+
+    /// A mounter that ends early leaves the list of the engine's groups as it
+    /// is reaped, so that nothing signals its id while the rest comes down.
+    #[test]
+    fn a_mounter_that_ended_early_is_off_the_list() {
+        let mut command = Command::new("/bin/sh");
+        let child = host::spawn_group(command.args(["-c", "exit 1"])).expect("the mounter starts");
+        let gid = child.id() as i32;
+        let mut mount = Mount {
+            dir: PathBuf::from("/nowhere/mount"),
+            child,
+        };
+        assert!(host::group_is_listed(gid));
+        assert!(wait_ready(&mut mount).is_err());
+        assert!(!host::group_is_listed(gid));
     }
 }

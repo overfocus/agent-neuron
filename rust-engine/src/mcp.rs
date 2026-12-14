@@ -847,9 +847,8 @@ impl Server {
             Err(why) => return (fail_body(&why), true),
         };
         let n = self.shared.next_trace.fetch_add(1, Ordering::SeqCst);
-        let mut eng = route_engine(&spec);
         let trace_out = self.shared.temp.as_ref().map(|temp| temp.join(format!("trace-sync-{n}.json")));
-        let executed = run_route(&spec, None, &mut eng, trace_out);
+        let executed = caught(|| run_route(&spec, None, trace_out));
         if let Some(path) = executed.trace_path.clone() {
             let mut syncs = self.shared.sync_traces.lock().unwrap_or_else(|e| e.into_inner());
             syncs.insert(format!("trace://sync/{n}"), path);
@@ -1495,11 +1494,23 @@ fn route_engine(spec: &RunSpec) -> Engine {
     eng
 }
 
+/// A run that panics (a harness failure, or a bug) is that run's failure and not
+/// the server's: the engine ended its programs as it was dropped, and the
+/// caller reads that the run failed.
+fn caught(run: impl FnOnce() -> Executed) -> Executed {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).unwrap_or_else(|_| Executed {
+        result: refused_body("the engine's run ended in a harness failure; its note is on the server's stderr".to_string()),
+        trace_path: None,
+        is_error: true,
+    })
+}
+
 /// One run through the engine's real route — the shape of run.rs's
 /// `run_with_stream`, with the MCP route's difference (no desk, a hard
-/// deadline) carried in `eng`. The result is a body in the run result's own
+/// deadline) set in its engine. The result is a body in the run result's own
 /// shape, plus the trace path when `keep_trace` kept one.
-fn run_route(spec: &RunSpec, live: Option<Live>, eng: &mut Engine, trace_out: Option<PathBuf>) -> Executed {
+fn run_route(spec: &RunSpec, live: Option<Live>, trace_out: Option<PathBuf>) -> Executed {
+    let mut eng = route_engine(spec);
     if let Some(l) = live {
         let core = l.core.clone();
         let notice = l.notice.clone();
@@ -1643,20 +1654,7 @@ fn job_body(spec: RunSpec, id: String, live: Live, core: Arc<Mutex<JobCore>>, en
     let _ = live.notice.send(Notice { job: n, terminal: false });
     let terminal = live.notice.clone();
     let trace_out = temp.map(|temp| temp.join(format!("trace-{id}.json")));
-    let mut eng = route_engine(&spec);
-    // A harness failure (a call the engine cannot match, say) unwinds the
-    // engine: caught here — its processes stopped, its desk closed — and the
-    // job reports the failure instead of the server's thread ending in
-    // silence.
-    let executed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run_route(&spec, Some(live), &mut eng, trace_out)))
-        .unwrap_or_else(|_| {
-            eng.kill_leftovers();
-            Executed {
-                result: refused_body("the engine's run ended in a harness failure; its note is on the server's stderr".to_string()),
-                trace_path: None,
-                is_error: true,
-            }
-        });
+    let executed = caught(|| run_route(&spec, Some(live), trace_out));
     let said = executed.result.get("status").and_then(|s| s.as_str()).unwrap_or("?").to_string();
     if let Ok(mut c) = core.lock() {
         c.final_result = Some(executed.result.clone());
@@ -1764,6 +1762,15 @@ mod probe {
         assert!(why.starts_with("/no/such/file.json: cannot read"), "{why}");
         assert_eq!(trace::VERSION, 1);
         assert_eq!(trace::FORMAT, "agent-neuron-trace");
+    }
+
+    /// The server goes on, and says that the run failed (#85).
+    #[test]
+    fn a_run_that_panics_is_the_tools_error() {
+        let executed = caught(|| panic!("expected by this test"));
+        assert!(executed.is_error && executed.trace_path.is_none());
+        let body = json::write(&executed.result);
+        assert!(body.contains("ended in a harness failure"), "{body}");
     }
 
     #[test]

@@ -279,11 +279,11 @@ pub fn watch_the_far_end(sock: &std::net::TcpStream) {
     }
 }
 
-/// Does the process group still have a member? A probe with signal 0 (POSIX).
+/// Does the process group have a member, whoever started it? A probe with signal 0 (POSIX).
 /// A leader the engine has not reaped yet still counts, and a leftover zombie
 /// grandchild can hold the answer true for a moment; both are honest readings
 /// of "a live member" for an engine whose monitors reap what they see.
-pub fn group_alive(gid: i32) -> bool {
+pub fn has_member(gid: i32) -> bool {
     gid > 0 && unsafe { kill(-gid, 0) == 0 }
 }
 
@@ -390,9 +390,9 @@ fn unregister_group(gid: i32) {
 /// left of it. Its id cannot be given to another process while it has a
 /// member, so it is watched closely and dropped soon after the last one went.
 pub fn leader_reaped(gid: i32) {
-    if group_is_ours(gid) {
+    if group_alive(gid) {
         let watch = thread::Builder::new().name("group-watch".into()).spawn(move || {
-            while group_alive(gid) {
+            while has_member(gid) {
                 sleep_ms(20);
             }
             unregister_group(gid);
@@ -404,10 +404,17 @@ pub fn leader_reaped(gid: i32) {
     unregister_group(gid);
 }
 
-/// Is this still the group the engine started? A group that ended has left the
-/// list, whoever has its id by now.
-pub fn group_is_ours(gid: i32) -> bool {
-    GROUPS.lock().live.contains(&gid) && group_alive(gid)
+/// Is the group on the list, for the tests of who takes it off?
+#[cfg(test)]
+pub fn group_is_listed(gid: i32) -> bool {
+    GROUPS.lock().live.contains(&gid)
+}
+
+/// Does a group the engine started still have a member? A group that ended has
+/// left the list, whoever has its id by now: that one is not the engine's to
+/// wait for or to signal.
+pub fn group_alive(gid: i32) -> bool {
+    GROUPS.lock().live.contains(&gid) && has_member(gid)
 }
 
 /// Every live group the process still knows of, killed at once: the MCP

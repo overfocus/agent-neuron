@@ -1617,7 +1617,7 @@ impl Engine {
     /// keeps its id here, which may be a stranger's by now: asked just before
     /// the groups are signalled.
     fn l0_groups(&self) -> Vec<i32> {
-        self.l0s.iter().filter_map(|p| p.gid).filter(|g| host::group_is_ours(*g)).collect()
+        self.l0s.iter().filter_map(|p| p.gid).filter(|g| host::group_alive(*g)).collect()
     }
 
     /// The end of a real run (SPEC 3.2's shutdown, Appendix C): stdin closed
@@ -1811,6 +1811,17 @@ impl Engine {
             host::Ev::Nudge => {}
         }
         true
+    }
+}
+
+/// A panic in the middle of a run unwinds past the run's own end; its programs
+/// end all the same, before whoever catches the panic goes on.
+impl Drop for Engine {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            // A second panic here would end the process on the spot.
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.kill_leftovers()));
+        }
     }
 }
 
@@ -3537,7 +3548,7 @@ impl Engine {
             // The call ended by itself, and what its program left in the group
             // does not outlive it (decision 0001). Nothing is reported: the
             // notes are for a call the engine ended (6.3).
-            if let Some(gid) = gid.filter(|g| host::group_is_ours(*g)) {
+            if let Some(gid) = gid.filter(|g| host::group_alive(*g)) {
                 host::kill_group(gid);
             }
             self.finish_check(None);
@@ -6322,6 +6333,23 @@ mod ties {
     #[test]
     fn the_end_of_a_run_leaves_a_reused_id_alone() {
         Calls::a_stranger_survives("stranger-end", Engine::end_run_quietly);
+    }
+
+    /// A panic in the middle of a run ends the run's programs, whoever catches
+    /// it (#85).
+    #[test]
+    fn a_panic_ends_the_programs_of_the_run() {
+        let mut calls = Calls::new("panic", 9_000);
+        let mut eng = std::mem::replace(&mut calls.eng, Engine::new_real(Vec::new(), 10_000));
+        let gids = [0, 1].map(|l0| eng.l0s[l0].gid.expect("a group"));
+        let alive = gids.map(host::group_alive);
+        let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+            eng.harness_failure("expected by this test".into());
+        }));
+        let left = gids.map(host::group_alive);
+        gids.into_iter().for_each(host::kill_group);
+        assert!(run.is_err());
+        assert_eq!((alive, left), ([true, true], [false, false]));
     }
 
     #[test]
