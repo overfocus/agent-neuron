@@ -1,5 +1,5 @@
 import json, os, subprocess, sys, threading, time
-# Level 1: `serve_leaves.py <pids> <life ms>` leaves a child behind that
+# Level 1 or 0: `serve_leaves.py <pids> <life ms>` leaves a child behind that
 # ignores SIGTERM, writes the child's pid to the file <pids>, and exits that
 # long after its `ready`. Only the SIGKILL of its group ends the child.
 child = subprocess.Popen(

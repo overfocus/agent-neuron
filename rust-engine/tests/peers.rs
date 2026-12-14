@@ -2216,6 +2216,43 @@ fn a_serve_is_back_when_its_flapping_link_is() {
     assert!(live.answers_again(), "{:?}", live.events());
 }
 
+/// What a program on a peer left behind does not outlive its call there either.
+#[test]
+fn a_level_0_child_does_not_outlive_its_call_on_a_peer() {
+    let temp = Temp::new("peer-leftover");
+    let port = free_port();
+    let _peer = start_worker(port, TOKEN, "b", &[], &[]);
+    let pids = temp.path("pids");
+    let net = temp.write(
+        "net.json",
+        &format!(
+            r#"{{"version": 0, "name": "left", "neurons": [{{"id": "src", "source": true}}, {{"id": "s", "run": ["python3", "{}", "{}", "0"]}}], "links": [{{"from": "src", "to": "s"}}]}}"#,
+            progs("serve_leaves.py"),
+            pids.display()
+        ),
+    );
+    let inputs = temp.write("inputs.jsonl", "{\"at\": 0, \"source\": \"src\", \"payload\": 1}\n");
+    let peers = temp.write("peers.json", &peers_text(port, TOKEN, "{\"s\": \"b\"}"));
+    let trace = temp.path("trace.json");
+    let out = run(&temp, &net, &inputs, &trace, &["--peers", peers.to_str().expect("a path")], &[]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let text = std::fs::read_to_string(&trace).expect("the trace");
+    assert!(text.contains("\"answer\""), "{text}");
+    let pid = std::fs::read_to_string(&pids).expect("the pids").trim().to_string();
+    let kill = |what: &str| {
+        let status = Command::new("/bin/kill").args([what, &pid]).stderr(Stdio::null()).status();
+        status.expect("kill runs").success()
+    };
+    let gone = (0..100).any(|_| {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        !kill("-0")
+    });
+    if !gone {
+        kill("-KILL");
+    }
+    assert!(gone, "the child outlived its call on the peer");
+}
+
 /// Unused today, kept for the next test that needs a live write: the same
 /// helper the desk and http suites use.
 #[allow(dead_code)]
