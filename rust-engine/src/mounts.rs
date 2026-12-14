@@ -7,7 +7,6 @@
 // mounter it is given and waits for the directory to fill. A host without one
 // gets a clear refusal before anything runs.
 
-use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
@@ -80,15 +79,15 @@ pub fn start(uris: &[String], mounter: &Path, root: Option<&Path>) -> Result<Vec
         if let Err(e) = std::fs::create_dir(&dir) {
             return start_failed(mounts, format!("the mount directory {} could not be created ({e})", dir.display()));
         }
-        let spawned = Command::new(mounter)
-            .arg("mount")
-            .arg(&dir)
-            .arg(uri)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::inherit())
-            .process_group(0)
-            .spawn();
+        let spawned = host::spawn_group(
+            Command::new(mounter)
+                .arg("mount")
+                .arg(&dir)
+                .arg(uri)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::inherit()),
+        );
         let child = match spawned {
             Ok(child) => child,
             Err(e) => {
@@ -102,7 +101,6 @@ pub fn start(uris: &[String], mounter: &Path, root: Option<&Path>) -> Result<Vec
                 return start_failed(mounts, why);
             }
         };
-        host::register_group(child.id() as i32);
         let mut mount = Mount { dir, child };
         if let Err(why) = wait_ready(&mut mount) {
             mounts.push(mount);
@@ -204,18 +202,17 @@ pub fn teardown(mounts: Vec<Mount>) -> Result<(), String> {
         // A real FUSE mount must be unmounted before its daemon dies, or the
         // kernel keeps the mount point busy and the daemon lingers. The
         // unmount helper gets a group of its own so its children are bounded too.
-        let spawned = Command::new("fusermount3")
-            .args(["-u", "--"])
-            .arg(&mount.dir)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .process_group(0)
-            .spawn();
+        let spawned = host::spawn_group(
+            Command::new("fusermount3")
+                .args(["-u", "--"])
+                .arg(&mount.dir)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null()),
+        );
         match spawned {
             Ok(mut unmount) => {
                 let gid = unmount.id() as i32;
-                host::register_group(gid);
                 let stopped = stop_helper(&mut unmount, gid, "fusermount3", &mount.dir, HELPER_GRACE);
                 host::unregister_group(gid);
                 match stopped {
