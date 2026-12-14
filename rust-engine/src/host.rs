@@ -279,23 +279,32 @@ pub fn watch_the_far_end(sock: &std::net::TcpStream) {
     }
 }
 
-/// Does the process group still have a member? A probe with signal 0 (POSIX).
+/// Does the process group have a member, whoever started it? A probe with signal 0 (POSIX).
 /// A leader the engine has not reaped yet still counts, and a leftover zombie
 /// grandchild can hold the answer true for a moment; both are honest readings
 /// of "a live member" for an engine whose monitors reap what they see.
-pub fn group_alive(gid: i32) -> bool {
+pub fn has_member(gid: i32) -> bool {
     gid > 0 && unsafe { kill(-gid, 0) == 0 }
 }
 
+/// SIGTERM to a group of the engine's. One that ended is left alone: its id may
+/// be another program's by now.
 pub fn term_group(gid: i32) {
-    if gid > 0 {
-        unsafe { kill(-gid, SIGTERM) };
+    if group_alive(gid) {
+        signal_group(gid, SIGTERM);
     }
 }
 
+/// SIGKILL to a group of the engine's, by the same rule.
 pub fn kill_group(gid: i32) {
+    if group_alive(gid) {
+        signal_group(gid, SIGKILL);
+    }
+}
+
+fn signal_group(gid: i32, sig: i32) {
     if gid > 0 {
-        unsafe { kill(-gid, SIGKILL) };
+        unsafe { kill(-gid, sig) };
     }
 }
 
@@ -366,7 +375,7 @@ impl Groups {
                 (started.live.clone(), started.starting)
             };
             for gid in live {
-                kill_group(gid);
+                signal_group(gid, SIGKILL);
             }
             if starting == 0 || clock_ms() >= deadline {
                 return;
@@ -390,24 +399,31 @@ fn unregister_group(gid: i32) {
 /// left of it. Its id cannot be given to another process while it has a
 /// member, so it is watched closely and dropped soon after the last one went.
 pub fn leader_reaped(gid: i32) {
-    if group_is_ours(gid) {
-        let watch = thread::Builder::new().name("group-watch".into()).spawn(move || {
-            while group_alive(gid) {
+    if group_alive(gid) {
+        // Should the thread not start, the group stays listed: better a stale
+        // id than members that nothing would end.
+        let _ = thread::Builder::new().name("group-watch".into()).spawn(move || {
+            while has_member(gid) {
                 sleep_ms(20);
             }
             unregister_group(gid);
         });
-        if watch.is_ok() {
-            return;
-        }
+        return;
     }
     unregister_group(gid);
 }
 
-/// Is this still the group the engine started? A group that ended has left the
-/// list, whoever has its id by now.
-pub fn group_is_ours(gid: i32) -> bool {
-    GROUPS.lock().live.contains(&gid) && group_alive(gid)
+/// Is the group on the list, for the tests of who takes it off?
+#[cfg(test)]
+pub fn group_is_listed(gid: i32) -> bool {
+    GROUPS.lock().live.contains(&gid)
+}
+
+/// Does a group the engine started still have a member? A group that ended has
+/// left the list, whoever has its id by now: that one is not the engine's to
+/// wait for or to signal.
+pub fn group_alive(gid: i32) -> bool {
+    GROUPS.lock().live.contains(&gid) && has_member(gid)
 }
 
 /// Every live group the process still knows of, killed at once: the MCP
@@ -1279,6 +1295,23 @@ mod probe {
             assert_eq!(ok, 0, "option {name:#x}: {}", std::io::Error::last_os_error());
             // A flag reads back as any value but 0.
             assert!(got == want || (want == 1 && got != 0), "option {name:#x}: {got}, not {want}");
+        }
+    }
+
+    /// A program that ended leaves the list of groups, at either level, and its
+    /// id is never signalled again.
+    #[test]
+    fn a_program_that_ended_is_off_the_list() {
+        let cmd: Vec<String> = ["/bin/sh", "-c", "exit 0"].map(String::from).to_vec();
+        let mut h = Host::new();
+        let l0 = h.l0_begin(0, &cmd, None, &[], &[], b"1").expect("it starts");
+        let l1 = h.l1_begin(0, 1, "{}", &cmd, None, &[], &[]).expect("it starts");
+        for gid in [l0, l1] {
+            let off = (0..300).any(|_| {
+                sleep_ms(10);
+                !group_is_listed(gid)
+            });
+            assert!(off, "{gid} is still listed");
         }
     }
 

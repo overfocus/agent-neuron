@@ -126,8 +126,9 @@ of my own, written into a scratch directory outside the repository.
   self-pipe, kills every registered group and ends the engine; a SIGHUP that
   was ignored at the start, as under `nohup`, stays ignored. A group stays
   registered until its last member is gone, and only a registered group is
-  signalled once its leader was reaped, at the end of a run and as a mount
-  comes down: its id may be another program's by then. A program being started
+  waited for or signalled: the id of one that ended may be another program's
+  by now. A panic in the middle of a run ends the run's programs as well; the
+  MCP server answers it as that run's error and goes on. A program being started
   as the engine ends is waited for, up to 2 s, and killed too (one that takes
   longer may be left). What a level 0 program left in its group is killed as
   its call ends, here and on a peer, without a note; a child that should
@@ -138,7 +139,7 @@ of my own, written into a scratch directory outside the repository.
 ```sh
 cargo fmt --check                                   # max_width 140 (rustfmt.toml)
 cargo clippy --all-targets -- -D warnings           # zero
-cargo test                                          # 329: unit 32, args 4, check 24, composed_identity 7, confine 24, desk 17, http 18, live 14, mcp 32, mcp_http 8, mounts 16, peers 58, real 62, result 5, settings 7, version 1
+cargo test                                          # 333: unit 36, args 4, check 24, composed_identity 7, confine 24, desk 17, http 18, live 14, mcp 32, mcp_http 8, mounts 16, peers 58, real 62, result 5, settings 7, version 1
 cargo run --manifest-path rust-engine/Cargo.toml -- conform spec/fixtures   # 365, 0, 0
 cargo run --manifest-path rust-engine/Cargo.toml -- conform spec/probes     # 10, 0, 0
 target/debug/neuron-engine run spec/examples/alerts.network.json --inputs spec/examples/alerts.inputs.jsonl --trace alert.json

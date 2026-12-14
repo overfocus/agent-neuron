@@ -1683,7 +1683,7 @@ fn execute_program(call: &Value, name: &str, cancels: &Mutex<HashSet<i64>>, dead
     };
     // The call is over, and what its program left in the group ends with it
     // (decision 0001), as does a program whose output was too long (6.3).
-    if let Some(gid) = host.l0_gid(0).filter(|g| host::group_is_ours(*g)) {
+    if let Some(gid) = host.l0_gid(0) {
         host::kill_group(gid);
     }
     reply(outcome_json(&out), true)
