@@ -38,11 +38,16 @@ impl Temp {
     fn path(&self, name: &str) -> String {
         self.dir.join(name).to_string_lossy().to_string()
     }
+    /// A stand-in, started once before any limit runs: macOS checks a new
+    /// executable as it first starts, which can take seconds on a busy machine
+    /// (#87). Each stand-in ends at once when it is given no arguments.
     fn executable(&self, name: &str, contents: &str) -> String {
         let path = self.write(name, contents);
         let mut perms = std::fs::metadata(&path).expect("metadata").permissions();
         perms.set_mode(0o755);
         std::fs::set_permissions(&path, perms).expect("chmod");
+        let first = Command::new(&path).status().expect("the stand-in starts");
+        assert!(first.success(), "{name} without arguments: {first}");
         path
     }
 }
@@ -60,6 +65,7 @@ fn engine() -> &'static str {
 /// A stand-in for mcpfs-fusefs: `mount <dir> <uri>` creates `<dir>/tools/hello`
 /// and waits to be killed. Executable, because the engine starts it.
 const FAKE_MOUNTER: &str = r#"#!/bin/sh
+[ "$#" = 0 ] && exit 0
 dir="$2"
 printf '%s\n' "$$" > "$dir.mounter-pid"
 if [ "$3" = "demo://record" ]; then
@@ -91,6 +97,7 @@ while :; do sleep 1; done
 "#;
 
 const FAKE_UNMOUNT: &str = r#"#!/bin/sh
+[ "$#" = 0 ] && exit 0
 printf '%s\n' "$$" > "$3.unmount-pid"
 if [ "$FAKE_UNMOUNT" = "hang" ]; then
   trap '' TERM INT
