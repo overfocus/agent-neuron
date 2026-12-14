@@ -20,7 +20,7 @@
 use crate::json;
 use std::collections::HashMap;
 use std::io::{Read, Write};
-use std::os::unix::process::{CommandExt, ExitStatusExt};
+use std::os::unix::process::{CommandExt as _, ExitStatusExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
@@ -297,18 +297,89 @@ pub fn kill_group(gid: i32) {
 
 // -- The live-group registry: the CLI kills everything on SIGINT/SIGTERM -----
 
-static LIVE: Mutex<Vec<i32>> = Mutex::new(Vec::new());
+/// The process groups the engine started that still have a member. A program is
+/// started through it, so that none can slip past the end of the engine between
+/// its start and its place on the list.
+struct Groups(Mutex<Started>);
 
-pub fn register_group(gid: i32) {
-    if let Ok(mut list) = LIVE.lock() {
-        list.push(gid);
+struct Started {
+    live: Vec<i32>,
+    /// Programs being started: not on the list yet.
+    starting: usize,
+    /// The engine is ending: nothing is started any more.
+    ending: bool,
+}
+
+/// How long the end of the engine waits for a start under way: one can hang, on
+/// a dead mount say, and a signal must end the engine all the same.
+const STARTING_MS: u64 = 2000;
+
+static GROUPS: Groups = Groups::new();
+
+impl Groups {
+    const fn new() -> Groups {
+        Groups(Mutex::new(Started {
+            live: Vec::new(),
+            starting: 0,
+            ending: false,
+        }))
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Started> {
+        self.0.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// Start a program that leads a group of its own, and list the group. The
+    /// lock is not held meanwhile. Once the engine is ending this does not
+    /// return: the process is about to exit, and its run has no one to tell.
+    fn start(&self, spawn: impl FnOnce() -> std::io::Result<std::process::Child>) -> std::io::Result<std::process::Child> {
+        loop {
+            let mut started = self.lock();
+            if !started.ending {
+                started.starting += 1;
+                break;
+            }
+            drop(started);
+            sleep_ms(1000);
+        }
+        let child = spawn();
+        let mut started = self.lock();
+        started.starting -= 1;
+        if let Ok(child) = &child {
+            started.live.push(child.id() as i32);
+        }
+        child
+    }
+
+    /// Kill every group, and what was being started as well. For the end of
+    /// the process: nothing starts after it.
+    fn end(&self) {
+        let deadline = clock_ms() + STARTING_MS;
+        loop {
+            let (live, starting) = {
+                let mut started = self.lock();
+                started.ending = true;
+                (started.live.clone(), started.starting)
+            };
+            for gid in live {
+                kill_group(gid);
+            }
+            if starting == 0 || clock_ms() >= deadline {
+                return;
+            }
+            sleep_ms(5);
+        }
     }
 }
 
+/// Start a program in a process group of its own, which the end of the engine
+/// kills with the others.
+pub fn spawn_group(c: &mut std::process::Command) -> std::io::Result<std::process::Child> {
+    GROUPS.start(|| c.process_group(0).spawn())
+}
+
 pub fn unregister_group(gid: i32) {
-    if let Ok(mut list) = LIVE.lock() {
-        list.retain(|g| *g != gid);
-    }
+    GROUPS.lock().live.retain(|g| *g != gid);
 }
 
 /// The leader of a group was reaped: the group leaves the list once nobody is
@@ -329,14 +400,10 @@ fn leader_reaped(gid: i32) {
     unregister_group(gid);
 }
 
-fn registered_groups() -> Vec<i32> {
-    LIVE.lock().map(|l| l.clone()).unwrap_or_default()
-}
-
 /// Is this still the group the engine started? A group that ended has left the
 /// list, whoever has its id by now.
 pub fn group_is_ours(gid: i32) -> bool {
-    registered_groups().contains(&gid) && group_alive(gid)
+    GROUPS.lock().live.contains(&gid) && group_alive(gid)
 }
 
 /// Every live group the process still knows of, killed at once: the MCP
@@ -345,9 +412,7 @@ pub fn group_is_ours(gid: i32) -> bool {
 /// waiting — there is none after the exit). A group already reaped is a
 /// no-op, the way `kill_group` reads dead ids.
 pub fn kill_live_groups() {
-    for gid in registered_groups() {
-        kill_group(gid);
-    }
+    GROUPS.end();
 }
 
 // -- The self-pipe signal teardown (the CLI's SIGINT/SIGTERM, decision 0001) --
@@ -381,9 +446,7 @@ pub fn install_signal_teardown() {
             if n < 1 {
                 return;
             }
-            for gid in registered_groups() {
-                kill_group(gid);
-            }
+            GROUPS.end();
             std::process::exit(130);
         })
         .ok();
@@ -479,8 +542,7 @@ fn spawn(cmd: &[String], cwd: Option<&Path>, env_names: &[String], settings: &[(
     c.stdin(std::process::Stdio::piped());
     c.stdout(std::process::Stdio::piped());
     c.stderr(std::process::Stdio::piped());
-    c.process_group(0);
-    c.spawn()
+    spawn_group(&mut c)
 }
 
 /// The level 0 outcome of a status, the stdout bytes and an over-long mark:
@@ -727,7 +789,6 @@ impl Host {
     ) -> Result<i32, String> {
         let mut child = spawn(cmd, cwd, env_names, settings).map_err(|e| e.to_string())?;
         let gid = child.id() as i32;
-        register_group(gid);
         self.l0s.insert(l0, gid);
         let stdin = child.stdin.take().expect("piped stdin");
         let input = input.to_vec();
@@ -873,7 +934,6 @@ impl Host {
     ) -> Result<i32, String> {
         let mut child = spawn(cmd, cwd, env_names, settings).map_err(|e| e.to_string())?;
         let gid = child.id() as i32;
-        register_group(gid);
         let stdin = child.stdin.take().expect("piped stdin");
         let stdout = child.stdout.take().expect("piped stdout");
         let stderrf = child.stderr.take().expect("piped stderr");
@@ -1128,6 +1188,65 @@ impl Host {
 #[cfg(test)]
 mod probe {
     use super::*;
+
+    /// A program whose start is under way as the engine ends is killed too, and
+    /// none is started after that (#66). The list is the test's own, or the
+    /// other tests' programs would end with it.
+    #[test]
+    fn the_end_of_the_engine_waits_for_a_start_under_way() {
+        let groups: &'static Groups = Box::leak(Box::new(Groups::new()));
+        let sleep = || std::process::Command::new("/bin/sleep").arg("30").process_group(0).spawn();
+        let (spawned, is_spawned) = std::sync::mpsc::channel();
+        let starter = thread::spawn(move || {
+            groups.start(|| {
+                let child = sleep();
+                // Started, and not on the list yet: the engine ends here.
+                spawned.send(()).expect("the test waits");
+                sleep_ms(300);
+                child
+            })
+        });
+        is_spawned.recv().expect("a start");
+        groups.end();
+        let mut child = starter.join().expect("the starter").expect("sleep starts");
+        let gid = child.id() as i32;
+        let listed = groups.lock().live.contains(&gid);
+        let killed = (0..100).any(|_| {
+            sleep_ms(10);
+            matches!(child.try_wait(), Ok(Some(_)))
+        });
+        let _ = child.kill();
+        let _ = child.wait();
+        assert!(listed && killed, "listed {listed}, killed {killed}");
+
+        let (asked, later) = std::sync::mpsc::channel();
+        thread::spawn(move || {
+            groups.start(|| {
+                let _ = asked.send(());
+                Err(std::io::Error::other("the test starts nothing more"))
+            })
+        });
+        assert!(later.recv_timeout(Duration::from_millis(200)).is_err(), "a start after the end");
+    }
+
+    /// A start that hangs does not hold up the end of the engine for good.
+    #[test]
+    fn the_end_of_the_engine_does_not_wait_for_ever() {
+        let groups: &'static Groups = Box::leak(Box::new(Groups::new()));
+        let (spawned, is_spawned) = std::sync::mpsc::channel();
+        thread::spawn(move || {
+            groups.start(|| {
+                spawned.send(()).expect("the test waits");
+                sleep_ms(60_000);
+                Err(std::io::Error::other("never"))
+            })
+        });
+        is_spawned.recv().expect("a start");
+        let before = clock_ms();
+        groups.end();
+        let took = clock_ms() - before;
+        assert!((STARTING_MS..STARTING_MS + 1500).contains(&took), "{took} ms");
+    }
 
     /// Every option of `watch_the_far_end` is one this system takes, and reads
     /// back as it was set. (What the system then does with a far end that

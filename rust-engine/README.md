@@ -124,7 +124,8 @@ of my own, written into a scratch directory outside the repository.
   the `term`/`kill` notes of 6.3; the notes of a cancelled level 0 call land
   at its timeout; the engine tears itself (SIGINT/SIGTERM to the CLI) down
   through a self-pipe that kills every registered group, and a group stays
-  registered until its last member is gone. What a level 0 program left in its
+  registered until its last member is gone; a program being started at that
+  moment is waited for, up to 2 s, and killed too. What a level 0 program left in its
   group is killed as its call ends, here and on a peer, without a note; a child
   that should outlive the call has to leave the group (`setsid`).
 
@@ -133,7 +134,7 @@ of my own, written into a scratch directory outside the repository.
 ```sh
 cargo fmt --check                                   # max_width 140 (rustfmt.toml)
 cargo clippy --all-targets -- -D warnings           # zero
-cargo test                                          # 323: unit 28, args 4, check 24, composed_identity 7, confine 24, desk 17, http 18, live 12, mcp 32, mcp_http 8, mounts 16, peers 58, real 62, result 5, settings 7, version 1
+cargo test                                          # 325: unit 30, args 4, check 24, composed_identity 7, confine 24, desk 17, http 18, live 12, mcp 32, mcp_http 8, mounts 16, peers 58, real 62, result 5, settings 7, version 1
 cargo run --manifest-path rust-engine/Cargo.toml -- conform spec/fixtures   # 365, 0, 0
 cargo run --manifest-path rust-engine/Cargo.toml -- conform spec/probes     # 10, 0, 0
 target/debug/neuron-engine run spec/examples/alerts.network.json --inputs spec/examples/alerts.inputs.jsonl --trace alert.json
