@@ -121,6 +121,7 @@ fn wait_ready(mount: &mut Mount) -> Result<(), String> {
             return Ok(());
         }
         if let Ok(Some(status)) = mount.child.try_wait() {
+            host::leader_reaped(mount.child.id() as i32);
             return Err(format!(
                 "the mount of {} ended before it was ready ({status}); the server did not answer",
                 mount.dir.display()
@@ -146,14 +147,18 @@ fn start_failed(mounts: Vec<Mount>, why: String) -> Result<Vec<Mount>, String> {
 
 /// Wait until the direct child is reaped and its whole process group is gone.
 /// A leader can exit while leaving a helper behind, so either fact alone is not
-/// enough to call teardown complete.
+/// enough to call teardown complete. Once both hold, the group's id may be
+/// given to anyone: the host's list says whether it is still the engine's.
 fn wait_stopped(child: &mut Child, gid: i32, status: &mut Option<ExitStatus>, grace: Duration) -> std::io::Result<bool> {
     let deadline = Instant::now() + grace;
     loop {
         if status.is_none() {
             *status = child.try_wait()?;
+            if status.is_some() {
+                host::leader_reaped(gid);
+            }
         }
-        if status.is_some() && !host::group_alive(gid) {
+        if status.is_some() && !host::group_is_ours(gid) {
             return Ok(true);
         }
         if Instant::now() >= deadline {
@@ -171,11 +176,15 @@ fn stop_helper(child: &mut Child, gid: i32, name: &str, dir: &Path, first: Durat
     if matches!(wait_stopped(child, gid, &mut status, first), Ok(true)) {
         return Ok(status.expect("a stopped helper has a status"));
     }
-    host::term_group(gid);
+    if host::group_is_ours(gid) {
+        host::term_group(gid);
+    }
     if matches!(wait_stopped(child, gid, &mut status, HELPER_GRACE), Ok(true)) {
         return Ok(status.expect("a stopped helper has a status"));
     }
-    host::kill_group(gid);
+    if host::group_is_ours(gid) {
+        host::kill_group(gid);
+    }
     match wait_stopped(child, gid, &mut status, HELPER_GRACE) {
         Ok(true) => Ok(status.expect("a stopped helper has a status")),
         Ok(false) => Err(format!(
@@ -214,7 +223,6 @@ pub fn teardown(mounts: Vec<Mount>) -> Result<(), String> {
             Ok(mut unmount) => {
                 let gid = unmount.id() as i32;
                 let stopped = stop_helper(&mut unmount, gid, "fusermount3", &mount.dir, HELPER_GRACE);
-                host::unregister_group(gid);
                 match stopped {
                     Ok(status) if status.success() => {}
                     Ok(status) => failures.push(format!(
@@ -235,7 +243,6 @@ pub fn teardown(mounts: Vec<Mount>) -> Result<(), String> {
         if let Err(why) = stop_helper(&mut mount.child, mounter_gid, "the mounter", &mount.dir, Duration::ZERO) {
             failures.push(why);
         }
-        host::unregister_group(mounter_gid);
         if let Err(e) = std::fs::remove_dir_all(&mount.dir) {
             if e.kind() != std::io::ErrorKind::NotFound {
                 failures.push(format!(
@@ -249,5 +256,46 @@ pub fn teardown(mounts: Vec<Mount>) -> Result<(), String> {
         Ok(())
     } else {
         Err(failures.join("; "))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn group(program: &str, args: &[&str]) -> Child {
+        use std::os::unix::process::CommandExt;
+        Command::new(program).args(args).process_group(0).spawn().expect("it starts")
+    }
+
+    /// A helper that ended long ago may have passed its id on: what leads that
+    /// group now is not the engine's to stop (#67). The number cannot be had on
+    /// purpose, so the test gives the stranger's as the helper's.
+    #[test]
+    fn a_group_that_took_a_gone_helpers_id_is_left_alone() {
+        let mut helper = group("/bin/sh", &["-c", "exit 3"]);
+        helper.wait().expect("the helper is reaped");
+        let mut stranger = group("/bin/sleep", &["30"]);
+        let stopped = stop_helper(&mut helper, stranger.id() as i32, "the mounter", Path::new("m"), Duration::ZERO);
+        let survived = stranger.try_wait().expect("its state").is_none();
+        let _ = stranger.kill();
+        let _ = stranger.wait();
+        assert!(survived, "a group the engine did not start was signalled");
+        assert_eq!(stopped.expect("the helper is stopped").code(), Some(3));
+    }
+
+    /// What a gone helper left in its group is stopped all the same.
+    #[test]
+    fn what_a_gone_helper_left_is_stopped() {
+        let mut command = Command::new("/bin/sh");
+        command.args(["-c", "trap '' TERM; sleep 30 & exit 0"]);
+        let mut helper = host::spawn_group(&mut command).expect("the helper starts");
+        let gid = helper.id() as i32;
+        helper.wait().expect("the helper is reaped");
+        assert!(host::group_alive(gid), "it left something");
+        let stopped = stop_helper(&mut helper, gid, "the mounter", Path::new("m"), Duration::ZERO);
+        let left = host::group_alive(gid);
+        host::kill_group(gid);
+        assert!(stopped.is_ok() && !left, "{stopped:?}, left: {left}");
     }
 }
