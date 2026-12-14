@@ -480,3 +480,64 @@ fn a_level_0_child_does_not_outlive_its_call() {
     assert!(live.running());
     assert_eq!(live.finish().0, 0);
 }
+
+/// The engine with what SIGHUP does set beforehand, whatever this test was
+/// itself started under: `SIG_DFL`, or `SIG_IGN` as `nohup` does.
+fn engine_with_sighup(temp: &Temp, what: &str, net: &str) -> Child {
+    let net = temp.write("net.json", net);
+    let inputs = temp.write("inputs.jsonl", "{\"at\": 0, \"source\": \"src\", \"payload\": 1}\n");
+    let set = format!("import os, signal, sys; signal.signal(signal.SIGHUP, signal.{what}); os.execv(sys.argv[1], sys.argv[1:])");
+    Command::new("python3")
+        .args(["-c", &set, env!("CARGO_BIN_EXE_neuron-engine"), "run"])
+        .arg(net)
+        .arg("--inputs")
+        .arg(inputs)
+        .current_dir(&temp.dir)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("the engine starts")
+}
+
+/// Waits for a program to have written its line to `path`.
+fn written(path: &Path) -> bool {
+    (0..1000).any(|_| {
+        std::thread::sleep(Duration::from_millis(10));
+        std::fs::read_to_string(path).unwrap_or_default().contains('\n')
+    })
+}
+
+/// Closing the terminal ends the programs with the engine.
+#[test]
+fn a_hangup_ends_the_programs_too() {
+    let temp = Temp::new("hangup");
+    let pid = temp.path("pid");
+    let net = network(&format!(
+        r#""run": ["/bin/sh", "-c", "echo $$ > {}; exec sleep 30"]"#,
+        pid.display()
+    ));
+    let mut engine = engine_with_sighup(&temp, "SIG_DFL", &net);
+    assert!(written(&pid), "the program starts");
+    assert!(signal("-HUP", &engine.id().to_string()));
+    let status = engine.wait().expect("the engine ends");
+    assert!(left_child_is_gone(&left_child(&pid)), "the program outlived the engine");
+    // As a shell reports a program that a hangup ended.
+    assert_eq!(status.code(), Some(129), "{status}");
+}
+
+/// Started with the hangup ignored, the engine goes on ignoring it.
+#[test]
+fn a_run_under_nohup_outlives_a_hangup() {
+    let temp = Temp::new("nohup");
+    let (pid, done) = (temp.path("pid"), temp.path("done"));
+    let net = network(&format!(
+        r#""run": ["/bin/sh", "-c", "echo $$ > {}; sleep 1; echo done > {}"]"#,
+        pid.display(),
+        done.display()
+    ));
+    let mut engine = engine_with_sighup(&temp, "SIG_IGN", &net);
+    assert!(written(&pid), "the program starts");
+    assert!(signal("-HUP", &engine.id().to_string()));
+    let status = engine.wait().expect("the engine ends");
+    assert!(status.success() && done.exists(), "{status}");
+}
