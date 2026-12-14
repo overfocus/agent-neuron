@@ -1065,7 +1065,11 @@ fn neuron_of_file(nv: &Value, i: usize, dir: Option<&Path>, scan: &Scan, span: S
     // `maxInflight` (2.4): a serve program says its own in `ready`, and a
     // person's queue is the desk's.
     let limited = matches!(kinds[0], "run" | "http");
-    for k in of.keys() {
+    // The file's own fields as an inline neuron has them, to be checked below.
+    let mut alone: Vec<(String, Value)> = vec![("id".to_string(), Value::Str("a".to_string()))];
+    let Value::Obj(entries) = &of else { return None };
+    for (k, v) in entries {
+        let k = k.as_str();
         let own = matches!(k, "$schema" | "version" | "description" | "timeout" | "effect")
             || k == kinds[0]
             || (program && matches!(k, "env" | "cwd" | "may"))
@@ -1081,10 +1085,23 @@ fn neuron_of_file(nv: &Value, i: usize, dir: Option<&Path>, scan: &Scan, span: S
                 &format!("the neuron file '{}': '{}' is not the neuron's own (2.10)", rel, k),
                 out,
             );
+        } else if !matches!(k, "$schema" | "version") {
+            alone.push((k.to_string(), v.clone()));
         }
+    }
+    // The file answers for its own values before the entry is laid over it
+    // (2.7): an entry that states an option never hides a bad one.
+    let mut found = Vec::new();
+    neuron(&Value::Obj(alone), 0, None, scan, span, &mut found);
+    for d in &found {
+        let why = d.message.strip_prefix("neurons[0] (a): ").unwrap_or(&d.message);
+        push(span, scan, "neuron", &format!("the neuron file '{}': {}", rel, why), out);
     }
     if of.get("version").and_then(|v| v.as_i64()) != Some(0) {
         push(span, scan, "neuron", &format!("the neuron file '{}': version must be 0", rel), out);
+    }
+    if !found.is_empty() {
+        return None; // nothing to narrow from
     }
     // Narrowing: the entry may ask for less than the file gives, never more.
     let wider = |thing: String| {
@@ -1222,6 +1239,16 @@ fn neuron_of_file(nv: &Value, i: usize, dir: Option<&Path>, scan: &Scan, span: S
     if out.len() != before {
         return None;
     }
+    // The entry answers for its own values too: a neuron of the file's kind
+    // with what the entry states and nothing of the file's options.
+    if let Value::Obj(entries) = nv {
+        let mut alone: Vec<(String, Value)> = entries.iter().filter(|(k, _)| k != "neuron" && k != "args").cloned().collect();
+        alone.extend(of.get(kinds[0]).map(|v| (kinds[0].to_string(), v.clone())));
+        neuron(&Value::Obj(alone), i, None, scan, span, out);
+        if out.len() != before {
+            return None;
+        }
+    }
     // The neuron, inline: the file's own, then the entry's on top.
     let mut merged: Vec<(String, Value)> = Vec::new();
     if let Value::Obj(entries) = &of {
@@ -1247,8 +1274,7 @@ fn neuron_of_file(nv: &Value, i: usize, dir: Option<&Path>, scan: &Scan, span: S
         }
     }
     if !args.is_empty() {
-        // Appended, after the file's own arguments. A command that is not an
-        // array is left as it is, for the inline check to refuse.
+        // Appended, after the file's own arguments.
         if let Some((_, Value::Arr(command))) = merged.iter_mut().find(|(k, _)| k == kinds[0]) {
             command.extend(args);
         }
@@ -1292,10 +1318,17 @@ fn neuron(nv: &Value, i: usize, dir: Option<&Path>, scan: &Scan, span: Span, out
                 node.cwd_absolute = absolute;
                 node
             }
-            None => Node {
-                id: nv.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string(),
-                ..empty_node(Kind::Run(Vec::new()))
-            },
+            // Refused, and why is said. What the entry states of the graph is
+            // kept, or the rules on budgets and cycles would miss it here.
+            None => {
+                let mut node = empty_node(Kind::Run(Vec::new()));
+                node.id = nv.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                node.opts.max_hops = nv.get("maxHops").and_then(|v| v.as_u64());
+                node.opts.cost = nv
+                    .get("cost")
+                    .and_then(|x| units(x, "cost", scan, span, span, "cost", &mut Vec::new()));
+                node
+            }
         };
     }
     let id = match nv.get("id") {

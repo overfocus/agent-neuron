@@ -1,0 +1,9 @@
+{
+  "version": 0,
+  "run": [
+    "neuron-a"
+  ],
+  "retry": {
+    "times": 2
+  }
+}

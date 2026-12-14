@@ -582,6 +582,8 @@ states none has no limit, so any value on the entry asks for less); `retry`, on 
 neuron, as `{ "times": n }` with `n` at most the file's `times` (a file that states none retries nothing, so
 there is nothing to lower, and the entry may not state it; the `wait` is always the file's). An option the entry leaves out stands as the file wrote it; one the entry states
 replaces the file's. An entry that asks for more is an error (2.7), and the engine refuses to start.
+The file and the entry are each checked by their own rules before one is laid over the other: an option the entry
+states does not excuse a value the file gets wrong, and a `retry` on the entry needs its `times`.
 
 **`args`.** The entry may add arguments to the neuron's command:
 `{ "id": "create", "neuron": "create.neuron.json", "args": ["--apply"] }`. `args` is a non-empty array of

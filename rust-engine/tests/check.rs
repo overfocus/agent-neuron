@@ -660,6 +660,134 @@ fn check_reads_a_neuron_file_and_refuses_what_widens_it() {
     }
 }
 
+/// The neuron's file and the entry that names it are each right on their own,
+/// before one is laid over the other: what the entry states never hides a bad
+/// value in the file (#42), and nothing is put right on the way (#82).
+#[test]
+fn check_holds_the_neuron_file_and_its_entry_each_to_its_own_rules() {
+    let temp = tempfile();
+    let diags = |file: &str, entry: &str| {
+        std::fs::write(temp.path().join("a.neuron.json"), format!("{{\"version\": 0, {file}}}")).expect("the neuron file");
+        let net = temp.path().join("n.json");
+        std::fs::write(
+            &net,
+            format!(
+                r#"{{"version": 0, "name": "n", "neurons": [{{"id": "s", "source": true}}, {{"id": "a", "neuron": "a.neuron.json"{entry}}}], "links": [{{"from": "s", "to": "a"}}]}}"#
+            ),
+        )
+        .expect("the network");
+        let found = check::tree(net.to_string_lossy().as_ref());
+        assert!(
+            warn_lines(&found).iter().all(|w| !w.contains("executable ''")),
+            "{:?}",
+            warn_lines(&found)
+        );
+        err_lines(&found)
+    };
+    let run = r#""run": ["/bin/cat"]"#;
+    for (file, entry, why) in [
+        // Hidden by the entry.
+        (
+            r#""timeout": "bad""#,
+            r#", "timeout": 100"#,
+            "the neuron file 'a.neuron.json': timeout is",
+        ),
+        (
+            r#""timeout": 0"#,
+            r#", "timeout": 100"#,
+            "the neuron file 'a.neuron.json': timeout is",
+        ),
+        (
+            r#""description": 5"#,
+            r#", "description": "mine""#,
+            "the neuron file 'a.neuron.json': description",
+        ),
+        (
+            r#""maxInflight": "two""#,
+            r#", "maxInflight": 1"#,
+            "the neuron file 'a.neuron.json': maxInflight is",
+        ),
+        (
+            r#""env": ["A", "B", "B"]"#,
+            r#", "env": ["A"]"#,
+            "the neuron file 'a.neuron.json': env names 'B' twice",
+        ),
+        (
+            r#""may": {"reed": []}"#,
+            r#", "may": {}"#,
+            "the neuron file 'a.neuron.json': may has no member 'reed'",
+        ),
+        (
+            r#""retry": {"times": 2, "typo": 1}"#,
+            r#", "retry": {"times": 1}"#,
+            "the neuron file 'a.neuron.json': retry is",
+        ),
+        // Not hidden, and still the file's.
+        (r#""timeout": "bad""#, "", "the neuron file 'a.neuron.json': timeout is"),
+        (r#""cwd": 5"#, "", "the neuron file 'a.neuron.json': cwd is a path"),
+        // The entry's own.
+        (r#""retry": {"times": 2}"#, r#", "retry": {}"#, "neurons[1] (a): retry is"),
+        (r#""retry": {"times": 2}"#, r#", "retry": {"typo": 1}"#, "neurons[1] (a): retry is"),
+        (
+            r#""retry": {"times": 2}"#,
+            r#", "retry": {"times": 1, "typo": 1}"#,
+            "neurons[1] (a): retry is",
+        ),
+        (r#""retry": {"times": 2}"#, r#", "retry": 1"#, "neurons[1] (a): retry is"),
+        (r#""timeout": 100"#, r#", "timeout": "bad""#, "neurons[1] (a): timeout is"),
+    ] {
+        let found = diags(&format!("{run}, {file}"), entry);
+        assert!(found.len() == 1 && found[0].contains(why), "{file} with {entry}: {found:?}");
+    }
+    for (file, entry) in [
+        (
+            r#""timeout": 100, "retry": {"times": 2, "wait": 5}"#,
+            r#", "timeout": 50, "retry": {"times": 1}"#,
+        ),
+        (
+            r#""cwd": ".", "env": ["A", "B"], "may": {"read": ["x"]}"#,
+            r#", "env": [], "may": {}, "threshold": 2, "within": 9"#,
+        ),
+        (
+            r#""$schema": "x", "description": "its own", "each": true"#,
+            r#", "args": ["-u"], "at": [0, 0, 1], "maxHops": 3"#,
+        ),
+    ] {
+        let found = diags(&format!("{run}, {file}"), entry);
+        assert!(found.is_empty(), "{file} with {entry}: {found:?}");
+    }
+}
+
+/// A neuron refused for its file or its entry still has the cost and the hop
+/// limit its entry states: one mistake is one finding.
+#[test]
+fn check_says_nothing_false_of_a_neuron_it_refused() {
+    let temp = tempfile();
+    let net = temp.path().join("n.json");
+    for (file, entry, why) in [
+        (r#""timeout": "bad""#, "", "timeout is"),
+        (r#""retry": {"times": 2}"#, r#", "retry": {}"#, "retry is"),
+        (r#""timeout": 100"#, r#", "timeout": 200"#, "timeout 200 (over 100)"),
+    ] {
+        std::fs::write(
+            temp.path().join("a.neuron.json"),
+            format!(r#"{{"version": 0, "run": ["/bin/cat"], {file}}}"#),
+        )
+        .expect("the neuron file");
+        std::fs::write(
+            &net,
+            format!(
+                r#"{{"version": 0, "name": "n", "budget": {{"u": 5}}, "neurons": [{{"id": "s", "source": true}},
+                {{"id": "a", "neuron": "a.neuron.json", "cost": {{"u": 1}}, "maxHops": 2{entry}}}],
+                "links": [{{"from": "s", "to": "a"}}, {{"from": "a", "to": "a"}}]}}"#
+            ),
+        )
+        .expect("the network");
+        let found = err_lines(&check::tree(net.to_string_lossy().as_ref()));
+        assert!(found.len() == 1 && found[0].contains(why), "{file} with {entry}: {found:?}");
+    }
+}
+
 #[test]
 fn check_takes_at_on_every_neuron() {
     let path = fixture_network("descriptive/at-changes-nothing");
