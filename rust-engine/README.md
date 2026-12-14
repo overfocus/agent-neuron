@@ -142,7 +142,7 @@ of my own, written into a scratch directory outside the repository.
 ```sh
 cargo fmt --check                                   # max_width 140 (rustfmt.toml)
 cargo clippy --all-targets -- -D warnings           # zero
-cargo test                                          # 337: unit 38, args 4, check 24, composed_identity 7, confine 24, desk 17, http 19, live 14, mcp 32, mcp_http 8, mounts 16, peers 58, real 63, result 5, settings 7, version 1
+cargo test                                          # 338: unit 38, args 4, check 24, composed_identity 7, confine 24, desk 17, http 19, live 14, mcp 32, mcp_http 8, mounts 16, peers 58, real 63, result 5, settings 8, version 1
 cargo run --manifest-path rust-engine/Cargo.toml -- conform spec/fixtures   # 365, 0, 0
 cargo run --manifest-path rust-engine/Cargo.toml -- conform spec/probes     # 10, 0, 0
 target/debug/neuron-engine run spec/examples/alerts.network.json --inputs spec/examples/alerts.inputs.jsonl --trace alert.json
@@ -721,12 +721,14 @@ from the engine's environment only when that file lacks the name (SPEC 2.4). `sr
 
 - Only listed names are passed; the file wins over the environment; no file is as before.
 - A line that is not `NAME=value` refuses the start (`check` and `run`), named by file and line,
-  never by its text. A neuron that lists no names never has the file read.
+  never by its text; so does a file that is there and cannot be read (no permission, a directory, a
+  link to nothing, not UTF-8). A neuron that lists no names never has the file read.
 - A file hosted by `peer --network` reads the settings beside it, on the peer. **A single program
   placed on a program worker does not get them**: the wire carries names, and the worker fills
   them from its own environment, as before. Open, for the wire's SPEC text.
-- Covered by `tests/settings.rs` (7): listed and unlisted names, precedence, no file, two neurons
-  with their own files, a `serve` program, a malformed line, a file never read.
+- Covered by `tests/settings.rs` (8): listed and unlisted names, precedence, no file, two neurons
+  with their own files, a `serve` program, a malformed line, a file that cannot
+  be read, a file never read.
 
 ## A run-level result — `--result <path | ->` (decision 0022, S1)
 

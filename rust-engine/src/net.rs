@@ -1630,8 +1630,9 @@ fn ids_of_kind(nv: &Value) -> usize {
         .count()
 }
 
-/// A neuron's settings file (decision 0022, point 6) must read: a line that is
-/// not `NAME=value` is an error, named by its file and line and never its text.
+/// A neuron's settings file (decision 0022, point 6) must read: one that
+/// cannot be read is an error, and so is a line that is not `NAME=value`, named
+/// by its file and line and never its text.
 fn settings_checked(dir: &Path, node: &Node, scan: &Scan, span: Span, out: &mut Vec<Diag>) {
     if !matches!(node.kind, Kind::Run(_) | Kind::Serve(_)) {
         return;

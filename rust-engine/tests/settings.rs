@@ -171,6 +171,41 @@ fn a_malformed_line_refuses_the_start_and_names_the_line_without_its_text() {
     }
 }
 
+/// There is a file, and it cannot be read: the engine's own value, which may be
+/// an old or another one, never stands in for it (#43).
+#[test]
+fn a_settings_file_that_cannot_be_read_refuses_the_start() {
+    use std::os::unix::fs::PermissionsExt as _;
+    for case in ["a directory", "not UTF-8", "a link to nothing", "no permission"] {
+        let temp = Temp::new("unreadable");
+        temp.write("n.json", &inline(r#"["COLOR"]"#));
+        let file = temp.dir.join(".env");
+        match case {
+            "a directory" => std::fs::create_dir(&file),
+            "not UTF-8" => std::fs::write(&file, b"COLOR=teal\nSHAPE=\xff\n"),
+            "a link to nothing" => std::os::unix::fs::symlink("gone.env", &file),
+            _ => {
+                std::fs::write(&file, "COLOR=teal\n").and_then(|()| std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o000)))
+            }
+        }
+        .expect("the settings file");
+        if case == "no permission" && std::fs::read(&file).is_ok() {
+            continue; // root reads every file
+        }
+        for (command, args) in [("check", &[][..]), ("run", &RUN[..])] {
+            let o = run(&temp, command, args, &[("COLOR", "red")]);
+            let said = format!("{}{}", out(&o), err(&o));
+            assert!(!o.status.success(), "{case}: {command} should refuse: {said}");
+            assert!(said.contains(".env: cannot read"), "{case}: {command}: {said}");
+            assert!(
+                !said.contains("teal") && !said.contains("red"),
+                "{case}: {command} must not print a value: {said}"
+            );
+        }
+    }
+}
+
+/// A neuron that lists no names has no use for the file, readable or not.
 #[test]
 fn a_file_is_not_read_for_a_neuron_that_lists_no_names() {
     let temp = Temp::new("unread");

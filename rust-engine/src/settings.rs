@@ -8,16 +8,21 @@ use std::path::{Path, PathBuf};
 
 pub const FILE: &str = ".env";
 
-/// A line that is not `NAME=value`: where, never what (the text may be a secret).
+/// A settings file the engine cannot use.
 #[derive(Debug)]
-pub struct Bad {
-    pub file: PathBuf,
-    pub line: usize,
+pub enum Bad {
+    /// There is one and it cannot be read (no permission, a directory, not UTF-8).
+    Unreadable(PathBuf, std::io::Error),
+    /// A line that is not `NAME=value`: where, never what (the text may be a secret).
+    Line(PathBuf, usize),
 }
 
 impl std::fmt::Display for Bad {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{} line {}: not NAME=value", self.file.display(), self.line)
+        match self {
+            Bad::Unreadable(file, e) => write!(f, "{}: cannot read ({})", file.display(), e),
+            Bad::Line(file, line) => write!(f, "{} line {}: not NAME=value", file.display(), line),
+        }
     }
 }
 
@@ -28,11 +33,15 @@ fn is_name(s: &str) -> bool {
 
 /// The file's pairs, in order. Blank lines and lines that start with `#` are
 /// skipped; a value in single or double quotes loses them; there is no
-/// interpolation, no `export` and no escape. No file is no settings.
+/// interpolation, no `export` and no escape. No file is no settings; one that
+/// cannot be read is an error, or the engine's own value would stand in for it.
 pub fn read(dir: &Path) -> Result<Vec<(String, String)>, Bad> {
     let file = dir.join(FILE);
-    let Ok(text) = std::fs::read_to_string(&file) else {
-        return Ok(Vec::new());
+    let text = match std::fs::read_to_string(&file) {
+        Ok(text) => text,
+        // Nothing there at all; a link to nothing is a file that cannot be read.
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound && std::fs::symlink_metadata(&file).is_err() => return Ok(Vec::new()),
+        Err(e) => return Err(Bad::Unreadable(file, e)),
     };
     let mut pairs = Vec::new();
     for (i, raw) in text.lines().enumerate() {
@@ -40,10 +49,7 @@ pub fn read(dir: &Path) -> Result<Vec<(String, String)>, Bad> {
         if line.is_empty() || line.starts_with('#') {
             continue;
         }
-        let bad = || Bad {
-            file: file.clone(),
-            line: i + 1,
-        };
+        let bad = || Bad::Line(file.clone(), i + 1);
         let (name, value) = line.split_once('=').ok_or_else(bad)?;
         let (name, mut value) = (name.trim_end(), value.trim_start());
         if !is_name(name) {
