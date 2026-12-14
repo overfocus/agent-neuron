@@ -887,6 +887,43 @@ fn deep_input_json_is_refused_without_aborting() {
     assert!(has(&err, "line 1: not JSON") && has(&err, "nesting limit of 128 exceeded"), "{err}");
 }
 
+/// What breaks JSON's grammar is refused where it comes in, never put right on
+/// the way (#41): in the inputs, in the network file and in a program's output.
+#[test]
+fn malformed_json_is_refused_and_not_put_right() {
+    let temp = Temp::new("malformed");
+    let cat = |ground: &str| temp.write("network.json", &network(ground, &[("a", "\"run\"", "[\"/bin/cat\"]", "")]));
+    let good = inputs_file(&temp, &[("0", "src", "1")]);
+    let out = run_cli(&temp, &cat("\"ground\": {\"base\": 1.}"), &good, &[]);
+    assert_eq!((out.status.code(), stdout(&out).as_str()), (Some(1), ""), "{}", stderr(&out));
+    assert!(has(&stderr(&out), "not JSON"), "{}", stderr(&out));
+    for payload in ["01", "-.1", "\"a\tb\""] {
+        let inputs = inputs_file(&temp, &[("0", "src", payload)]);
+        let out = run_cli(&temp, &cat(""), &inputs, &[]);
+        assert_eq!(
+            (out.status.code(), stdout(&out).as_str()),
+            (Some(1), ""),
+            "{payload}: {}",
+            stderr(&out)
+        );
+        assert!(has(&stderr(&out), "line 1: not JSON"), "{payload}: {}", stderr(&out));
+    }
+    let spaced = temp.write("spaced.jsonl", "\u{a0}{\"at\": 0, \"source\": \"src\", \"payload\": 1}\u{c}\n");
+    let out = run_cli(&temp, &cat(""), &spaced, &[]);
+    assert_eq!((out.status.code(), stdout(&out).as_str()), (Some(1), ""), "{}", stderr(&out));
+    assert!(has(&stderr(&out), "line 1: not JSON"), "{}", stderr(&out));
+    for printed in ["01", "1.", r#"\"a\\tb\""#, r#"\"a\\nb\""#] {
+        let run = format!(r#"["/usr/bin/printf", "{printed}"]"#);
+        let net = temp.write("network.json", &network("", &[("a", "\"run\"", &run, "")]));
+        let good = inputs_file(&temp, &[("0", "src", "1")]);
+        let trace = temp.path("t.json");
+        let out = run_cli(&temp, &net, &good, &["--trace", &trace.to_string_lossy()]);
+        let trace = std::fs::read_to_string(trace).unwrap();
+        assert_eq!(stdout(&out), "", "{printed}: {}", stderr(&out));
+        assert!(has(&trace, "\"code\":\"junk\""), "{printed}: {trace}");
+    }
+}
+
 /// A byte that is not UTF-8 is not JSON text (3.1): the output is junk, never
 /// an answer with the byte replaced.
 #[test]

@@ -278,6 +278,18 @@ fn http_error_on_a_non_json_body() {
     );
 }
 
+/// Only JSON's own whitespace is allowed around the value (#41).
+#[test]
+fn http_error_on_a_body_between_form_feeds() {
+    let server = Server::new("formfeed");
+    let temp = Temp::new("formfeed");
+    let net = temp.write("network.json", &network(&[("n", "http", &format!("\"{}\"", server.url("/")), "")]));
+    let inputs = inputs_file(&temp, &[("0", "src", "{}")]);
+    run_cli(&temp, &net, &inputs, &["--trace", &temp.path("t.json").to_string_lossy()]);
+    let trace = trace_of(&temp, "t.json");
+    assert!(has(&trace, "\"code\":\"http\"") && has(&trace, "not one JSON value"), "{trace}");
+}
+
 #[test]
 fn http_error_on_a_deep_json_body_without_aborting() {
     let server = Server::new("deep");

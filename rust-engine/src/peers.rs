@@ -1335,7 +1335,7 @@ fn serve_host_conn(stream: TcpStream, token: &str, name: &str) {
         Ok(0) | Err(_) => return,
         Ok(_) => {}
     }
-    let Ok(start) = json::parse(line.trim()) else {
+    let Ok(start) = json::parse(&line) else {
         return;
     };
     // The handshake's read timeout covers the start line and no more: an idle
@@ -1462,7 +1462,7 @@ fn serve_host_conn(stream: TcpStream, token: &str, name: &str) {
             Ok(0) | Err(_) => break,
             Ok(_) => {}
         }
-        let Ok(msg) = json::parse(line.trim()) else {
+        let Ok(msg) = json::parse(&line) else {
             continue;
         };
         if msg.get("type").and_then(Value::as_str) != Some("line") {
