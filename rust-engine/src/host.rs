@@ -160,9 +160,13 @@ pub fn sleep_ms(ms: u64) {
 
 // -- Signals (the same POSIX numbers on darwin and linux) --------------------
 
+const SIGHUP: i32 = 1;
 const SIGINT: i32 = 2;
 const SIGKILL: i32 = 9;
 const SIGTERM: i32 = 15;
+
+/// What `signal` takes, and says it was, for a signal that is ignored.
+const SIG_IGN: usize = 1;
 
 /// The name of a signal a child died from (SPEC 6.1: the name, never the
 /// number). The signals a platform numbers differently are configured here
@@ -213,7 +217,7 @@ extern "C" {
     fn kill(pid: i32, sig: i32) -> i32;
     fn pipe(fds: *mut i32) -> i32;
     fn read(fd: i32, buf: *mut core::ffi::c_void, n: usize) -> isize;
-    fn signal(sig: i32, handler: extern "C" fn(i32)) -> usize;
+    fn signal(sig: i32, handler: usize) -> usize;
     fn write(fd: i32, buf: *const core::ffi::c_void, n: usize) -> isize;
 }
 
@@ -295,7 +299,7 @@ pub fn kill_group(gid: i32) {
     }
 }
 
-// -- The live-group registry: the CLI kills everything on SIGINT/SIGTERM -----
+// -- The live-group registry: a signal to the CLI kills them all ---------
 
 /// The process groups the engine started that still have a member. A program is
 /// started through it, so that none can slip past the end of the engine between
@@ -410,33 +414,41 @@ pub fn group_is_ours(gid: i32) -> bool {
 /// server's stdin-EOF exit uses it (a client gone mid-run leaves no programs
 /// behind, and the polite `end_run` discipline needs a process to keep
 /// waiting — there is none after the exit). A group already reaped is a
-/// no-op, the way `kill_group` reads dead ids.
+/// no-op, the way `kill_group` reads dead ids. Nothing can be started after it
+/// (a thread that tries waits for ever), so the caller must exit at once.
 pub fn kill_live_groups() {
     GROUPS.end();
 }
 
-// -- The self-pipe signal teardown (the CLI's SIGINT/SIGTERM, decision 0001) --
+// -- The self-pipe signal teardown (SIGINT, SIGTERM, SIGHUP: decision 0001) --
 
 static SIGNAL_WRITE: AtomicI32 = AtomicI32::new(-1);
 
-/// One handler for SIGINT and SIGTERM: it writes a byte into a pipe (all it
-/// may do safely); a thread then kills every registered group and leaves, so
-/// an interrupted run leaves no programs behind.
+/// One handler for SIGINT, SIGTERM and SIGHUP: it writes the signal's number
+/// into a pipe (all it may do safely); a thread then kills every registered
+/// group and leaves, so an interrupted run leaves no programs behind.
 pub fn install_signal_teardown() {
     let mut fds = [0i32; 2];
     if unsafe { pipe(fds.as_mut_ptr()) } != 0 {
         return; // without a pipe, the default disposition ends us cleanly
     }
     SIGNAL_WRITE.store(fds[1], Ordering::SeqCst);
-    extern "C" fn handler(_sig: i32) {
+    extern "C" fn handler(sig: i32) {
         let fd = SIGNAL_WRITE.load(Ordering::SeqCst);
         if fd >= 0 {
-            unsafe { write(fd, b"x".as_ptr() as *const core::ffi::c_void, 1) };
+            unsafe { write(fd, [sig as u8].as_ptr() as *const core::ffi::c_void, 1) };
         }
     }
     unsafe {
+        let handler = handler as extern "C" fn(i32) as usize;
         signal(SIGINT, handler);
         signal(SIGTERM, handler);
+        // Closing the terminal sends SIGHUP. A run started with it ignored
+        // (`nohup`) is meant to outlive that, and is never without its
+        // protection in between.
+        if signal(SIGHUP, SIG_IGN) != SIG_IGN {
+            signal(SIGHUP, handler);
+        }
     }
     thread::Builder::new()
         .name("signal-teardown".into())
@@ -447,7 +459,8 @@ pub fn install_signal_teardown() {
                 return;
             }
             GROUPS.end();
-            std::process::exit(130);
+            // A hangup ends with the status it always had in a shell.
+            std::process::exit(if i32::from(buf[0]) == SIGHUP { 129 } else { 130 });
         })
         .ok();
 }
