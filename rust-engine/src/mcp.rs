@@ -1667,8 +1667,6 @@ fn job_body(spec: RunSpec, id: String, live: Live, core: Arc<Mutex<JobCore>>, en
         ended.1.notify_all();
     }
     eprintln!("mcp: run {id} ended: {said}");
-    // The engine drops here; its own end already stopped every process it
-    // started (the run's teardown), and a torn-down engine's groups are dead.
 }
 
 /// The body of a job's `run://{id}` resource: the running state while the

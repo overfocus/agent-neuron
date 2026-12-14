@@ -287,15 +287,24 @@ pub fn has_member(gid: i32) -> bool {
     gid > 0 && unsafe { kill(-gid, 0) == 0 }
 }
 
+/// SIGTERM to a group of the engine's. One that ended is left alone: its id may
+/// be another program's by now.
 pub fn term_group(gid: i32) {
-    if gid > 0 {
-        unsafe { kill(-gid, SIGTERM) };
+    if group_alive(gid) {
+        signal_group(gid, SIGTERM);
     }
 }
 
+/// SIGKILL to a group of the engine's, by the same rule.
 pub fn kill_group(gid: i32) {
+    if group_alive(gid) {
+        signal_group(gid, SIGKILL);
+    }
+}
+
+fn signal_group(gid: i32, sig: i32) {
     if gid > 0 {
-        unsafe { kill(-gid, SIGKILL) };
+        unsafe { kill(-gid, sig) };
     }
 }
 
@@ -366,7 +375,7 @@ impl Groups {
                 (started.live.clone(), started.starting)
             };
             for gid in live {
-                kill_group(gid);
+                signal_group(gid, SIGKILL);
             }
             if starting == 0 || clock_ms() >= deadline {
                 return;
@@ -391,15 +400,15 @@ fn unregister_group(gid: i32) {
 /// member, so it is watched closely and dropped soon after the last one went.
 pub fn leader_reaped(gid: i32) {
     if group_alive(gid) {
-        let watch = thread::Builder::new().name("group-watch".into()).spawn(move || {
+        // Should the thread not start, the group stays listed: better a stale
+        // id than members that nothing would end.
+        let _ = thread::Builder::new().name("group-watch".into()).spawn(move || {
             while has_member(gid) {
                 sleep_ms(20);
             }
             unregister_group(gid);
         });
-        if watch.is_ok() {
-            return;
-        }
+        return;
     }
     unregister_group(gid);
 }
@@ -1286,6 +1295,23 @@ mod probe {
             assert_eq!(ok, 0, "option {name:#x}: {}", std::io::Error::last_os_error());
             // A flag reads back as any value but 0.
             assert!(got == want || (want == 1 && got != 0), "option {name:#x}: {got}, not {want}");
+        }
+    }
+
+    /// A program that ended leaves the list of groups, at either level, and its
+    /// id is never signalled again.
+    #[test]
+    fn a_program_that_ended_is_off_the_list() {
+        let cmd: Vec<String> = ["/bin/sh", "-c", "exit 0"].map(String::from).to_vec();
+        let mut h = Host::new();
+        let l0 = h.l0_begin(0, &cmd, None, &[], &[], b"1").expect("it starts");
+        let l1 = h.l1_begin(0, 1, "{}", &cmd, None, &[], &[]).expect("it starts");
+        for gid in [l0, l1] {
+            let off = (0..300).any(|_| {
+                sleep_ms(10);
+                !group_is_listed(gid)
+            });
+            assert!(off, "{gid} is still listed");
         }
     }
 

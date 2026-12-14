@@ -178,15 +178,11 @@ fn stop_helper(child: &mut Child, gid: i32, name: &str, dir: &Path, first: Durat
     if matches!(wait_stopped(child, gid, &mut status, first), Ok(true)) {
         return Ok(status.expect("a stopped helper has a status"));
     }
-    if host::group_alive(gid) {
-        host::term_group(gid);
-    }
+    host::term_group(gid);
     if matches!(wait_stopped(child, gid, &mut status, HELPER_GRACE), Ok(true)) {
         return Ok(status.expect("a stopped helper has a status"));
     }
-    if host::group_alive(gid) {
-        host::kill_group(gid);
-    }
+    host::kill_group(gid);
     match wait_stopped(child, gid, &mut status, HELPER_GRACE) {
         Ok(true) => Ok(status.expect("a stopped helper has a status")),
         Ok(false) => Err(format!(
