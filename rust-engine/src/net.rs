@@ -1274,8 +1274,7 @@ fn neuron_of_file(nv: &Value, i: usize, dir: Option<&Path>, scan: &Scan, span: S
         }
     }
     if !args.is_empty() {
-        // Appended, after the file's own arguments. A command that is not an
-        // array is left as it is, for the inline check to refuse.
+        // Appended, after the file's own arguments.
         if let Some((_, Value::Arr(command))) = merged.iter_mut().find(|(k, _)| k == kinds[0]) {
             command.extend(args);
         }
@@ -1319,10 +1318,17 @@ fn neuron(nv: &Value, i: usize, dir: Option<&Path>, scan: &Scan, span: Span, out
                 node.cwd_absolute = absolute;
                 node
             }
-            None => Node {
-                id: nv.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string(),
-                ..empty_node(Kind::Run(Vec::new()))
-            },
+            // Refused, and why is said. What the entry states of the graph is
+            // kept, or the rules on budgets and cycles would miss it here.
+            None => {
+                let mut node = empty_node(Kind::Run(Vec::new()));
+                node.id = nv.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                node.opts.max_hops = nv.get("maxHops").and_then(|v| v.as_u64());
+                node.opts.cost = nv
+                    .get("cost")
+                    .and_then(|x| units(x, "cost", scan, span, span, "cost", &mut Vec::new()));
+                node
+            }
         };
     }
     let id = match nv.get("id") {

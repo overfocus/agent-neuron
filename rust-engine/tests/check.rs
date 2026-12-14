@@ -758,6 +758,36 @@ fn check_holds_the_neuron_file_and_its_entry_each_to_its_own_rules() {
     }
 }
 
+/// A neuron refused for its file or its entry still has the cost and the hop
+/// limit its entry states: one mistake is one finding.
+#[test]
+fn check_says_nothing_false_of_a_neuron_it_refused() {
+    let temp = tempfile();
+    let net = temp.path().join("n.json");
+    for (file, entry, why) in [
+        (r#""timeout": "bad""#, "", "timeout is"),
+        (r#""retry": {"times": 2}"#, r#", "retry": {}"#, "retry is"),
+        (r#""timeout": 100"#, r#", "timeout": 200"#, "timeout 200 (over 100)"),
+    ] {
+        std::fs::write(
+            temp.path().join("a.neuron.json"),
+            format!(r#"{{"version": 0, "run": ["/bin/cat"], {file}}}"#),
+        )
+        .expect("the neuron file");
+        std::fs::write(
+            &net,
+            format!(
+                r#"{{"version": 0, "name": "n", "budget": {{"u": 5}}, "neurons": [{{"id": "s", "source": true}},
+                {{"id": "a", "neuron": "a.neuron.json", "cost": {{"u": 1}}, "maxHops": 2{entry}}}],
+                "links": [{{"from": "s", "to": "a"}}, {{"from": "a", "to": "a"}}]}}"#
+            ),
+        )
+        .expect("the network");
+        let found = err_lines(&check::tree(net.to_string_lossy().as_ref()));
+        assert!(found.len() == 1 && found[0].contains(why), "{file} with {entry}: {found:?}");
+    }
+}
+
 #[test]
 fn check_takes_at_on_every_neuron() {
     let path = fixture_network("descriptive/at-changes-nothing");
