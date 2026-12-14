@@ -1109,6 +1109,9 @@ impl Host {
     /// at once (no notes: nothing was reported), kill what stays.
     pub fn end_refused(&mut self, gids: &[i32]) {
         let mine: Vec<i32> = gids.iter().copied().filter(|g| group_alive(*g)).collect();
+        if mine.is_empty() {
+            return;
+        }
         for gid in &mine {
             term_group(*gid);
         }

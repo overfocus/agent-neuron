@@ -1877,3 +1877,53 @@ fn retry_used_up_fails_the_call() {
         "the result: {result}"
     );
 }
+
+/// A run refused for one of its inputs starts nothing: no program it would
+/// have to stop again (decision 0006).
+#[test]
+fn a_run_refused_for_an_input_starts_no_program() {
+    let temp = Temp::new("refused-input");
+    let pids = temp.path("pids");
+    let net = temp.write(
+        "net.json",
+        &network(
+            "",
+            &[(
+                "s",
+                "\"serve\"",
+                &format!("[\"python3\", \"{}\", \"{}\", \"60000\"]", progs("serve_leaves.py"), pids.display()),
+                "",
+            )],
+        ),
+    );
+    let long = "k".repeat(257);
+    for (input, why) in [
+        (
+            r#"{"at": 0, "source": "src", "payload": 1, "budget": {"credits": 1}}"#.to_string(),
+            "carries a budget but the file has none",
+        ),
+        (
+            format!(r#"{{"at": 0, "source": "src", "payload": 1, "replaces": "{long}"}}"#),
+            "256 bytes",
+        ),
+        (
+            r#"{"at": 0, "source": "nobody", "payload": 1}"#.to_string(),
+            "names 'nobody', which is not a source",
+        ),
+    ] {
+        let inputs = temp.path("refused.jsonl");
+        std::fs::write(&inputs, input).expect("the inputs");
+        let out = run_cli(&temp, &net, &inputs, &[]);
+        let err = String::from_utf8_lossy(&out.stderr).to_string();
+        // What did start is ended, so a failing test leaves nothing behind.
+        let started = std::fs::read_to_string(&pids).unwrap_or_default();
+        for pid in started.lines() {
+            let _ = Command::new("/bin/kill")
+                .args(["-9", pid])
+                .stderr(std::process::Stdio::null())
+                .status();
+        }
+        assert!(!out.status.success() && err.contains(why), "{err}");
+        assert_eq!(started, "", "a program was started: {err}");
+    }
+}
