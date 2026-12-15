@@ -715,6 +715,10 @@ pub struct Engine {
     /// trace of its own, reached through the call); `forget_later` holds the
     /// traces that are finished but whose last work is still winding down.
     low: usize,
+    /// The composed calls not yet seen done, in the order they were made:
+    /// what `wake_composed_calls` looks at, so a step does not walk every
+    /// work still in `works[low..]` (a broadcast keeps thousands there).
+    composed_works: Vec<usize>,
     trace_sigs: HashMap<u64, Vec<u64>>,
     trace_works: HashMap<u64, Vec<usize>>,
     /// How many of each trace's work records are not done: `finish_check`
@@ -858,6 +862,7 @@ impl Engine {
             quiet: BTreeMap::new(),
             trace_seq: 0,
             low: 0,
+            composed_works: Vec::new(),
             trace_sigs: HashMap::new(),
             trace_works: HashMap::new(),
             open_works: HashMap::new(),
@@ -3023,6 +3028,9 @@ impl Engine {
             if let Some((seq, _)) = self.traces.get(&work.trace) {
                 self.quiet.remove(seq);
             }
+        }
+        if work.kind == WKind::Composed {
+            self.composed_works.push(ix);
         }
         self.works.push(work);
         self.register_work(sig, ix);
@@ -5834,16 +5842,21 @@ impl Engine {
     /// nothing running, queued or held and no reply from `exit`? (2.6 step 3)
     fn wake_composed_calls(&mut self) {
         loop {
-            let calls: Vec<usize> = (self.low..self.works.len())
-                .map(|ix| (ix, &self.works[ix]))
-                .filter(|(_, w)| w.kind == WKind::Composed && w.open() && !w.exit_replied)
-                .map(|(ix, _)| ix)
+            let works = &self.works;
+            self.composed_works.retain(|&ix| works[ix].open());
+            let calls: Vec<usize> = self
+                .composed_works
+                .iter()
+                .copied()
+                .filter(|&ix| !self.works[ix].exit_replied)
                 .collect();
             let mut settled = false;
             for cw in calls {
                 let Some(root) = self.works[cw].inner_root else { continue };
-                let inner_open = self.works[self.low..].iter().any(|w| w.trace == root && w.open())
-                    || self.groups.iter().any(|((_, t), list)| *t == root && !list.is_empty());
+                // Its trace's count of open works, kept by `set_done`, says
+                // what a walk over every work would.
+                let inner_open =
+                    self.open_works.contains_key(&root) || self.groups.iter().any(|((_, t), list)| *t == root && !list.is_empty());
                 if inner_open {
                     continue;
                 }
