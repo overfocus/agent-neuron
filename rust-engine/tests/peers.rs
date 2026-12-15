@@ -1807,18 +1807,20 @@ fn a_serve_whose_driver_stops_reading_is_stopped() {
 }
 
 /// Slots cross the wire the same way they hold locally: the ready's
-/// `maxInflight` of 2 rides the relayed ready line, three calls of 200 ms
-/// arrive 50 ms apart — two run, the third queues — and all three answer in
-/// the local run's order, with the local run's events (3.2).
+/// `maxInflight` of 2 rides the relayed ready line, three calls of 1 s
+/// arrive 250 ms apart — two run, the third queues — and all three answer in
+/// the local run's order, with the local run's events (3.2). The second
+/// answers 750 ms before the third: room for a busy machine (the CI Mac put
+/// them the other way round when the calls were 200 ms and 50 ms apart).
 #[test]
 fn a_peer_serve_enforces_its_ready_across_the_wire() {
     let temp = Temp::new("peer-serve-queue");
-    let net = temp.write("net.json", &serve_net(200, 8000));
+    let net = temp.write("net.json", &serve_net(1000, 8000));
     let inputs = temp.write(
         "inputs.jsonl",
         "{\"at\": 0, \"source\": \"src\", \"payload\": {\"n\": 1}}\n\
-         {\"at\": 50, \"source\": \"src\", \"payload\": {\"n\": 2}}\n\
-         {\"at\": 100, \"source\": \"src\", \"payload\": {\"n\": 3}}\n",
+         {\"at\": 250, \"source\": \"src\", \"payload\": {\"n\": 2}}\n\
+         {\"at\": 500, \"source\": \"src\", \"payload\": {\"n\": 3}}\n",
     );
     let local = run(&temp, &net, &inputs, &temp.path("local.json"), &[], &[]);
     assert!(local.status.success(), "the local run failed: {}", stderr(&local));
