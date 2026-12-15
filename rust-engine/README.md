@@ -346,7 +346,10 @@ surface.
 - `start_run` — the same arguments, non-blocking: the run goes in a job's
   own thread; the answer is `{job_id}` at once. `poll_run {job_id,
   wait_ms? = 0, cap 30000}` waits for the end and returns the run result (or
-  `{status: "running"}`); an unknown job is `isError`. The Engine runs two
+  `{status: "running"}`); an unknown job is `isError`, and a finished one is
+  `isError` exactly when `run_network` would say so for the same run: refused,
+  timed out, or a kept trace that could not be written (`status: "done"` with
+  `trace_error`). The Engine runs two
   jobs' engines at once honestly: the instances are per-job, and the only
   process-wide bits are the live-group registry and the start instant that
   the signal/teardown machinery owns.
@@ -791,7 +794,8 @@ runs; `conform py/probes` 10/0/0. Sizes: 14,599 lines of `src` in 15 files,
 - Open SPEC questions that are engine-visible: #24 (both engines disagree on a
   composed exit at its timeout instant), #21, #20, #19, #23, #22, #26, #25, #27,
   #28, #29.
-- POSIX only; no TLS; no CI (`.github` is absent, the gate is local).
+- POSIX only; no TLS. CI (`.github/workflows/check.yml`) runs the whole gate on macOS and
+  Linux for every pull request and every push to `main`, with Rust pinned there.
 
 **Roadmap.**
 

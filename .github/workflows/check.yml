@@ -1,0 +1,56 @@
+# The full gate of `npm run check` on every proposed change (#57): formatting,
+# lint, every test (real processes, ports, timing) and the conformance fixtures
+# and probes, on macOS and on Linux, with one pinned Rust toolchain.
+name: check
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # The toolchain the engine is built and linted with. Raise it on purpose,
+  # in a change of its own, so a new lint never fails an unrelated change.
+  RUST_VERSION: "1.99.1"
+  CARGO_TERM_COLOR: never
+  # The tests start real processes and listen on real ports: one at a time.
+  RUST_TEST_THREADS: "1"
+
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: rust-engine
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust ${{ env.RUST_VERSION }}
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal --component rustfmt,clippy
+          rustup override set "$RUST_VERSION"
+          rustc --version
+          python3 --version
+      - name: Format
+        run: cargo fmt --check
+      - name: Lint
+        run: cargo clippy --release --all-targets -- -D warnings
+      - name: Tests
+        run: cargo test --release
+      - name: Conformance
+        run: |
+          cargo build --release
+          target/release/neuron-engine conform ../spec/fixtures
+          target/release/neuron-engine conform ../spec/probes

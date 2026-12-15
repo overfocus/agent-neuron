@@ -26,7 +26,8 @@ that decision's build has them.
 npm run check   # fmt, clippy, the engine's tests, a release build, the fixtures and the probes
 ```
 
-`npm run check` is the gate: run it before you open a pull request.
+`npm run check` is the gate: run it before you open a pull request. CI runs the same gate on macOS and Linux
+for every pull request and every push to `main` (`.github/workflows/check.yml`).
 
 ## Commands
 
