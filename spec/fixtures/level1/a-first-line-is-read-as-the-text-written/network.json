@@ -1,0 +1,23 @@
+{
+  "version": 0,
+  "name": "a-first-line-is-read-as-the-text-written",
+  "description": "A first line given as text is read as the line it is: this one is a ready object with maxInflight 2, so two calls run at once.",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "a",
+      "serve": [
+        "neuron-a"
+      ]
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "a"
+    }
+  ]
+}

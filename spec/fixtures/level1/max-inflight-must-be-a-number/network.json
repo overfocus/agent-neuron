@@ -1,0 +1,23 @@
+{
+  "version": 0,
+  "name": "max-inflight-must-be-a-number",
+  "description": "ready with maxInflight the string \"2\" is a protocol error at the first start.",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "a",
+      "serve": [
+        "neuron-a"
+      ]
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "a"
+    }
+  ]
+}

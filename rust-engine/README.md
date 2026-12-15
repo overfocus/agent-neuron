@@ -143,7 +143,7 @@ of my own, written into a scratch directory outside the repository.
 cargo fmt --check                                   # max_width 140 (rustfmt.toml)
 cargo clippy --all-targets -- -D warnings           # zero
 cargo test                                          # 343: unit 38, args 4, check 27, composed_identity 7, confine 24, desk 17, http 19, live 14, mcp 33, mcp_http 8, mounts 16, peers 59, real 63, result 5, settings 8, version 1
-cargo run --manifest-path rust-engine/Cargo.toml -- conform spec/fixtures   # 372, 0, 0
+cargo run --manifest-path rust-engine/Cargo.toml -- conform spec/fixtures   # 379, 0, 0
 cargo run --manifest-path rust-engine/Cargo.toml -- conform spec/probes     # 10, 0, 0
 target/debug/neuron-engine run spec/examples/alerts.network.json --inputs spec/examples/alerts.inputs.jsonl --trace alert.json
 target/debug/neuron-engine run spec/examples/alerts-python-serve.network.json --inputs spec/examples/alerts.inputs.jsonl

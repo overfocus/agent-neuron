@@ -1,0 +1,10 @@
+{
+  "fixture": 0,
+  "description": "A first line that is a ready object with v 2 refuses the start: hello.v is 1.",
+  "refuses": true,
+  "inputs": [],
+  "script": {
+    "a": {"starts":[{"first":{"type":"ready","v":2}}]}
+  },
+  "expect": []
+}

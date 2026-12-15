@@ -1,0 +1,10 @@
+{
+  "fixture": 0,
+  "description": "ready with maxInflight 1.5, not a whole number, is a protocol error at the first start.",
+  "refuses": true,
+  "inputs": [],
+  "script": {
+    "a": {"starts":[{"maxInflight":1.5}]}
+  },
+  "expect": []
+}

@@ -1,0 +1,24 @@
+{
+  "version": 0,
+  "name": "a-bad-ready-at-a-restart-is-a-failed-start",
+  "description": "The process crashes at 50; the restart at 250 says ready with maxInflight 1.5, a failed start (no refusal: the run has begun); the next restart, at 650 after its backoff, answers.",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "a",
+      "serve": [
+        "neuron-a"
+      ],
+      "timeout": 400
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "a"
+    }
+  ]
+}
