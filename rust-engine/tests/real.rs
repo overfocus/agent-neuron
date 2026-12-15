@@ -567,14 +567,17 @@ fn l1_timeout_sends_cancel_and_frees_the_slot_for_queued_work() {
                 "s",
                 "\"serve\"",
                 &format!(
-                    "[\"python3\", \"{}\", \"1\", \"1000\", \"{}\"]",
+                    "[\"python3\", \"{}\", \"1\", \"5000\", \"{}\"]",
                     progs("composed_serve.py"),
                     log.to_string_lossy()
                 ),
-                ", \"timeout\": 150, \"cost\": {\"credits\": 1}",
+                ", \"timeout\": 1000, \"cost\": {\"credits\": 1}",
             )],
         ),
     );
+    // The timeout is also how long a cancelled call may take to reply before
+    // the process is ended: a busy machine can take a tenth of a second
+    // (the CI Mac did), so it is wide.
     let inputs = inputs_file(&temp, &[("0", "src", "{}"), ("25", "src", "{}")]);
     let out = run_cli(&temp, &net, &inputs, &["--trace", &temp.path("t.json").to_string_lossy()]);
     assert!(out.status.success(), "stderr: {}", stderr(&out));
@@ -633,11 +636,11 @@ fn l1_effect_timeout_sends_cancel_and_records_unknown() {
                 "s",
                 "\"serve\"",
                 &format!(
-                    "[\"python3\", \"{}\", \"1\", \"1000\", \"{}\"]",
+                    "[\"python3\", \"{}\", \"1\", \"5000\", \"{}\"]",
                     progs("composed_serve.py"),
                     log.to_string_lossy()
                 ),
-                ", \"timeout\": 150, \"effect\": true",
+                ", \"timeout\": 1000, \"effect\": true",
             )],
         ),
     );
