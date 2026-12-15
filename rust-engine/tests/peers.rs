@@ -2981,6 +2981,86 @@ fn a_hosted_file_is_called_and_fed() {
     );
 }
 
+/// A hosted file whose `exit` is one serve with one slot, which takes 200 ms.
+fn one_slot_file() -> String {
+    format!(
+        r#"{{
+  "version": 0,
+  "name": "one-slot",
+  "neurons": [
+    {{"id": "srv", "description": "one call at a time", "serve": ["python3", "{}", "200", "1"]}}
+  ],
+  "links": [],
+  "entry": "srv",
+  "exit": "srv"
+}}
+"#,
+        progs("serve.py")
+    )
+}
+
+/// Two calls into a hosted file whose `exit` takes one at a time: the first
+/// reply is in the worker's stream before its trace's `finished`, and the
+/// queued call starts after both (6.2 rule 8).
+#[test]
+fn a_hosted_trace_finishes_after_its_answer_when_a_call_waits() {
+    let temp = Temp::new("graph-one-slot");
+    let file = temp.write("one.network.json", &one_slot_file());
+    let stream = temp.path("stream.jsonl");
+    let port = free_port();
+    let _peer = start_worker(
+        port,
+        TOKEN,
+        "b",
+        &[],
+        &[
+            "--network",
+            file.to_str().expect("a path"),
+            "--stream",
+            stream.to_str().expect("a path"),
+        ],
+    );
+    let (mut first, mut first_reader) = wire(port);
+    let (mut second, mut second_reader) = wire(port);
+    line(
+        &mut first,
+        r#"{"type":"call","id":1,"node":"x","argv":[],"env":[],"input":"{\"n\":1}","timeout":5000}"#,
+    );
+    line(
+        &mut second,
+        r#"{"type":"call","id":2,"node":"x","argv":[],"env":[],"input":"{\"n\":2}","timeout":5000}"#,
+    );
+    for reader in [&mut first_reader, &mut second_reader] {
+        let mut done = String::new();
+        reader.read_line(&mut done).expect("the call replies");
+        assert!(done.contains("\"answer\""), "{done}");
+    }
+    let events = stream_until(&stream, "finished", 2);
+    let shown: Vec<String> = events
+        .iter()
+        .map(|e| format!("{} {}", field(e, "type"), field(e, "trace")))
+        .collect();
+    for (i, e) in events.iter().enumerate() {
+        if field(e, "type") != "finished" {
+            continue;
+        }
+        let trace = field(e, "trace");
+        let later = events[i + 1..]
+            .iter()
+            .any(|x| field(x, "type") != "note" && field(x, "trace") == trace);
+        assert!(!later, "trace {trace} has events after its finished: {shown:?}");
+    }
+    let order: Vec<&str> = events
+        .iter()
+        .filter(|e| field(e, "type") != "note")
+        .map(|e| field(e, "type"))
+        .collect();
+    let first_answer = order.iter().position(|t| *t == "answer").expect("an answer");
+    let first_finished = order.iter().position(|t| *t == "finished").expect("a finished");
+    assert!(first_answer < first_finished, "{shown:?}");
+    assert_eq!(order.iter().filter(|t| **t == "answer").count(), 2, "{shown:?}");
+}
+
 /// An injection the engine cannot take is refused on the worker's stderr and
 /// nothing else changes: the connection stays, and the next one is taken.
 #[test]

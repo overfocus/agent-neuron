@@ -21,7 +21,8 @@ def call(m, delay, cancelled):
     send({"type": "answer", "re": m["re"], "payload": {"n": n * 2}})
 jobs = []
 sys.stdin.readline()
-send({"v": 1, "type": "ready", "maxInflight": 2})
+# A second argument sets the slots (two unless it says).
+send({"v": 1, "type": "ready", "maxInflight": int(sys.argv[2]) if len(sys.argv) > 2 else 2})
 delay = float(sys.argv[1]) if len(sys.argv) > 1 else 0
 for line in sys.stdin:
     try:
