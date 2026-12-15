@@ -1,0 +1,11 @@
+{
+  "fixture": 0,
+  "description": "The network's name is 65 characters, each 'é': one more than 64 (2.1), so check refuses and the engine refuses to start.",
+  "refuses": true,
+  "inputs": [
+    {"at":0,"source":"s","payload":1}
+  ],
+  "expect": [
+
+  ]
+}
