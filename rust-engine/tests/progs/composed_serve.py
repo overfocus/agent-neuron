@@ -1,4 +1,4 @@
-import json, sys, threading, time
+import json, sys, threading
 
 # One serve call per slot, recorded for the test that reads the log: `start`
 # when the call opens, `cancel` when the engine's cancel line reaches it (the
@@ -30,10 +30,8 @@ def run(re_):
     with lock:
         cancels[re_] = cancelled
     rec("start", re_)
-    deadline = time.time() + delay
-    while not cancelled.is_set() and time.time() < deadline:
-        time.sleep(0.01)
-    if cancelled.is_set():
+    # Woken by the cancel itself, not by a poll.
+    if cancelled.wait(delay):
         rec("cancel", re_)
         send({"type": "quiet", "re": re_})
         return
