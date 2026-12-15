@@ -251,9 +251,9 @@ struct Slot {
 /// What one `starts` entry scripted (CONFORMANCE 5.3).
 struct StartSpec {
     ready: Option<u64>, // None: never says ready
-    max_inflight: Option<u64>,
-    ready_v: u64,
-    first: Option<Value>,
+    /// The first line the program writes: `first`, or the `ready` object
+    /// built from `readyV` and `maxInflight`, each as the script wrote it.
+    first_line: Value,
     pong: Option<u64>, // None: never pongs
     end: Option<(u64, String)>,
     ignore_term: bool,
@@ -281,15 +281,51 @@ impl StartSpec {
         });
         StartSpec {
             ready,
-            max_inflight: v.get("maxInflight").and_then(|x| x.as_u64()),
-            ready_v: v.get("readyV").and_then(|x| x.as_i64()).unwrap_or(1).max(0) as u64,
-            first: v.get("first").cloned(),
+            first_line: first_line_of(v),
             pong,
             end,
             ignore_term: v.get("ignoreTerm").and_then(|x| x.as_bool()).unwrap_or(false),
             leaves: v.get("leaves").and_then(|x| x.as_bool()).unwrap_or(false),
             stderr: v.get("stderr").and_then(|x| x.as_str()).map(|s| s.to_string()),
         }
+    }
+}
+
+/// The first line a scripted start writes (CONFORMANCE 5.3): a `first`
+/// object; a `first` string, read as the line it is; or the `ready` object of
+/// `readyV` (1 unless it says) and `maxInflight` (absent unless it says).
+fn first_line_of(start: &Value) -> Value {
+    match start.get("first") {
+        Some(Value::Str(text)) => json::parse(text).unwrap_or_else(|_| Value::Str(text.clone())),
+        Some(line) => line.clone(),
+        None => {
+            let mut ready = vec![
+                ("v".to_string(), start.get("readyV").cloned().unwrap_or(Value::Int(1))),
+                ("type".to_string(), Value::Str("ready".to_string())),
+            ];
+            if let Some(limit) = start.get("maxInflight") {
+                ready.push(("maxInflight".to_string(), limit.clone()));
+            }
+            Value::Obj(ready)
+        }
+    }
+}
+
+/// Why a scripted first line is not the `ready` the engine's `hello` (v 1)
+/// asks for (SPEC 3.2), or None when it is.
+fn ready_line_error(line: &Value) -> Option<String> {
+    if line.get("type").and_then(Value::as_str) != Some("ready") {
+        return Some("the first line is not a ready object".into());
+    }
+    if line.get("v").and_then(Value::as_i64) != Some(1) {
+        return Some("ready.v differs from hello.v".into());
+    }
+    match line.get("maxInflight") {
+        None => None,
+        Some(x) => match x.as_u64() {
+            Some(n) if n >= 1 => None,
+            _ => Some("the ready's maxInflight is not an integer of at least 1".into()),
+        },
     }
 }
 
@@ -4555,7 +4591,7 @@ impl Engine {
         let ready = self.proc_of(node).map(|p| p.ready).unwrap_or(false);
         if !ready && self.is_real() {
             match line {
-                Line::Obj(v) => match self.ready_line_error(&v, 1) {
+                Line::Obj(v) => match ready_line_error(&v) {
                     None => self.ready_ok(node, gen, v.get("maxInflight").and_then(|x| x.as_u64())),
                     Some(why) => self.start_failed(node, gen, why, false),
                 },
@@ -5213,28 +5249,19 @@ impl Engine {
         if !valid {
             return;
         }
-        let (first, ready_v, max_inflight) = {
+        let line = {
             let s = self.serves.get(&server).expect("server");
             let p = s.cur.as_ref().expect("cur");
-            (p.spec.first.clone(), p.spec.ready_v, p.spec.max_inflight)
+            p.spec.first_line.clone()
         };
         // Validation (3.2, CONFORMANCE 4.3): the first line is a valid
-        // `ready` object, with `v` 1 and a `maxInflight` of at least 1.
-        let reason = match &first {
-            Some(line) => self.ready_line_error(line, ready_v),
-            None => {
-                if ready_v != 1 {
-                    Some("ready.v differs from hello.v".to_string())
-                } else if max_inflight.map(|mi| mi < 1).unwrap_or(false) {
-                    Some("the ready's maxInflight is not an integer of at least 1".to_string())
-                } else {
-                    None
-                }
-            }
-        };
+        // `ready` object, with the `v` of the engine's `hello` and a
+        // `maxInflight`, if any, of at least 1; that line's limit is the one
+        // that holds.
+        let reason = ready_line_error(&line);
         if reason.is_none() {
             // The process is ready; its run clock starts now.
-            let max = max_inflight.unwrap_or(1);
+            let max = line.get("maxInflight").and_then(Value::as_u64).unwrap_or(1);
             let now = self.now;
             let end_at = {
                 let mut armed = None;
@@ -5273,25 +5300,6 @@ impl Engine {
         let gid = s.cur.as_ref().filter(|p| p.gen == gen).and_then(|p| p.gid);
         s.graces.push(Grace { gen, gid });
         self.arm(self.now + 2000, Wake::ServeGrace { server, gen });
-    }
-
-    fn ready_line_error(&self, line: &Value, ready_v: u64) -> Option<String> {
-        let Some(t) = line.get("type").and_then(|v| v.as_str()) else {
-            return Some("the first line is not a ready object".into());
-        };
-        if t != "ready" {
-            return Some("the first line is not a ready object".into());
-        }
-        if line.get("v").and_then(|v| v.as_i64()) != Some(ready_v as i64) {
-            return Some("ready.v differs from hello.v".into());
-        }
-        match line.get("maxInflight") {
-            None => None,
-            Some(x) => match x.as_u64() {
-                Some(n) if n >= 1 => None,
-                _ => Some("the ready's maxInflight is not an integer of at least 1".into()),
-            },
-        }
     }
 
     /// The process's scripted end (5.3): `exit` at once, `closeStdout` with the

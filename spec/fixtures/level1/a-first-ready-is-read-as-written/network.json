@@ -1,0 +1,23 @@
+{
+  "version": 0,
+  "name": "a-first-ready-is-read-as-written",
+  "description": "The first line is the ready object written, maxInflight 2: two calls run at once. readyV and maxInflight, written for a built ready, do not apply to it.",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "a",
+      "serve": [
+        "neuron-a"
+      ]
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "a"
+    }
+  ]
+}
