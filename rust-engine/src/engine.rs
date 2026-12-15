@@ -4470,18 +4470,24 @@ impl Engine {
     /// `crash` is the process's exit at that instant; a `hang` never answers.
     fn fire_l1_reply(&mut self, work: usize) {
         // The process writes its scheduled lines whatever the engine did to
-        // the call (a cut call's answers arrive and are discarded by their
-        // `re`); a work that is done no longer has a program to answer.
+        // the call, unless it was cancelled and has `onCancel` (below): a cut
+        // call's answers arrive and are discarded by their `re`; a work that
+        // is done no longer has a program to answer.
         let running = self.works.get(work).map(|w| w.running()).unwrap_or(false);
         if !running {
             return;
         }
         let node = self.works[work].node;
-        // A cancelled `re` writes its line all the same when the program
-        // ignores the cancel: `reply_line` discards it and frees the slot
-        // (3.2), which commits the cut call.
+        // A cancelled `re` without `onCancel` writes its line all the same,
+        // for that program ignores the cancel: `reply_line` discards it and
+        // frees the slot (3.2), which commits the cut call.
         let gen = self.proc_of(node).map(|p| p.gen).unwrap_or(0);
         let entry = self.works[work].entry.clone().expect("the call has an entry");
+        // A program with `onCancel` abandons its scheduled reply once the
+        // cancel arrives: only the cancel's reply answers it (CONFORMANCE 5.1).
+        if entry.on_cancel.is_some() && self.slot_cancelled(node, work) {
+            return;
+        }
         let (lines, crash, hang) = script_lines(&entry.reply, self.works[work].re);
         if crash {
             // The process exits with status 1: nothing; the crash follows.

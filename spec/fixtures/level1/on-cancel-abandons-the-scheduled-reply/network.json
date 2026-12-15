@@ -1,0 +1,23 @@
+{
+  "version": 0,
+  "name": "on-cancel-abandons-the-scheduled-reply",
+  "description": "A neuron with onCancel abandons its scheduled reply: the replaced call's reply due at 60 never comes; the cancel reply at 90 frees the slot, then the next call starts.",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "a",
+      "serve": [
+        "neuron-a"
+      ]
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "a"
+    }
+  ]
+}

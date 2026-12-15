@@ -1,0 +1,24 @@
+{
+  "version": 0,
+  "name": "on-cancel-abandons-the-reply-after-a-timeout",
+  "description": "A call that timed out at 100 has onCancel: its reply due at 150 never comes; the cancel reply at 200 frees the slot, and the waiting call starts and answers then.",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "a",
+      "serve": [
+        "neuron-a"
+      ],
+      "timeout": 100
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "a"
+    }
+  ]
+}
