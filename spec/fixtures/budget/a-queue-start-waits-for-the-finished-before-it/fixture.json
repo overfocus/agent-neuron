@@ -1,0 +1,29 @@
+{
+  "fixture": 0,
+  "description": "a (level 1, one slot, cost 1) has three traces queued: when A's reply frees the slot, B is refused for its budget of 0 and finishes, A finishes, and only then does C reserve and start (6.2 rule 8).",
+  "notes": true,
+  "finished": true,
+  "inputs": [
+    {"at":0,"source":"s","payload":"A"},
+    {"at":0,"source":"s","payload":"B","budget":{"credits":0}},
+    {"at":0,"source":"s","payload":"C"}
+  ],
+  "script": {
+    "a": {"calls":[{"after":10,"reply":{"quiet":true}},{"after":5,"reply":{"quiet":true}}]}
+  },
+  "expect": [
+    {"type":"signal","t":0,"id":"#1","from":"s","to":["a"],"trace":"#1","hops":0,"payload":{"type":"text","text":"A"}},
+    {"type":"note","t":0,"neuron":"a","what":"reserve","units":{"credits":1}},
+    {"type":"signal","t":0,"id":"#2","from":"s","to":["a"],"trace":"#2","hops":0,"payload":{"type":"text","text":"B"}},
+    {"type":"signal","t":0,"id":"#3","from":"s","to":["a"],"trace":"#3","hops":0,"payload":{"type":"text","text":"C"}},
+    {"type":"note","t":10,"neuron":"a","what":"commit","units":{"credits":1},"ms":10,"basis":"estimated"},
+    {"type":"quiet","t":10,"id":"#4","from":"a","to":["s"],"trace":"#1","replyTo":"#1","hops":1},
+    {"type":"finished","t":10,"trace":"#1","status":"done","remaining":{"credits":9}},
+    {"type":"error","t":10,"id":"#2","from":"s","to":["a"],"trace":"#2","hops":0,"neuron":"a","message":"budget: needs 1 credits, 0 left","code":"budget","payload":{"type":"text","text":"B"}},
+    {"type":"finished","t":10,"trace":"#2","status":"exhausted","remaining":{"credits":0}},
+    {"type":"note","t":10,"neuron":"a","what":"reserve","units":{"credits":1}},
+    {"type":"note","t":15,"neuron":"a","what":"commit","units":{"credits":1},"ms":5,"basis":"estimated"},
+    {"type":"quiet","t":15,"id":"#5","from":"a","to":["s"],"trace":"#3","replyTo":"#3","hops":1},
+    {"type":"finished","t":15,"trace":"#3","status":"done","remaining":{"credits":9}}
+  ]
+}

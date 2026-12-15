@@ -4449,6 +4449,10 @@ impl Engine {
                 break;
             };
             let Some(next) = s.queue.remove(next_index) else { break };
+            // What ended before this start reports its `finished` first: the
+            // reply that freed the slot, a queued call refused for its budget
+            // (6.2 rule 8).
+            self.finish_check(None);
             self.signal_line(next);
         }
     }
