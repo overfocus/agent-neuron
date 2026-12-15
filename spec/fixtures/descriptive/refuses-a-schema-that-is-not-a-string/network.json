@@ -1,0 +1,24 @@
+{
+  "$schema": 123,
+  "version": 0,
+  "name": "refuses-a-schema-that-is-not-a-string",
+  "description": "A network's $schema is for editors and changes nothing, but it is a string (2.1): the number 123 fails check, and the engine refuses to start.",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "a",
+      "run": [
+        "neuron-a"
+      ]
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "a"
+    }
+  ]
+}

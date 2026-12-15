@@ -686,6 +686,10 @@ fn from_json(v: &Value, dir: Option<&Path>, scan: &Scan, out: &mut Vec<Diag>) ->
             push(FILE_SPAN, scan, k, &format!("unknown top-level field '{}'", k), out);
         }
     }
+    // For editors and otherwise ignored, but a string all the same (2.1).
+    if matches!(v.get("$schema"), Some(x) if x.as_str().is_none()) {
+        push(FILE_SPAN, scan, "$schema", "$schema must be a string", out);
+    }
     match v.get("version") {
         None => push(FILE_SPAN, scan, "version", "version is required", out),
         Some(Value::Int(0)) => {}
@@ -1083,6 +1087,14 @@ fn neuron_of_file(nv: &Value, i: usize, dir: Option<&Path>, scan: &Scan, span: S
                 scan,
                 "neuron",
                 &format!("the neuron file '{}': '{}' is not the neuron's own (2.10)", rel, k),
+                out,
+            );
+        } else if k == "$schema" && v.as_str().is_none() {
+            push(
+                span,
+                scan,
+                "neuron",
+                &format!("the neuron file '{}': $schema must be a string", rel),
                 out,
             );
         } else if !matches!(k, "$schema" | "version") {
