@@ -27,6 +27,15 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
+/// Log a line on stderr. A line that cannot be written is lost and changes
+/// nothing else: `eprintln!` panics on a closed or full stderr, which would
+/// turn the server's normal exit into a panic (issue #86).
+macro_rules! note {
+    ($($arg:tt)*) => {
+        host::say(&format!($($arg)*))
+    };
+}
+
 const SERVER_NAME: &str = "agent-neuron";
 const SERVER_VERSION: &str = "0.0.0";
 /// The protocol versions this server speaks: the handshake answers with the
@@ -57,7 +66,7 @@ pub fn main(args: &[String]) {
         [] => serve(),
         [flag, addr] if flag == "--listen" => serve_http(addr),
         _ => {
-            eprintln!("usage: neuron-engine mcp [--listen host:port]");
+            note!("usage: neuron-engine mcp [--listen host:port]");
             std::process::exit(2);
         }
     }
@@ -166,13 +175,13 @@ pub fn serve() {
     host::spawn_thread("mcp-notifies", move || write_notices(wshared, notices));
     let initialized = shared.initialized.clone();
     let mut server = Server { shared, initialized };
-    eprintln!("mcp: agent-neuron {SERVER_VERSION} ready on stdin/stdout");
+    note!("mcp: agent-neuron {SERVER_VERSION} ready on stdin/stdout");
     let stdin = std::io::stdin();
     for line in BufReader::new(stdin.lock()).lines() {
         let line = match line {
             Ok(line) => line,
             Err(e) => {
-                eprintln!("mcp: stdin failed ({e}); the server closed");
+                note!("mcp: stdin failed ({e}); the server closed");
                 break;
             }
         };
@@ -191,7 +200,7 @@ pub fn serve() {
     if let Some(temp) = &server.shared.temp {
         let _ = std::fs::remove_dir_all(temp);
     }
-    eprintln!("mcp: the client is gone; the server closed");
+    note!("mcp: the client is gone; the server closed");
     std::process::exit(0);
 }
 
@@ -199,7 +208,7 @@ fn temp_dir() -> Option<PathBuf> {
     for _ in 0..16 {
         let mut random = [0_u8; 16];
         if let Err(e) = std::fs::File::open("/dev/urandom").and_then(|mut file| file.read_exact(&mut random)) {
-            eprintln!("mcp: a random trace directory name could not be made ({e}); keep_trace will fail");
+            note!("mcp: a random trace directory name could not be made ({e}); keep_trace will fail");
             return None;
         }
         let token = random.iter().map(|b| format!("{b:02x}")).collect::<String>();
@@ -210,12 +219,12 @@ fn temp_dir() -> Option<PathBuf> {
             Ok(()) => return Some(temp),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
             Err(e) => {
-                eprintln!("mcp: the trace directory {temp:?} could not be created ({e}); keep_trace will fail");
+                note!("mcp: the trace directory {temp:?} could not be created ({e}); keep_trace will fail");
                 return None;
             }
         }
     }
-    eprintln!("mcp: a fresh trace directory could not be created; keep_trace will fail");
+    note!("mcp: a fresh trace directory could not be created; keep_trace will fail");
     None
 }
 
@@ -258,7 +267,7 @@ fn serve_http(addr: &str) {
     let listener = match TcpListener::bind(addr) {
         Ok(listener) => listener,
         Err(e) => {
-            eprintln!("mcp: cannot listen on {addr} ({e})");
+            note!("mcp: cannot listen on {addr} ({e})");
             std::process::exit(2);
         }
     };
@@ -266,7 +275,7 @@ fn serve_http(addr: &str) {
     let (shared, notices) = new_shared();
     drop(notices); // no unsolicited stream on this transport
     let sessions = Arc::new(Mutex::new(HashMap::<String, Arc<AtomicBool>>::new()));
-    eprintln!("mcp: listening on {local} (Streamable HTTP: POST /mcp, GET is 405)");
+    note!("mcp: listening on {local} (Streamable HTTP: POST /mcp, GET is 405)");
     for stream in listener.incoming() {
         let Ok(stream) = stream else { continue };
         let shared = shared.clone();
@@ -275,7 +284,7 @@ fn serve_http(addr: &str) {
             .name("mcp-http".into())
             .spawn(move || http_connection(stream, shared, sessions));
         if let Err(e) = spawned {
-            eprintln!("mcp: a connection thread could not start ({e})");
+            note!("mcp: a connection thread could not start ({e})");
         }
     }
 }
@@ -496,7 +505,7 @@ fn http_connection(mut stream: TcpStream, shared: Arc<Shared>, sessions: Arc<Mut
                         let id = match new_session_id() {
                             Ok(id) => id,
                             Err(e) => {
-                                eprintln!("mcp: fresh OS entropy is unavailable; the session was refused ({e})");
+                                note!("mcp: fresh OS entropy is unavailable; the session was refused ({e})");
                                 return respond(&mut stream, "500 Internal Server Error", &[], b"");
                             }
                         };
@@ -526,7 +535,7 @@ fn write_line(out: &Mutex<std::io::Stdout>, line: &str) {
         .and_then(|_| lock.write_all(b"\n"))
         .and_then(|_| lock.flush())
     {
-        eprintln!("mcp: stdout failed ({e}); the line was lost");
+        note!("mcp: stdout failed ({e}); the line was lost");
     }
 }
 
@@ -565,7 +574,7 @@ impl Server {
         match json::parse(line) {
             Ok(req) => self.request(req),
             Err(e) => {
-                eprintln!("mcp: a line was not JSON");
+                note!("mcp: a line was not JSON");
                 Some(self.reply(
                     Value::Null,
                     Err(rpc_err(-32700, format!("Parse error: the line is not JSON ({e})"))),
@@ -621,12 +630,12 @@ impl Server {
                 // tool call here runs to its own end); anything else unknown
                 // is ignored, as JSON-RPC says a notification must be.
                 if !matches!(method.as_str(), "notifications/initialized" | "notifications/cancelled") {
-                    eprintln!("mcp: ignored the notification {method}");
+                    note!("mcp: ignored the notification {method}");
                 }
                 None
             }
             Some(id) => {
-                eprintln!("mcp: {method}");
+                note!("mcp: {method}");
                 let result = self.call(&method, req.get("params"));
                 Some(self.reply(id, result))
             }
@@ -891,7 +900,7 @@ impl Server {
         host::spawn_thread(&format!("mcp-run-{id}"), move || {
             job_body(spec, job_of_thread, live, core, ended, temp)
         });
-        eprintln!("mcp: run {id} started");
+        note!("mcp: run {id} started");
         (Obj::new().str("job_id", id).build(), false)
     }
 
@@ -1071,10 +1080,10 @@ impl Server {
         }
         if add {
             self.shared.subs.lock().unwrap_or_else(|e| e.into_inner()).insert(uri.to_string());
-            eprintln!("mcp: subscribed {uri}");
+            note!("mcp: subscribed {uri}");
         } else {
             self.shared.subs.lock().unwrap_or_else(|e| e.into_inner()).remove(uri);
-            eprintln!("mcp: unsubscribed {uri}");
+            note!("mcp: unsubscribed {uri}");
         }
         Ok(Value::Obj(Vec::new()))
     }
@@ -1668,7 +1677,7 @@ fn job_body(spec: RunSpec, id: String, live: Live, core: Arc<Mutex<JobCore>>, en
         *e = true;
         ended.1.notify_all();
     }
-    eprintln!("mcp: run {id} ended: {said}");
+    note!("mcp: run {id} ended: {said}");
 }
 
 /// The body of a job's `run://{id}` resource: the running state while the

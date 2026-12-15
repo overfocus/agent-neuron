@@ -5,7 +5,7 @@
 // The suites of this crate run one test at a time (.cargo/config.toml: real
 // processes and real deadlines are timing-sensitive), and so do these.
 use rust_engine::json::{self, Value};
-use std::io::{BufRead, Write as _};
+use std::io::{BufRead, BufReader, Read as _, Write as _};
 use std::os::unix::fs::{symlink, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
@@ -1738,4 +1738,39 @@ fn the_server_leaves_when_the_client_closes() {
     // the window would be a line the server owed nobody.
     let extra = c.lines.recv_timeout(Duration::from_secs(2));
     assert!(extra.is_err(), "the server said more after it left: {extra:?}");
+}
+
+/// A stderr that cannot be written loses its log lines and nothing else:
+/// the server still answers the handshake and exits 0 (issue #86).
+#[test]
+fn an_unwritable_stderr_does_not_panic_the_server() {
+    let full = std::fs::OpenOptions::new()
+        .write(true)
+        .open("/dev/full")
+        .expect("/dev/full opens for writing");
+    let mut child = Command::new(engine())
+        .arg("mcp")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::from(full))
+        .spawn()
+        .expect("the server starts");
+    let mut stdin = child.stdin.take().expect("stdin");
+    let mut stdout = BufReader::new(child.stdout.take().expect("stdout"));
+    writeln!(
+        stdin,
+        r#"{{"jsonrpc":"2.0","id":1,"method":"initialize","params":{{"protocolVersion":"2024-11-05","clientInfo":{{"name":"t","version":"1"}}}}}}"#
+    )
+    .expect("the request is written");
+    let mut line = String::new();
+    stdout.read_line(&mut line).expect("the reply is read");
+    let reply = json::parse(line.trim())
+        .unwrap_or_else(|e| panic!("no JSON reply on an unwritable stderr ({e}): {line:?}"));
+    assert_eq!(reply.get("jsonrpc").and_then(|v| v.as_str()), Some("2.0"));
+    assert!(reply.get("result").is_some(), "{}", json::write(&reply));
+    drop(stdin);
+    let mut rest = String::new();
+    let _ = stdout.read_to_string(&mut rest);
+    let status = child.wait().expect("the server exits");
+    assert!(status.success(), "the server exit status is {status}");
 }
