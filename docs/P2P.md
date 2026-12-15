@@ -1,9 +1,9 @@
 # P2P: one graph, several referees
 
-**Status: planning note (2026-11-09), P0 built, P0.5 built.** The destination
+**Status: planning note (2026-11-09); P0, P0.5, P1 and P2 built; P3, P4 and P5 planned.** The destination
 and the placement rule below are accepted — [decision 0013](decisions/0013-p2p.md)
 is the decision of record. P0 (one call on a peer, `run --peers`) and P0.5 (a
-whole network as one neuron on a peer, `peer --network`) are built and gated.
+whole network as one neuron on a peer, `peer --network`) are built and gated, and so are P1 (cancel and `serve` over the wire) and P2 (placement by node path); the build order's gates give the counts of their day.
 This note reads the Rust engine's own seams, names the three things "P2P" could
 mean here, picks one, and puts a build order down with the contract cost of each
 step.

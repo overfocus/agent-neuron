@@ -1656,6 +1656,8 @@ to the text, what it leaves out and what it chose where the text is silent. Its 
 - **Budgets** (section 10): all of it.
 - **Peers** ([decision 0013](decisions/0013-p2p.md), `docs/P2P.md`): `run --peers <file>` places some of a
   network's neurons on other engines (`neuron-engine peer`). The text does not specify it.
+- **Mounts** ([decision 0027](decisions/0027-a-run-may-mount-mcp-servers.md), `docs/MCP-MOUNTS.md`): `run --mount
+  <uri>` mounts an MCP server for the run's length and puts its tools on `PATH`. The text does not specify it.
 - **Process start failure** (no such executable) is an `exit` error, `exit 127:`
   then the reason; the table in 6.1 has no row for it.
 - **The inside of a composed neuron** is not available from a run: its events are discarded (2.6). An operator's

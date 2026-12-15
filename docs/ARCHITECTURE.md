@@ -11,7 +11,7 @@ normative. The contract is [SPEC.md](SPEC.md), [`spec/fixtures/`](../spec/fixtur
 
 ```
 MODEL
-  network file  = closed JSON, version 0: {version,name,neurons[],links[],entry?,exit?,budget?}
+  network file  = closed JSON, version 0: {version,name,description?,neurons[],links[],entry?,exit?,budget?,ground?}
   neuron        = wrapper around ONE thing; exactly one kind:
     source   root signals enter here (no program)
     run      level 0: argv, one process per call, stdin=input JSON, stdout=answer, exit code
@@ -26,8 +26,8 @@ MODEL
   input         {at, source, payload, replaces?, budget?}; `replaces` is the staleness key and rides the signal
   signal        payload + trace id + cause; link from->to carries answers; `to`-less reply routes by links
   trace         one root signal and everything it causes; ends with `finished`
-  events        signal, answer, quiet, error, unknown, drop{reason,phase}, note{what: reserve|commit|cancel|term|kill|restart|junk|inject}, finished
-  outcome/call  exactly one: answer | quiet | error(code: exit|timeout|junk|output|http|inner|budget|start|neuron) | unknown (effect call that started, outcome not knowable)
+  events        signal, answer, quiet, error, unknown, drop{reason,phase}, note{what: reserve|commit|cancel|term|kill|restart|retry|junk|inject|...}, finished
+  outcome/call  exactly one: answer | quiet | error(code: exit|timeout|junk|output|http|inner|budget|start|neuron|crash|protocol) | unknown (effect call that started, outcome not knowable)
   staleness     newer signal on same `replaces` key cuts older work: Held/Queued -> drop phase `waiting`; Running -> cancel (effect: marked, never cut; a composed effect call: cut until an effect inside has started, marked after)
   budget        pool per trace; check -> reserve at call START -> commit when program over
   queued        (level 1 slot, maxInflight place, --at-once): not started => no reserve, timeout not counting, never unknown, keeps trace open
@@ -41,14 +41,14 @@ ONE ENGINE (conformance = scripted host, virtual time)
   gate        `npm run check` = cargo fmt --check, clippy -D warnings, cargo test --release, then conform spec/fixtures and spec/probes; fixtures by area in spec/fixtures/<area>/
 
 RUST ENGINE  rust-engine/src
-  engine.rs 5.5k  the Engine: nodes, works, sigs, heap of wake-ups, all rules
+  engine.rs 6.4k  the Engine: nodes, works, sigs, heap of wake-ups, all rules
   host.rs         real host: spawn groups, reader threads -> ONE mpsc queue of Ev (stamped when read); Post handle (Clone)
   peers.rs        wire, driver side (Peers) + worker side (`peer` command), Hosted, Gate
   net.rs          parse/validate network + neuron files      check.rs  `check` command
   run.rs          `run` command glue, RunOpts, live stdin producer, live_input_of
   desk.rs         human page (HTTP), grants                  http.rs   http neurons
   confine.rs + proxy.rs   sandbox-exec profile from `may`, loopback connect proxy (macOS only)
-  mcp.rs          stdio JSON-RPC, five tools                 trace.rs  trace file + Stream
+  mcp.rs          stdio JSON-RPC, six tools                  trace.rs  trace file + Stream
   runner.rs + fixture.rs  conformance runner (scripted host; leak check for forgetting)
 
   STATE
