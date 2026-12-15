@@ -99,6 +99,8 @@ impl RawServer {
         let response = response.to_vec();
         let thread = std::thread::spawn(move || {
             let (mut stream, _) = listener.accept().expect("the raw client");
+            // Each fragment goes out as it is written, not held for an ACK.
+            let _ = stream.set_nodelay(true);
             let mut request = [0u8; 4096];
             let _ = stream.read(&mut request);
             for bytes in response.chunks(fragment) {

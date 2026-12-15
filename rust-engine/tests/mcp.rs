@@ -975,9 +975,9 @@ fn run_network_times_out_at_the_deadline() {
 fn make_fifo(path: &Path) {
     use std::os::unix::ffi::OsStrExt;
     // mkfifo via extern "C" (std-only path of this crate).
-    unsafe {
-        mkfifo(path.as_os_str().as_bytes().as_ptr() as *const i8, 0o644);
-    }
+    // The C call reads up to a NUL byte, which a Rust path does not end with.
+    let c = std::ffi::CString::new(path.as_os_str().as_bytes()).expect("a path without NUL");
+    assert_eq!(unsafe { mkfifo(c.as_ptr(), 0o644) }, 0, "mkfifo {}", path.display());
 }
 
 #[cfg(unix)]
