@@ -698,7 +698,8 @@ fn from_json(v: &Value, dir: Option<&Path>, scan: &Scan, out: &mut Vec<Diag>) ->
     let name = match v.get("name") {
         None => String::new(),
         Some(Value::Str(s)) => {
-            if s.is_empty() || s.len() > 64 {
+            // Characters, as the schema's maxLength counts them, not bytes.
+            if s.is_empty() || s.chars().count() > 64 {
                 push(FILE_SPAN, scan, "name", "name must be 1 to 64 characters", out);
             }
             s.clone()
