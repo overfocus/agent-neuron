@@ -1322,7 +1322,7 @@ fn neuron(nv: &Value, i: usize, dir: Option<&Path>, scan: &Scan, span: Span, out
             // kept, or the rules on budgets and cycles would miss it here.
             None => {
                 let mut node = empty_node(Kind::Run(Vec::new()));
-                node.id = nv.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                node.id = nv.get("id").and_then(|v| v.as_str()).filter(|s| is_id(s)).unwrap_or("").to_string();
                 node.opts.max_hops = nv.get("maxHops").and_then(|v| v.as_u64());
                 node.opts.cost = nv
                     .get("cost")
