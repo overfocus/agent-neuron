@@ -788,6 +788,27 @@ fn check_says_nothing_false_of_a_neuron_it_refused() {
     }
 }
 
+/// An entry with an id that is not one is said once, as an inline neuron's.
+#[test]
+fn check_says_a_bad_id_on_an_entry_as_it_says_one_inline() {
+    let temp = tempfile();
+    std::fs::write(temp.path().join("a.neuron.json"), r#"{"version": 0, "run": ["/bin/cat"]}"#).expect("the neuron file");
+    let net = temp.path().join("n.json");
+    let mut said = Vec::new();
+    for neuron in [r#""neuron": "a.neuron.json""#, r#""run": ["/bin/cat"]"#] {
+        std::fs::write(
+            &net,
+            format!(
+                r#"{{"version": 0, "name": "n", "neurons": [{{"id": "s", "source": true}}, {{"id": "1a", {neuron}}}],
+                "links": [{{"from": "s", "to": "1a"}}]}}"#
+            ),
+        )
+        .expect("the network");
+        said.push(err_lines(&check::tree(net.to_string_lossy().as_ref())).len());
+    }
+    assert_eq!(said, [2, 2]);
+}
+
 #[test]
 fn check_takes_at_on_every_neuron() {
     let path = fixture_network("descriptive/at-changes-nothing");
