@@ -1,0 +1,7 @@
+{
+  "$schema": 123,
+  "version": 0,
+  "run": [
+    "neuron-a"
+  ]
+}

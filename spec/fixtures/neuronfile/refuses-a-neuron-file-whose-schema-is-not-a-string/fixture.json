@@ -1,0 +1,11 @@
+{
+  "fixture": 0,
+  "description": "A neuron file's $schema is a string, as the network's is (2.10): the number 123 fails check, and the engine refuses to start.",
+  "refuses": true,
+  "inputs": [
+    {"at":0,"source":"s","payload":1}
+  ],
+  "expect": [
+
+  ]
+}

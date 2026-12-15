@@ -1,0 +1,11 @@
+{
+  "fixture": 0,
+  "description": "A network's $schema is for editors and changes nothing, but it is a string (2.1): the number 123 fails check, and the engine refuses to start.",
+  "refuses": true,
+  "inputs": [
+    {"at":0,"source":"s","payload":1}
+  ],
+  "expect": [
+
+  ]
+}

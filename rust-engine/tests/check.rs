@@ -546,6 +546,34 @@ impl Drop for Temp {
 
 static COUNTER: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
+/// `$schema` is for editors and changes nothing, but it is a string (SPEC 2.1,
+/// 2.10): in a network, the error sits at the key; in a neuron file, at the
+/// entry's `neuron` key, as the file's other errors do.
+#[test]
+fn check_refuses_a_schema_that_is_not_a_string_where_it_is() {
+    for (fixture, want, line, col) in [
+        (
+            "descriptive/refuses-a-schema-that-is-not-a-string",
+            "$schema must be a string",
+            2,
+            3,
+        ),
+        (
+            "neuronfile/refuses-a-neuron-file-whose-schema-is-not-a-string",
+            "the neuron file 'a.neuron.json': $schema must be a string",
+            12,
+            7,
+        ),
+    ] {
+        let path = fixture_network(fixture);
+        let diags = check::tree(path.to_string_lossy().as_ref());
+        let errs: Vec<_> = diags.iter().filter(|d| d.error).collect();
+        assert_eq!(errs.len(), 1, "{fixture}: {errs:?}");
+        assert_eq!(errs[0].message, want, "{fixture}");
+        assert_eq!(errs[0].pos.map(|p| (p.line, p.column)), Some((line, col)), "{fixture}");
+    }
+}
+
 #[test]
 fn check_refusal_an_at_that_is_not_three_numbers() {
     let path = fixture_network("descriptive/refuses-an-at-that-is-not-three-numbers");
