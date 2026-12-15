@@ -1,0 +1,29 @@
+{
+  "version": 0,
+  "name": "l1-a-protocol-error-finishes-before-the-queue-starts",
+  "description": "a (level 1, one slot, cost 1): A's reply breaks the protocol; its error and its trace's finished come before the queued C reserves and starts (6.2 rule 8).",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "a",
+      "serve": [
+        "neuron-a"
+      ],
+      "cost": {
+        "credits": 1
+      }
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "a"
+    }
+  ],
+  "budget": {
+    "credits": 10
+  }
+}

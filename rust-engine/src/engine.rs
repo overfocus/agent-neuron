@@ -4449,6 +4449,10 @@ impl Engine {
                 break;
             };
             let Some(next) = s.queue.remove(next_index) else { break };
+            // What ended before this start reports its `finished` first (6.2
+            // rule 8): a queued call refused for its budget, and the call that
+            // freed the slot, which every caller has marked done and reported.
+            self.finish_check(None);
             self.signal_line(next);
         }
     }
@@ -4606,9 +4610,9 @@ impl Engine {
                 self.commit_call(work);
                 self.emit_fail(work, "junk", &format!("junk on stdout: {}", trim_2000(&text)));
                 let node = self.works[work].node;
+                self.set_done(work);
                 self.free_slot(work);
                 self.drain_serve(node);
-                self.set_done(work);
                 self.finish_check(None);
             }
         }
@@ -4716,9 +4720,9 @@ impl Engine {
         let node = self.works[work].node;
         self.commit_call(work);
         self.emit_fail(work, "protocol", &format!("protocol: {}", cause));
+        self.set_done(work);
         self.free_slot(work);
         self.drain_serve(node);
-        self.set_done(work);
         self.finish_check(None);
     }
 
@@ -5727,9 +5731,10 @@ impl Engine {
             // A later reply of exit is discarded; the slot frees like any
             // other (3.2).
             let node = self.works[work].node;
+            self.set_done(work);
             self.free_slot(work);
             self.drain_serve(node);
-            self.set_done(work);
+            self.finish_check(None);
             return;
         }
         self.works[cw].exit_replied = true;
@@ -5741,7 +5746,6 @@ impl Engine {
         self.composed_cancel_inner(cw, false);
         let node = self.works[work].node;
         self.free_slot(work);
-        self.drain_serve(node);
         // A hosted file is the worker's own outer network: its `exit`'s reply
         // is an event of the worker's stream like any other reply there. In
         // every other instance the inside is sealed and nothing is made.
@@ -5759,6 +5763,8 @@ impl Engine {
                 Outcome::Fail { .. } => {}
             }
         }
+        // The next queued call starts after the reply is reported.
+        self.drain_serve(node);
         match outcome {
             Outcome::Fail { code, msg } => {
                 // An inner failure: the composed call's error comes when the

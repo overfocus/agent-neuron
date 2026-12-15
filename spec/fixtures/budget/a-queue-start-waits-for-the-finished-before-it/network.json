@@ -1,0 +1,29 @@
+{
+  "version": 0,
+  "name": "a-queue-start-waits-for-the-finished-before-it",
+  "description": "a (level 1, one slot, cost 1) has three traces queued: when A's reply frees the slot, B is refused for its budget of 0 and finishes, A finishes, and only then does C reserve and start (6.2 rule 8).",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "a",
+      "serve": [
+        "neuron-a"
+      ],
+      "cost": {
+        "credits": 1
+      }
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "a"
+    }
+  ],
+  "budget": {
+    "credits": 10
+  }
+}
