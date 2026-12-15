@@ -1349,6 +1349,29 @@ fn managed_trace_files_refuse_existing_files_and_symlinks() {
     c.stop();
 }
 
+/// A job whose trace cannot be written failed as a tool call, as the
+/// synchronous run does, and its result still says what ran (#65).
+#[test]
+fn a_job_whose_trace_cannot_be_written_is_a_tool_error() {
+    let temp = Temp::new("trace-job");
+    let mut c = Client::start_in(&temp.dir);
+    handshake(&mut c);
+    let net = temp.write("net.json", &network("job", &[("e", "\"run\"", r#"["cat"]"#, "")]));
+    let target = temp.write("target.txt", "untouched");
+    symlink(&target, trace_dir(&temp).join("trace-1.json")).expect("plant trace symlink");
+    let reply = c.rpc(3, &start_call(&net, plain_inputs()));
+    let (body, is_error) = c.tool_body(&reply);
+    assert!(!is_error, "{}", json::write(&body));
+    let job = body.get("job_id").and_then(|j| j.as_str()).expect("job_id").to_string();
+    let reply = c.rpc(4, &poll_call(&job, 10_000));
+    let (body, is_error) = c.tool_body(&reply);
+    assert!(is_error, "{}", json::write(&body));
+    assert_eq!(body.get("status").and_then(|s| s.as_str()), Some("done"));
+    assert!(body.get("trace_error").and_then(|e| e.as_str()).is_some());
+    assert_eq!(std::fs::read_to_string(&target).expect("symlink target"), "untouched");
+    c.stop();
+}
+
 #[test]
 fn an_unwritable_trace_parent_makes_keep_trace_a_tool_error() {
     let uid = Command::new("id").arg("-u").output().expect("query the effective user id");

@@ -113,6 +113,9 @@ struct Notice {
 struct JobCore {
     events: Vec<Value>,
     final_result: Option<Value>,
+    /// The run's result is the tool's error: it did not finish, or its trace
+    /// was asked for and not written.
+    failed: bool,
 }
 
 /// One run the server carries as a job (`start_run`, `poll_run`).
@@ -868,6 +871,7 @@ impl Server {
         let core = Arc::new(Mutex::new(JobCore {
             events: Vec::new(),
             final_result: None,
+            failed: false,
         }));
         let ended = Arc::new((Mutex::new(false), Condvar::new()));
         let job = Arc::new(Job {
@@ -919,10 +923,7 @@ impl Server {
         let core = job.core.lock().unwrap_or_else(|e| e.into_inner());
         match &core.final_result {
             None => (Obj::new().str("status", "running").build(), false),
-            Some(final_result) => {
-                let failed = final_result.get("status").and_then(|s| s.as_str()).is_some_and(|s| s != "done");
-                (final_result.clone(), failed)
-            }
+            Some(final_result) => (final_result.clone(), core.failed),
         }
     }
 
@@ -1658,6 +1659,7 @@ fn job_body(spec: RunSpec, id: String, live: Live, core: Arc<Mutex<JobCore>>, en
     let said = executed.result.get("status").and_then(|s| s.as_str()).unwrap_or("?").to_string();
     if let Ok(mut c) = core.lock() {
         c.final_result = Some(executed.result.clone());
+        c.failed = executed.is_error;
     }
     // The terminal change goes out against the rate limit: the one change a
     // subscriber must not miss.
