@@ -4482,6 +4482,11 @@ impl Engine {
         // (3.2), which commits the cut call.
         let gen = self.proc_of(node).map(|p| p.gen).unwrap_or(0);
         let entry = self.works[work].entry.clone().expect("the call has an entry");
+        // A program with `onCancel` abandons its scheduled reply once the
+        // cancel arrives: only the cancel's reply answers it (CONFORMANCE 5.1).
+        if entry.on_cancel.is_some() && self.slot_cancelled(node, work) {
+            return;
+        }
         let (lines, crash, hang) = script_lines(&entry.reply, self.works[work].re);
         if crash {
             // The process exits with status 1: nothing; the crash follows.
