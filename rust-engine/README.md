@@ -142,7 +142,7 @@ of my own, written into a scratch directory outside the repository.
 ```sh
 cargo fmt --check                                   # max_width 140 (rustfmt.toml)
 cargo clippy --all-targets -- -D warnings           # zero
-cargo test                                          # 343: unit 38, args 4, check 27, composed_identity 7, confine 24, desk 17, http 19, live 14, mcp 33, mcp_http 8, mounts 16, peers 59, real 63, result 5, settings 8, version 1
+cargo test                                          # 344: unit 38, args 4, check 28, composed_identity 7, confine 24, desk 17, http 19, live 14, mcp 33, mcp_http 8, mounts 16, peers 59, real 63, result 5, settings 8, version 1
 cargo run --manifest-path rust-engine/Cargo.toml -- conform spec/fixtures   # 381, 0, 0
 cargo run --manifest-path rust-engine/Cargo.toml -- conform spec/probes     # 10, 0, 0
 target/debug/neuron-engine run spec/examples/alerts.network.json --inputs spec/examples/alerts.inputs.jsonl --trace alert.json
@@ -514,7 +514,7 @@ loader knows the kind: the engine, the trace, the peers and confinement see an o
 Findings are anchored at the entry and name the file. The entry's `args` (decision 0022) are appended
 to the file's command there too, where the file is a `run` or `serve` neuron, and are gone from the
 neuron handed on; `tests/args.rs` starts real programs that answer with the arguments they received.
-Covered by the 19 fixtures of
+Covered by the 22 fixtures of
 `spec/fixtures/neuronfile/`, `tests/check.rs` (each refusal's message) and two real-process tests in
 `tests/confine.rs`.
 
@@ -671,7 +671,7 @@ A `network` neuron states `"effect": true` exactly when its file has an effect n
   after the peer was reached is `unknown`.
 - **An inner neuron's answer is never printed.** A neuron of a composed file that is not `exit` and
   has no outgoing links used to put its answer among the run's printed answers; it does not now.
-- Covered by 16 fixtures in `spec/fixtures/effect/` (on the scripted host), three tests in
+- Covered by 31 fixtures in `spec/fixtures/effect/` (on the scripted host), three tests in
   `tests/real.rs` (real processes: not cut, killed at the timeout, outliving `exit`'s reply) and
   three in `tests/check.rs` (each refusal's message and position). Not tested: a composed effect
   neuron on a peer, an inner effect that is a `serve`, `http` or `human` neuron, and a hosted file.
