@@ -12,6 +12,7 @@
 #   slow <ms>  the request waits <ms>, then answers "json"
 #   hang <ms>  the request waits <ms>, then answers "json" and keeps reading
 import json
+import socketserver
 import sys
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -98,6 +99,12 @@ class Handler(BaseHTTPRequestHandler):
 
 
 class Server(HTTPServer):
+    def server_bind(self):
+        # HTTPServer's own looks up a host name for the address, which can
+        # take half a minute on a machine whose resolver does not answer.
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
+
     # One thread per request, so a slow first request does not hold the next.
     daemon_threads = True
 
