@@ -21,14 +21,17 @@ starts programs, owns their lifetime and records what they answered; what it
 lacks is a way to say "this run may see these MCP servers" and to make the
 mount alive for exactly the run's duration.
 
-## What exists, and what is missing
+## What existed, and what was missing (2026-12-05)
+
+Since decision 0027 every row is built or settled; the table is kept as the
+state the decision started from.
 
 | Piece | State |
 |---|---|
 | The server, mountable by mcpfs (stdio and HTTP) | built, `mcpfs-compat/` |
-| A run's programs seeing a mount | missing |
-| A mount's lifetime tied to a run (start, wait, teardown) | missing |
-| A file-level way to declare the mount | missing; a network field or a side file |
+| A run's programs seeing a mount | missing then; built: `run --mount`, each tool a command on `PATH` |
+| A mount's lifetime tied to a run (start, wait, teardown) | missing then; built: mounted before the run starts, torn down after it, a failed teardown reported and the run exits 1 |
+| A file-level way to declare the mount | not needed: shape A declares it on the command line |
 
 ## Candidate shapes
 

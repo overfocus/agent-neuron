@@ -56,16 +56,20 @@ quiescence): [docs/MULTIPLAYER.md](docs/MULTIPLAYER.md).
 
 ## What's built, what's planned
 
+This table is a summary. The full list is the SPEC's: [Appendix C](docs/SPEC.md#appendix-c-the-engine-in-this-repository-informative)
+says what the engine adds and leaves out, and [Appendix B](docs/SPEC.md#appendix-b-out-of-version-01-informative) what
+version 0.1 leaves out. Where another document disagrees with them, they are right.
+
 | Built | Planned |
 |---|---|
-| A shared decision surface: desk items for several people, quorum by `threshold`, a lead's gate on an `effect`, the merge a real git commit (`npm run demo:team`) | Grants validated at the desk's POST, a `human` hold that survives a restart, presence, run quiescence ([issue #30](https://github.com/overfocus/agent-neuron/issues/30)) |
+| A shared decision surface: desk items for several people, quorum by `threshold`, a lead's gate on an `effect`, the merge a real git commit (`npm run demo:team`) | A `human` hold that survives a restart, presence, run quiescence ([issue #30](https://github.com/overfocus/agent-neuron/issues/30)) |
 | Neurons that wrap scripts and executables (`run`, `serve`), HTTP APIs (`http`) and a person (`human`, answered on a local page: `npm run demo:human`) | A network that rewires itself; durable trails between runs ([issue #30](https://github.com/overfocus/agent-neuron/issues/30) item 1) |
 | Many-to-many links, signals to every link or to named neurons, each signal tracing its chain; trail strength as engine state: `ground` — deposits kept per place, evaporation, a seeded one-link routing for replies that name no `to` ([decision 0012](docs/decisions/0012-the-ground.md)) | Ignore conditions, passive and active channels |
-| Per-neuron `threshold` (N distinct senders must agree), `within`, `replaces` (a newer input cuts stale work) and `maxHops` (loops stop) | Limits other than `maxHops` |
+| Per-neuron `threshold` (N distinct senders must agree), `within`, `replaces` (a newer input cuts stale work) and `maxHops` (loops stop) | A limit on how long a call may wait, by trace or by caller |
 | Network files: a JSON format, a closed schema, a validator and an engine that runs them (`neuron-engine check`, `neuron-engine run`) | A `human` wait that survives a restart |
 | Per-trace budgets, effects that are never cut, a live event stream | A neuron reporting its own spend |
 | The engine, in Rust (`rust-engine/`): real processes, `http` neurons, `human` neurons on the desk, peers on other machines, the MCP server `neuron-engine mcp` | `https` (needs a dependency policy) and packaging of the engine binary for npm |
-| Composed neurons: a whole network behind one wrapper, sealed from outside | Anything that learns: today each call is its own process and nothing is kept |
+| Composed neurons: a whole network behind one wrapper, sealed from outside | Anything that learns between runs: today nothing is kept when a run ends |
 | 385 conformance fixtures any other engine must pass (decisions 0012, 0016's `may`, 0019's neuron file, 0021's `maxInflight` and 0022's `args`, `each`, effects inside a composed file and `retry` included); recorded traces | A real model: no model is called anywhere, every "model" in the demos is a timed stand-in |
 
 ## Try it
@@ -126,7 +130,7 @@ The whole storm is this file, `spec/examples/alerts.network.json`. The programs 
 ## How it compares
 
 - **Unix pipes.** A level-0 neuron is a filter: a program that reads JSON on stdin and writes JSON on stdout. The difference is that neurons form a graph (many in, many out, loops allowed and bounded), not a line.
-- **Node-RED and similar flow files.** The shape is similar: a JSON file lists nodes and links. The difference I am trying for is that each node carries its own firing rules (threshold, staleness, budget, effect), and that those rules have a written specification and conformance fixtures, so another engine can be checked against the first. That happened three times: a TypeScript reference, a Python protocol test written from the text alone, and the Rust engine all passed the same fixtures, until [decision 0023](docs/decisions/0023-one-engine.md) kept only the Rust engine. It passes all 348.
+- **Node-RED and similar flow files.** The shape is similar: a JSON file lists nodes and links. The difference I am trying for is that each node carries its own firing rules (threshold, staleness, budget, effect), and that those rules have a written specification and conformance fixtures, so another engine can be checked against the first. That happened three times: a TypeScript reference, a Python protocol test written from the text alone, and the Rust engine all passed the same fixtures, until [decision 0023](docs/decisions/0023-one-engine.md) kept only the Rust engine. It passes all 383.
 - **Agent frameworks.** They usually put a controller or planner in the middle. Here nothing in the middle decides; and no model is required, since a neuron can be any program. And the top-level deciding can belong to the team: quorum, gates and budgets are neuron fields, so three people agreeing on a merge is the same graph that triages forty alerts by itself (`npm run demo:team`).
 
 I have not benchmarked any of these against it, and this one is far smaller and younger than all of them.
@@ -140,9 +144,9 @@ I have not benchmarked any of these against it, and this one is far smaller and 
 - **No model required.** The network runs on a deterministic engine, so
   neurons can execute without a model. AI is something a neuron *can* hold,
   not something the network depends on.
-- **Many-to-many connections.** Every connection can be bidirectional. A
-  neuron can also be told to ignore input from a connection when other
-  conditions hold.
+- **Many-to-many connections.** A link is one-way; two links make a
+  connection both ways. Telling a neuron to ignore input from a connection
+  when other conditions hold is planned.
 - **Adaptive (the trail is built; habits between runs are planned).** The
   ground ([decision 0012](docs/decisions/0012-the-ground.md)) keeps strength
   per place, evaporates it, and routes replies that name no `to` by a seeded
@@ -174,8 +178,8 @@ habits between runs is still planned.
 
 - **Query and answer:** a simple way to ask a neuron something and get an
   answer back.
-- **Channels, passive and active:** a neuron can broadcast to every neuron,
-  or target one neuron or a set of neurons.
+- **Routing:** a neuron's answer goes to every link, or to the neurons it
+  names. Passive and active channels are planned.
 
 ## Signals
 
@@ -278,7 +282,7 @@ npm run demo:network        # the alert storm from its file, summarised from the
 ```
 
 `check` validates the file against the schema and reports what a schema cannot
-(unknown ids with a "did you mean", a missing composed file, a cycle without
+(an unknown id, with the nearest id, a missing composed file, a cycle without
 `maxHops`, a budget or cost that is not a whole number or names an unknown unit), with line and column. `run` injects the timed inputs into the
 file's sources (one JSON object per line: `at` in ms, `source`, `payload`,
 optional `replaces`, optional `budget` to lower that trace's budget), runs every neuron as a process, forwards answers along
@@ -288,7 +292,7 @@ same `hypothesis` neuron in JavaScript and in Python, and
 `alerts-python.network.json` swaps one for the other. A neuron can also be one
 long-lived process speaking JSON lines (`"serve"`, level 1): the engine starts it
 once, matches replies to calls, sends it `cancel` for stale work, pings it, and
-restarts it with backoff if it dies. `hypothesis_serve.py` is that neuron in 29
+restarts it with backoff if it dies. `hypothesis_serve.py` is that neuron in 30
 lines of standard-library Python, and `alerts-python-serve.network.json` runs the
 storm with it (`npm run demo:network -- spec/examples/alerts-python-serve.network.json`).
 The engine runs every kind of neuron: `source`, level 0 (`run`), level 1 (`serve`),
@@ -367,7 +371,7 @@ test that measured the fixtures is gone) is said plainly in the decision.
 
 #### The engine, in Rust
 
-[`rust-engine/`](rust-engine/) is the engine the fixtures were asking for: written from [SPEC](docs/SPEC.md), [CONFORMANCE](docs/CONFORMANCE.md), the network schema and the fixtures alone (the TypeScript engine of the day was used as a black box), in Rust with the standard library only (a one-package `Cargo.lock`, nothing fetched). It runs a real network end to end: the process layer (level 0 `run`, level 1 `serve`, pings, restart backoff, SIGTERM then SIGKILL after the kill grace with the 6.3 notes), real `http` neurons (`https` is refused honestly — no TLS in a std-only crate), `human` neurons answered on the desk of Appendix D ([decision 0008](docs/decisions/0008-human-neurons-on-a-page.md)), budgets, effects and the live stream. It carries the family's MCP surface: `neuron-engine mcp` speaks JSON-RPC 2.0 over stdio with `check_network`, `describe_network` (the shape of a network file tree, composed networks inside, for drawing it before any traffic), `run_network`, `start_run`/`poll_run` (a run as a job, with live `run://{id}` resources and notifications) and `read_trace`, and serves SPEC, CONFORMANCE, TRACE and the schema as embedded `spec://` resources, each with its size and MIME type. `mcp --listen host:port` carries the same surface over the Streamable HTTP transport (one JSON-RPC frame per POST, a session id at the handshake, no unsolicited stream), which is what [mcpfs](https://github.com/openai/mcpfs) mounts: the engine becomes a read-only directory of `tools/` scripts and `resources/` files, usable by any agent or by a neuron with no MCP library ([docs/MCPFS.md](docs/MCPFS.md)). `conform`, the fixtures and human networks are deliberately unexposed there: the desk is the person's surface, not an MCP surface. Every trace it writes declares its ids scheme in the header (`{"signal":"run-numbered","trace":"run-numbered"}` — ids are opaque strings, compared, never parsed, per [TRACE.md](docs/TRACE.md)). P0 of the peer layer is built ([decision 0013](docs/decisions/0013-p2p.md)): `run --peers <file>` names the machines that execute some of the network's `run` neurons, and `neuron-engine peer` is the worker. A dispatched call runs the same level 0 contract on the peer and comes back through the engine's queue, so the run is the run a local one is — same answers, same events, wall-clock stamps aside. It is the seam, not yet the protocol: placement covers `run` neurons and whole networks, and cancel, `serve`, the ground and quiescence are P1–P4 in [docs/P2P.md](docs/P2P.md). A peer can also *be* one neuron whose inside is a network (`peer --network <file>`), which is the composability Kevin asked for: an outer run places a `network` node on a peer and composes with it exactly as with a composed neuron planted locally, down to the `inner` error and the sealing — and the hosted graph can itself place its nodes on other peers. `npm run demo:p2p` launches four peer engines and a driver from this repo and prints the answer, the trace and where the run lives: `classify` on one engine forwards to `review` on the next, whose `wrap` runs on a third and whose `audit` — a whole network — runs on a fourth.
+[`rust-engine/`](rust-engine/) is the engine the fixtures were asking for: written from [SPEC](docs/SPEC.md), [CONFORMANCE](docs/CONFORMANCE.md), the network schema and the fixtures alone (the TypeScript engine of the day was used as a black box), in Rust with the standard library only (a one-package `Cargo.lock`, nothing fetched). It runs a real network end to end: the process layer (level 0 `run`, level 1 `serve`, pings, restart backoff, SIGTERM then SIGKILL after the kill grace with the 6.3 notes), real `http` neurons (`https` is refused honestly — no TLS in a std-only crate), `human` neurons answered on the desk of Appendix D ([decision 0008](docs/decisions/0008-human-neurons-on-a-page.md)), budgets, effects and the live stream. It carries the family's MCP surface: `neuron-engine mcp` speaks JSON-RPC 2.0 over stdio with `check_network`, `describe_network` (the shape of a network file tree, composed networks inside, for drawing it before any traffic), `run_network`, `start_run`/`poll_run` (a run as a job, with live `run://{id}` resources and notifications) and `read_trace`, and serves SPEC, CONFORMANCE, TRACE and the schema as embedded `spec://` resources, each with its size and MIME type. `mcp --listen host:port` carries the same surface over the Streamable HTTP transport (one JSON-RPC frame per POST, a session id at the handshake, no unsolicited stream), which is what [mcpfs](https://github.com/openai/mcpfs) mounts: the engine becomes a read-only directory of `tools/` scripts and `resources/` files, usable by any agent or by a neuron with no MCP library ([docs/MCPFS.md](docs/MCPFS.md)). `conform`, the fixtures and human networks are deliberately unexposed there: the desk is the person's surface, not an MCP surface. Every trace it writes declares its ids scheme in the header (`{"signal":"run-numbered","trace":"run-numbered"}` — ids are opaque strings, compared, never parsed, per [TRACE.md](docs/TRACE.md)). The peer layer's first steps are built ([decision 0013](docs/decisions/0013-p2p.md)): `run --peers <file>` names the machines that execute some of the network's neurons, and `neuron-engine peer` is the worker. A dispatched call runs the same level 0 contract on the peer and comes back through the engine's queue, so the run is the run a local one is — same answers, same events, wall-clock stamps aside. Placement covers `run` and `serve` neurons and whole networks, and a cut cancels work on the peer that holds it; the ground over the wire and quiescence (P3 and P4 in [docs/P2P.md](docs/P2P.md)) are not built. A peer can also *be* one neuron whose inside is a network (`peer --network <file>`), which is the composability Kevin asked for: an outer run places a `network` node on a peer and composes with it exactly as with a composed neuron planted locally, down to the `inner` error and the sealing — and the hosted graph can itself place its nodes on other peers. `npm run demo:p2p` launches four peer engines and a driver from this repo and prints the answer, the trace and where the run lives: `classify` on one engine forwards to `review` on the next, whose `wrap` runs on a third and whose `audit` — a whole network — runs on a fourth.
 
 ```sh
 cargo test --release --manifest-path rust-engine/Cargo.toml                  # the engine's own tests (npm run engine:test runs them one at a time)
@@ -476,14 +480,14 @@ The specification is version 0.1, a draft, with 385 conformance fixtures, and on
 `rust-engine/` ([decision 0023](docs/decisions/0023-one-engine.md)). Built: network files with a closed schema; neurons
 of every kind (`run`, `serve`, `http`, `human`, composed, and a neuron named by its own file); a `threshold` of distinct
 senders on one trace, with a running call cut when any input it acted on is replaced; stale-work dropping by `replaces`;
-`maxHops`; budgets; effects; `may` and confinement on macOS; `maxInflight`; the live stream; peers; the MCP server. The
+`maxHops`; budgets; effects; `may` and confinement on macOS; `maxInflight`; `retry`; grants at the desk; the live stream; peers; run mounts (`run --mount`); the MCP server. The
 trail layer (`ground`, [decision 0012](docs/decisions/0012-the-ground.md)) is built; carry-over between runs, rewiring,
-ignore conditions, limits other than `maxHops`, and passive/active channels are not built yet. Every signal carries a
+ignore conditions, passive and active channels, and a limit on how long a call may wait are not built yet. Every signal carries a
 `trace` shared by everything it leads to; answers record the signal they answer (`replyTo`), and a forwarded signal its
 `cause`. An alert storm (`npm run demo:network`) puts threshold, stale-work dropping, wrapped scripts and a composed
 diagnosis neuron together. The team demo (`npm run demo:team`) runs the engine's desk as a shared decision surface for
-three people over real git branches, the merge among them an effect — the multiplayer protocol pieces around it (grants
-at the desk's POST, durable holds, presence, quiescence) are
+three people over real git branches, the merge among them an effect — the multiplayer protocol pieces around it (durable
+holds, presence, quiescence) are
 [issue #30](https://github.com/overfocus/agent-neuron/issues/30)'s SPEC gaps, positioned in
 [docs/MULTIPLAYER.md](docs/MULTIPLAYER.md). Every demo is listed in [docs/DEMOS.md](docs/DEMOS.md). The decision-surface demos
 series — `quorum`, `backlog`, `spend`, `refunds`, `oncall` and `colony` ([decision 0012](docs/decisions/0012-the-ground.md)'s

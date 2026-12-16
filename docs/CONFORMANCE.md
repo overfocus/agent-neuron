@@ -330,10 +330,10 @@ an engine written by someone else from the text can show.
 
 ## 9. What the fixtures do not cover
 
-`http` and `human` neurons; real processes, bytes and framing (the junk and over-long outcomes
-are scripted, not parsed); payloads over 2000 characters; `check` (SPEC 2.7); the fail-open
+`http` neurons (a `human` neuron is scripted as a person, section 5.5; an `http` one has no script yet); real processes, bytes and framing (the junk and over-long outcomes
+are scripted, not parsed); payloads over 2000 characters; the line and column `check` reports (SPEC 2.7: a fixture pins only that a file is refused; the engine's own tests pin where); the fail-open
 behaviour of a *slow* stream consumer or observer (one that throws is `streamFails`), or a stream written to a file or pipe (the engine's own tests); the file formats of `trace` output. The 6.1 row for
-`http` has no fixture until an engine runs `http` neurons.
+`http` has no fixture yet, though the engine runs `http` neurons.
 
 Not covered, on purpose or for lack of a model:
 

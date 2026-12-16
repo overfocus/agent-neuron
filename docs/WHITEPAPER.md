@@ -21,7 +21,7 @@ its work is stale, how much it may spend, and what to record when an effect's ou
 code, where it is tied to that code's language and can only be tested through it. agent-neuron moves it onto each
 component's wrapper: a network file declares per neuron how many distinct senders must agree, how long an
 input may wait, what makes work stale, what a call may cost and whether it has an effect, and an engine
-enforces that around any program that reads and writes JSON on stdin and stdout. The specification is a draft at version 0.1, with 224 conformance fixtures that
+enforces that around any program that reads and writes JSON on stdin and stdout. The specification is a draft at version 0.1, with conformance fixtures (383 on 2026-12-15) that
 compare exact event lists on a virtual clock, and one engine, in Rust (`rust-engine/`), that passes them and the ten
 probes. Three engines were written from that text and passed the same fixtures — a TypeScript
 reference, a Python protocol test that found where the text says less than the fixtures
@@ -123,8 +123,8 @@ makes a cancel a kill (decision 0001 section 5).
 ### 4.2 The network file and routing
 
 One closed JSON object, checked against `spec/network.schema.json`. Values are literals. Each neuron has
-an `id`, a `description`, one kind (`source`, `run`, `serve`, `http`, `human`, `network`) and at most
-eight options; links are one-way `{"from", "to"}` (SPEC 2.2 to 2.5, 2.8). An engine must offer a `check`
+an `id`, a `description`, one kind (`source`, `run`, `serve`, `http`, `human`, `network`, `neuron`) and
+options from the table of SPEC 2.4; links are one-way `{"from", "to"}` (SPEC 2.2 to 2.5, 2.8). An engine must offer a `check`
 that reports errors with line and column, including a cycle where no neuron has `maxHops` (SPEC 2.7).
 
 A producer injects a payload into a `source`, optionally with a `replaces` key; that starts a new trace
@@ -166,8 +166,8 @@ crash included, so failing never runs for free (SPEC 10.4; decision 0006 decisio
 started effect call is never cut by staleness: its answer is recorded, its cost committed, and only its
 forward is suppressed, marked `"forwarded": false` (SPEC 11.2). If it crashes, hangs or times
 out, the engine reports `unknown` in place of `error` (SPEC 11.3); a budget refusal, a failed start and a
-level 1 `error` reply stay errors (SPEC 6.1). The engine does not retry; SPEC 11.4 describes a
-reconciliation pattern, which a fixture runs.
+level 1 `error` reply stay errors (SPEC 6.1). The engine starts a failed call again only where the neuron declares `retry` (SPEC 2.4); on an effect
+neuron, `retry` is the file saying the program is idempotent, and an `unknown` is started again too; SPEC 11.4 describes a reconciliation pattern, which a fixture runs.
 
 ### 4.4 Sealing
 
@@ -514,9 +514,9 @@ has no OpenTelemetry equivalent; I would export it as status Error plus an attri
 - **One engine.** The Rust engine (section 5.5) is on `main`; the TypeScript reference and the
   Python engine (section 5.4) were until decision 0023. The npm
   package is private and unpublished (`package.json`), and holds no library.
-- **Not in version 0.1:** usage reported by a neuron, spend per source or time window, retries, an
-  engine-held `unknown`, effects inside a composed file, passive and active channels, `http`
-  authentication (SPEC 10.8, Appendix B).
+- **Not in version 0.1:** usage reported by a neuron, spend per source or time window, a retry with a
+  growing wait, an engine-held `unknown`, passive and active channels, `http` authentication (SPEC 10.8,
+  Appendix B).
 - **Not a wire protocol between parties** (section 7).
 
 ## 9. Status, versioning and how to take part
