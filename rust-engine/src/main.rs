@@ -62,6 +62,11 @@ fn main() {
         "check" => check::main(&args[1..]),
         "mcp" => mcp::main(&args[1..]),
         "peer" => peers::main(&args[1..]),
+        // One line of three words, which tools read as such; `--contract`
+        // adds the contract the binary embeds, as JSON (decision 0029).
+        "--version" if args.get(1).map(String::as_str) == Some("--contract") => {
+            println!("{}", rust_engine::json::write(&rust_engine::contract::identity()))
+        }
         "--version" => println!("neuron-engine {} {}", env!("CARGO_PKG_VERSION"), env!("NEURON_ENGINE_COMMIT")),
         _ => usage(),
     }

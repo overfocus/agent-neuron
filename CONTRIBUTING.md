@@ -146,7 +146,15 @@ by them.
   (`rust-engine/tests/layout.rs`). It reads git's list of tracked files, so `git
   add` a new or renamed document before the test can pass on links to it.
 - A new field in the network file needs a decision record in `docs/decisions/`
-  that says what it costs against the field budget.
+  that says what it costs against the field budget. It takes the next format
+  minor (SPEC 2.1.1, decision 0029): a row in SPEC's table, `HIGHEST` and the
+  field's case in `rust-engine/src/format.rs`; `tests/format.rs` fails on a
+  schema field with no minor.
+- The engine's version (`rust-engine/Cargo.toml`) is the release's: it is in a
+  trace's `library` and MCP's `serverInfo.version`, so a test reads
+  `env!("CARGO_PKG_VERSION")`, never a literal. An edit to SPEC, CONFORMANCE,
+  TRACE or either schema changes the contract digest `--version --contract`
+  prints; `docs/VERSIONS.md` records the digest at each tag.
 - Run one fixture with `neuron-engine conform spec/fixtures --only <text>`.
   Format and command-line contract: [docs/CONFORMANCE.md](docs/CONFORMANCE.md).
 - `docs/SPEC.md`, `docs/CONFORMANCE.md`, `docs/TRACE.md` and

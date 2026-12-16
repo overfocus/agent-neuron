@@ -1,0 +1,34 @@
+{
+  "version": "0.11",
+  "name": "refuses-a-field-newer-than-the-files-minor",
+  "description": "A field newer than the minor the file names (2.1.1).",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "a",
+      "run": [
+        "neuron-a"
+      ]
+    },
+    {
+      "id": "b",
+      "run": [
+        "neuron-b"
+      ]
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "a"
+    },
+    {
+      "from": "a",
+      "to": "b",
+      "label": "tls/443"
+    }
+  ]
+}

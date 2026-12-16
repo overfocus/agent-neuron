@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 pub const FORMAT: &str = "agent-neuron-trace";
 pub const VERSION: i64 = 1;
-pub const LIBRARY: &str = "0.0.0";
+pub const LIBRARY: &str = env!("CARGO_PKG_VERSION");
 pub const ENGINE_NAME: &str = "agent-neuron-rust";
 
 /// The trace header's `ids` field: how the file's event ids were assigned,

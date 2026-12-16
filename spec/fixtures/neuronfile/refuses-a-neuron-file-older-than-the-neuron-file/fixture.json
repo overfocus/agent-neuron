@@ -1,0 +1,13 @@
+{
+  "fixture": 0,
+  "description": "A neuron file says \"0.5\", a minor before the neuron file existed (0.6): refused (2.10, 2.1.1).",
+  "refuses": true,
+  "inputs": [
+    {
+      "at": 0,
+      "source": "s",
+      "payload": 1
+    }
+  ],
+  "expect": []
+}

@@ -187,7 +187,10 @@ fn handshake(client: &mut Client) {
     assert_eq!(resources.get("listChanged").and_then(|b| b.as_bool()), Some(false));
     let info = result.get("serverInfo").expect("serverInfo");
     assert_eq!(info.get("name").and_then(|n| n.as_str()), Some("agent-neuron"));
-    assert_eq!(info.get("version").and_then(|v| v.as_str()), Some("0.0.0"));
+    assert_eq!(info.get("version").and_then(|v| v.as_str()), Some(env!("CARGO_PKG_VERSION")));
+    // The contract the binary embeds rides beside them (decision 0029).
+    let contract = info.get("contract").expect("contract");
+    assert_eq!(json::write(contract), json::write(&rust_engine::contract::identity()));
     // The handshake's closing notification is served without an answer, and
     // the very next frame is this ping's.
     client.send(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#);

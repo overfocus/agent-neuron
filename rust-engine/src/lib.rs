@@ -3,9 +3,11 @@
 // (M2), the MCP surface (M3).
 pub mod check;
 pub mod confine;
+pub mod contract;
 pub mod desk;
 pub mod engine;
 pub mod fixture;
+pub mod format;
 pub mod host;
 pub mod http;
 pub mod json;

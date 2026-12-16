@@ -1,0 +1,38 @@
+{
+  "version": "0.3",
+  "name": "a-file-below-the-highest-minor-uses-what-it-names",
+  "description": "A file naming a minor below the highest one, with a field of that minor (2.1.1).",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "a",
+      "run": [
+        "neuron-a"
+      ],
+      "at": [
+        1,
+        2,
+        3
+      ]
+    },
+    {
+      "id": "b",
+      "run": [
+        "neuron-b"
+      ]
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "a"
+    },
+    {
+      "from": "a",
+      "to": "b"
+    }
+  ]
+}

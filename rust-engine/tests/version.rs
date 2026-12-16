@@ -29,3 +29,36 @@ fn version_names_the_commit_the_binary_was_built_from() {
         _ => assert_eq!(words[2], "unknown"),
     }
 }
+
+/// Decision 0029: `--version --contract` is one JSON object naming the
+/// contract the binary embeds, and its digests are of the files as they are
+/// in this checkout.
+#[test]
+fn version_contract_names_the_contract_the_binary_embeds() {
+    let out = Command::new(env!("CARGO_BIN_EXE_neuron-engine"))
+        .args(["--version", "--contract"])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let text = String::from_utf8(out.stdout).unwrap();
+    let v = rust_engine::json::parse(text.trim_end()).expect("one JSON object");
+    let s = |k: &str| v.get(k).and_then(|x| x.as_str()).map(str::to_string);
+    assert_eq!(s("engine").as_deref(), Some("neuron-engine"));
+    assert_eq!(s("version").as_deref(), Some(env!("CARGO_PKG_VERSION")));
+    assert_eq!(s("format"), Some(format!("0.{}", rust_engine::format::HIGHEST)));
+    for k in ["trace", "level1", "wire"] {
+        assert_eq!(v.get(k).and_then(|x| x.as_i64()), Some(1), "{k}");
+    }
+    assert_eq!(s("contract"), Some(rust_engine::contract::digest()));
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let files = v.get("files").expect("files");
+    for (path, _) in rust_engine::contract::FILES {
+        let bytes = std::fs::read(root.join(path)).unwrap();
+        let hex: String = rust_engine::contract::sha256(&bytes).iter().map(|b| format!("{b:02x}")).collect();
+        assert_eq!(
+            files.get(path).and_then(|x| x.as_str()),
+            Some(format!("sha256:{hex}").as_str()),
+            "{path}"
+        );
+    }
+}

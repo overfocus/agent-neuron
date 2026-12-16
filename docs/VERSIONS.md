@@ -1,0 +1,16 @@
+# Versions
+
+What each release of agent-neuron speaks, per [decision 0029](decisions/0029-release-identity.md). A release is a
+tag `v0.N.P` on `main`: N is the highest network format minor its engine reads (SPEC 2.1.1), P counts the
+releases with that minor. `neuron-engine --version --contract` prints the same facts for the binary in hand,
+with the SHA-256 of each contract text it embeds; the MCP handshake carries them in `serverInfo.contract`.
+
+| Release | Network format | Trace format | Level 1 protocol | Peer wire | Contract digest |
+|---|---|---|---|---|---|
+| v0.12.0 | `0` and `"0.0"` to `"0.12"` | 1 | 1 | 1 | printed by `--version --contract` at the tag |
+
+A file that names a minor runs on every release whose format reaches it; a file that says `0` runs on a
+release that knows every field it uses. The trace, level 1 and wire versions are each `1` and gain a minor
+only when one of them gains a field.
+
+The minor of each network field is the table in [SPEC 2.1.1](SPEC.md#211-the-formats-minor-version-normative).

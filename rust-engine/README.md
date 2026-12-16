@@ -142,15 +142,16 @@ of my own, written into a scratch directory outside the repository.
 ```sh
 cargo fmt --check                                   # max_width 140 (rustfmt.toml)
 cargo clippy --all-targets -- -D warnings           # zero
-cargo test                                          # 346: unit 38, args 4, check 28, composed_identity 7, confine 24, desk 17, http 19, layout 2, live 14, mcp 33, mcp_http 8, mounts 16, peers 59, real 63, result 5, settings 8, version 1
-cargo run --manifest-path rust-engine/Cargo.toml -- conform spec/fixtures   # 385, 0, 0
+cargo test                                          # 353: unit 41, args 4, check 29, composed_identity 7, confine 24, desk 17, format 2, http 19, layout 2, live 14, mcp 33, mcp_http 8, mounts 16, peers 59, real 63, result 5, settings 8, version 2
+cargo run --manifest-path rust-engine/Cargo.toml -- conform spec/fixtures   # 395, 0, 0
 cargo run --manifest-path rust-engine/Cargo.toml -- conform spec/probes     # 10, 0, 0
 target/debug/neuron-engine run spec/examples/alerts.network.json --inputs spec/examples/alerts.inputs.jsonl --trace alert.json
 target/debug/neuron-engine run spec/examples/alerts-python-serve.network.json --inputs spec/examples/alerts.inputs.jsonl
 target/debug/neuron-engine run spec/examples/alerts-budget.network.json --inputs spec/examples/alerts.inputs.jsonl
 target/debug/neuron-engine check <file>
 target/debug/neuron-engine run <file> --inputs <jsonl> --confine <json>   # every program held to its neuron's `may` (decision 0018, macOS)
-neuron-engine --version                             # `neuron-engine 0.0.0 <commit>`: the commit it was built from
+neuron-engine --version                             # `neuron-engine <version> <commit>`: the release and the commit it was built from
+neuron-engine --version --contract                  # one JSON object: versions, format minor, the SHA-256 of the contract it embeds (decision 0029)
 neuron-engine mcp                                   # the M3 server on stdin/stdout
 neuron-engine peer --listen 127.0.0.1:7301 --token <hex> [--name b]   # a peer (P0, decision 0013); programs start where it was started
 neuron-engine peer --listen 127.0.0.1:7302 --token <hex> --network f.network.json [--peers g.json]  # a peer that is one neuron (P0.5)
@@ -290,7 +291,8 @@ surface.
   (`2024-11-05` and `2025-06-18`), else the first stable protocol's;
   `capabilities` advertise `{tools: {listChanged: false}, resources:
   {subscribe: true, listChanged: false}}`; `serverInfo` is `{"name":
-  "agent-neuron", "version": "0.0.0"}`. `notifications/initialized` closes it
+  "agent-neuron", "version": "<the engine's version>", "contract": {...}}`, the contract being
+  `--version --contract`'s object (decision 0029). `notifications/initialized` closes it
   silently; a second `initialize` on the same session is refused. `ping`
   answers `{}` at any time. Protocol errors keep JSON-RPC's semantics:
   malformed JSON is `-32700` (a fresh server survives it), an unknown method

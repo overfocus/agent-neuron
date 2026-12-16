@@ -1,0 +1,30 @@
+{
+  "version": 0,
+  "name": "a-neuron-file-may-name-its-minor",
+  "description": "A neuron file says \"0.6\", the minor the neuron file arrived at (2.10, 2.1.1): it is the inline neuron, and the events are those of SPEC 8.4's worked fixture.",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "a",
+      "neuron": "a.neuron.json"
+    },
+    {
+      "id": "b",
+      "description": "The entry's description wins.",
+      "neuron": "kit/b.neuron.json"
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "a"
+    },
+    {
+      "from": "a",
+      "to": "b"
+    }
+  ]
+}
