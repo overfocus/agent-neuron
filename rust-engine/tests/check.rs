@@ -943,6 +943,43 @@ fn check_takes_each_and_refuses_it_where_it_is_not_an_option() {
     }
 }
 
+/// `gather` (2.4, 5.5, decision 0031): `true` on run, serve and http
+/// neurons; each refusal fires on its own rule, and on that rule alone.
+#[test]
+fn check_takes_gather_and_refuses_it_where_it_is_not_an_option() {
+    for fixture in [
+        "gather/every-return-is-one-call",
+        "gather/level1-gets-the-envelope-with-from",
+        "gather/the-items-of-one-each-answer-are-one-gather",
+        "gather/gather-stays-on-the-entry-that-names-the-neuron",
+    ] {
+        let path = fixture_network(fixture);
+        let diags = check::tree(path.to_string_lossy().as_ref());
+        assert!(err_lines(&diags).is_empty(), "{}: {}", fixture, err_lines(&diags).join("\n"));
+    }
+    for (fixture, want) in [
+        ("gather/refuses-a-gather-that-is-not-true", "gather is true"),
+        ("gather/refuses-gather-on-a-source", "option 'gather' is not allowed on a source"),
+        (
+            "gather/refuses-gather-with-a-threshold",
+            "gather and a threshold above 1 do not go together",
+        ),
+        ("gather/refuses-gather-in-a-file-of-0-12", "gather needs version \"0.13\" or later"),
+        ("gather/refuses-gather-on-a-human-neuron", "option 'gather' is not allowed here"),
+        ("gather/refuses-gather-on-a-network-neuron", "option 'gather' is not allowed here"),
+        (
+            "gather/refuses-gather-in-a-neurons-own-file",
+            "'gather' is not the neuron's own (2.10)",
+        ),
+    ] {
+        let path = fixture_network(fixture);
+        let diags = check::tree(path.to_string_lossy().as_ref());
+        let errs = err_lines(&diags);
+        assert_eq!(errs.len(), 1, "{}: {}", fixture, errs.join("\n"));
+        assert!(errs[0].contains(want), "{}: {}", fixture, errs[0]);
+    }
+}
+
 /// `retry` (2.4, 2.10): each refusal fires on its own rule, and on that rule
 /// alone.
 #[test]
@@ -1006,7 +1043,7 @@ fn check_refuses_a_version_or_a_field_beyond_it_where_it_is() {
         ),
         (
             "version/refuses-a-minor-the-engine-does-not-read",
-            "this engine reads up to version \"0.12\"; the file says \"0.13\"",
+            "this engine reads up to version \"0.13\"; the file says \"0.14\"",
             2,
             3,
         ),

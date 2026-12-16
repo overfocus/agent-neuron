@@ -1,0 +1,15 @@
+{
+  "fixture": 0,
+  "description": "gather is not an option of a source: check refuses it and the engine refuses to start (2.4).",
+  "refuses": true,
+  "inputs": [
+    {
+      "at": 0,
+      "source": "s",
+      "payload": {
+        "tick": 1
+      }
+    }
+  ],
+  "expect": []
+}

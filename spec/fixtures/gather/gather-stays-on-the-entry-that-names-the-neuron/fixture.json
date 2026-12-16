@@ -1,0 +1,88 @@
+{
+  "fixture": 0,
+  "description": "`gather` is the network's, as `within` is (2.10): it sits on the entry that names the neuron's file, and the neuron gathers as gather/every-return-is-one-call does.",
+  "inputs": [
+    {
+      "at": 0,
+      "source": "s",
+      "payload": {
+        "tick": 1
+      }
+    }
+  ],
+  "script": {
+    "w": {
+      "calls": [
+        {
+          "when": {
+            "tick": 1
+          },
+          "after": 5,
+          "reply": {
+            "answer": {
+              "go": 1
+            }
+          }
+        },
+        {
+          "when": {
+            "payload": {
+              "b": 1
+            },
+            "inputs": [
+              {
+                "a": 1
+              },
+              {
+                "b": 1
+              }
+            ],
+            "from": [
+              "a",
+              "b"
+            ]
+          },
+          "after": 5,
+          "reply": {
+            "quiet": true
+          }
+        }
+      ]
+    },
+    "a": {
+      "calls": [
+        {
+          "after": 10,
+          "reply": {
+            "answer": {
+              "a": 1
+            }
+          }
+        }
+      ]
+    },
+    "b": {
+      "calls": [
+        {
+          "after": 20,
+          "reply": {
+            "answer": {
+              "b": 1
+            }
+          }
+        }
+      ]
+    }
+  },
+  "expect": [
+    {"type":"signal","t":0,"id":"#1","from":"s","to":["w"],"trace":"#1","hops":0,"payload":{"type":"json","data":{"tick":1}}},
+    {"type":"answer","t":5,"id":"#2","from":"w","to":["s"],"trace":"#1","replyTo":"#1","hops":1,"payload":{"type":"json","data":{"go":1}}},
+    {"type":"signal","t":5,"id":"#3","from":"w","to":["a","b"],"trace":"#1","cause":"#2","hops":2,"payload":{"type":"json","data":{"go":1}}},
+    {"type":"answer","t":15,"id":"#4","from":"a","to":["w"],"trace":"#1","replyTo":"#3","hops":3,"payload":{"type":"json","data":{"a":1}}},
+    {"type":"signal","t":15,"id":"#5","from":"a","to":["w"],"trace":"#1","cause":"#4","hops":4,"payload":{"type":"json","data":{"a":1}}},
+    {"type":"answer","t":25,"id":"#6","from":"b","to":["w"],"trace":"#1","replyTo":"#3","hops":3,"payload":{"type":"json","data":{"b":1}}},
+    {"type":"signal","t":25,"id":"#7","from":"b","to":["w"],"trace":"#1","cause":"#6","hops":4,"payload":{"type":"json","data":{"b":1}}},
+    {"type":"quiet","t":30,"id":"#8","from":"w","to":["b"],"trace":"#1","replyTo":"#7","hops":5},
+    {"type":"finished","t":30,"trace":"#1","status":"done"}
+  ]
+}

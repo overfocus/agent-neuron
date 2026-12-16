@@ -640,6 +640,29 @@ array, reported once, and each item is forwarded as a signal of its own, in the 
   `tests/http.rs` (an `http` neuron, which no fixture reaches) and one in `tests/check.rs` (each
   refusal on its own rule). Not tested: `each` on a neuron placed on a peer, or on a hosted file.
 
+## Gather — the `gather` option (decision 0031, step 1)
+
+`"gather": true` on a `run`, `serve` or `http` neuron, with `within` (SPEC 2.4, 5.5): what the
+neurons one of its answers went to send back is held and given to it as one call,
+`{"payload", "inputs", "from"}`.
+
+- **An emission is the answer**: `forward_one` registers a `Gather` keyed by the answer's id the
+  first time it forwards (the items of an `each` answer share it) and arms `within`; `gather_of` maps
+  each forwarded signal to it, and `make_call` counts a target call when a delivery becomes work.
+- **A return is found by its cause**: the answer it forwards replied to a signal in `gather_of`, of a
+  gather at this neuron. `deliver_to` holds it after the hops check, before threshold; once the gather
+  closed (`gather_closed`) it is dropped `late`, phase `waiting`.
+- **It closes** when its count of target calls reaches 0 (`set_done` decrements) and their forwards
+  have been delivered (`gather_drain` after each delivery pass), or at `within`; the held works that
+  are still waiting become one call through threshold's `consume_held`, the last one crossing.
+- **One gather's returns are not stale to each other**: `held_in_gather_of` exempts them in both
+  staleness cuts (`new_signal` and `stale_and_cut`), so the keyed items of an `each` answer to one
+  neuron all reach the call. `gather_drain` loops until nothing is due.
+- `forget` drops a trace's gather maps with it; `kept` counts them (each `retain` scans the whole map,
+  as the staleness maps' do; to index them by trace is left for 0031's later steps).
+- Covered by `spec/fixtures/gather/` (17) and one test in `tests/real.rs` (the level 1 line on the real
+  host). Not tested: `gather` on an `http` neuron or on a neuron placed on a peer.
+
 ## Retry — the `retry` option (decision 0022, S5)
 
 `"retry": { "times": 2, "wait": 1000 }` on a `run`, `serve`, `http` or `network` neuron (SPEC 2.4): a

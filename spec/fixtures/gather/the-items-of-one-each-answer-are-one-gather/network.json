@@ -1,0 +1,55 @@
+{
+  "version": 0,
+  "name": "the-items-of-one-each-answer-are-one-gather",
+  "description": "gather with each: the forwards of one answer's items are one emission; every item's return is in the one gathered call (5.4, 5.5).",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "w",
+      "run": [
+        "neuron-w"
+      ],
+      "maxHops": 6,
+      "gather": true,
+      "within": 100,
+      "each": true
+    },
+    {
+      "id": "a",
+      "run": [
+        "neuron-a"
+      ]
+    },
+    {
+      "id": "b",
+      "run": [
+        "neuron-b"
+      ]
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "w"
+    },
+    {
+      "from": "w",
+      "to": "a"
+    },
+    {
+      "from": "w",
+      "to": "b"
+    },
+    {
+      "from": "a",
+      "to": "w"
+    },
+    {
+      "from": "b",
+      "to": "w"
+    }
+  ]
+}

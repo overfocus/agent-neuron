@@ -1,0 +1,67 @@
+{
+  "version": 0,
+  "name": "refuses-gather-on-a-source",
+  "description": "gather is not an option of a source: check refuses it and the engine refuses to start (2.4).",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true,
+      "gather": true
+    },
+    {
+      "id": "w",
+      "run": [
+        "neuron-w"
+      ],
+      "maxHops": 6
+    },
+    {
+      "id": "a",
+      "run": [
+        "neuron-a"
+      ]
+    },
+    {
+      "id": "b",
+      "run": [
+        "neuron-b"
+      ]
+    },
+    {
+      "id": "c",
+      "run": [
+        "neuron-c"
+      ]
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "w"
+    },
+    {
+      "from": "w",
+      "to": "a"
+    },
+    {
+      "from": "w",
+      "to": "b"
+    },
+    {
+      "from": "w",
+      "to": "c"
+    },
+    {
+      "from": "a",
+      "to": "w"
+    },
+    {
+      "from": "b",
+      "to": "w"
+    },
+    {
+      "from": "c",
+      "to": "w"
+    }
+  ]
+}

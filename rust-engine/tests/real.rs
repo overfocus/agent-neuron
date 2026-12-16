@@ -1967,3 +1967,59 @@ fn a_run_refused_for_an_input_starts_no_program() {
         assert_eq!(started, "", "a program was started: {err}");
     }
 }
+
+// -- Gather (SPEC 5.5, decision 0031) ----------------------------------------
+
+/// A level 1 neuron with `gather` gets its targets' returns as one signal
+/// line, with `payload`, `inputs` and `from` (3.2, 5.5), on the real host.
+#[test]
+fn l1_gather_gets_one_line_with_from() {
+    let temp = Temp::new("l1-gather");
+    temp.write(
+        "hub.py",
+        r#"import json, sys
+sys.stdin.readline()
+print(json.dumps({"v": 1, "type": "ready"}), flush=True)
+for line in sys.stdin:
+    m = json.loads(line)
+    if m.get("type") != "signal":
+        continue
+    if "inputs" in m:
+        seen = {"inputs": m["inputs"], "from": m["from"], "payload": m["payload"]}
+        print(json.dumps({"type": "answer", "re": m["re"], "payload": {"seen": seen}, "to": []}), flush=True)
+    else:
+        print(json.dumps({"type": "answer", "re": m["re"], "payload": {"go": 1}}), flush=True)
+"#,
+    );
+    let echo = format!("[\"python3\", \"{}\"]", progs("echo.py"));
+    let net = temp.write(
+        "network.json",
+        &format!(
+            r#"{{
+  "version": 0, "name": "gather", "description": "a hub gathers what two neurons send back",
+  "neurons": [
+    {{"id": "src", "source": true}},
+    {{"id": "hub", "serve": ["python3", "hub.py"], "gather": true, "within": 5000, "maxHops": 6}},
+    {{"id": "a", "run": {echo}}},
+    {{"id": "b", "run": {echo}}}
+  ],
+  "links": [
+    {{"from": "src", "to": "hub"}},
+    {{"from": "hub", "to": "a"}}, {{"from": "hub", "to": "b"}},
+    {{"from": "a", "to": "hub"}}, {{"from": "b", "to": "hub"}}
+  ]
+}}
+"#
+        ),
+    );
+    let inputs = inputs_file(&temp, &[("0", "src", "{\"tick\": 1}")]);
+    let out = run_cli(&temp, &net, &inputs, &["--stream", "stream.jsonl"]);
+    assert!(out.status.success(), "stderr: {}", stderr(&out));
+    let stream = std::fs::read_to_string(temp.path("stream.jsonl")).expect("the stream");
+    let seen: Vec<&str> = stream.lines().filter(|l| l.contains("\"seen\":{\"inputs\"")).collect();
+    assert_eq!(seen.len(), 1, "one gathered call: {stream}");
+    let line = seen[0];
+    // Both returns, each the echo of the hub's {"go":1}, and who sent each.
+    assert_eq!(count(line, "{\"seen\":{\"go\":1}}"), 3, "two inputs and the payload: {line}");
+    assert!(has(line, "\"from\":[\"a\",\"b\"]") || has(line, "\"from\":[\"b\",\"a\"]"), "{line}");
+}

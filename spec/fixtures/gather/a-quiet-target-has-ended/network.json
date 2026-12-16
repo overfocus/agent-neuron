@@ -1,0 +1,68 @@
+{
+  "version": 0,
+  "name": "a-quiet-target-has-ended",
+  "description": "gather: a target that answers quiet has ended its call; the gather closes when the last target ends, with the returns there are (5.5).",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "w",
+      "run": [
+        "neuron-w"
+      ],
+      "maxHops": 6,
+      "gather": true,
+      "within": 100
+    },
+    {
+      "id": "a",
+      "run": [
+        "neuron-a"
+      ]
+    },
+    {
+      "id": "b",
+      "run": [
+        "neuron-b"
+      ]
+    },
+    {
+      "id": "c",
+      "run": [
+        "neuron-c"
+      ]
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "w"
+    },
+    {
+      "from": "w",
+      "to": "a"
+    },
+    {
+      "from": "w",
+      "to": "b"
+    },
+    {
+      "from": "w",
+      "to": "c"
+    },
+    {
+      "from": "a",
+      "to": "w"
+    },
+    {
+      "from": "b",
+      "to": "w"
+    },
+    {
+      "from": "c",
+      "to": "w"
+    }
+  ]
+}
