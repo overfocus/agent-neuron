@@ -5,9 +5,20 @@
 // authentication; `https://` never reaches this file (the run refuses such a
 // network at its start: a std-only engine has no TLS).
 //
-// The request runs in its own thread and reports through the engine's host
+// Connections are kept (decision 0030): per origin (host and port) at most
+// PER_ORIGIN worker threads, each holding one keep-alive connection and taking
+// calls from the origin's queue in arrival order. A thousand calls a second to
+// one server are a few dozen connections, not a thousand new ones (which ran
+// a machine out of local ports). A connection is kept only after a response
+// whose end is known (a Content-Length, or a 204) and that did not say
+// `Connection: close`; anything else closes it. A request on a reused
+// connection that the server closed before any byte of a response (an idle
+// connection it timed out) is sent once more on a new connection.
+//
+// A call reports through the engine's host
 // queue — the same channel the process layer reports through — stamped when
-// the thread pushed it. A cancel (staleness or the call's timeout) shuts the
+// the thread pushed it. A call waiting in the queue has started, for the
+// engine: its timeout runs. A cancel (staleness or the call's timeout) shuts the
 // socket down both ways. The thread's deadline is the call's `timeout` as
 // well, but the thread reports nothing at it: the engine owns the timeout (a
 // call times out only when strictly longer, 6.1's `timed out after N ms`, the
@@ -15,11 +26,17 @@
 // deadlined thread read (a late reply) is discarded and frees nothing.
 use crate::host;
 use crate::json;
+use std::collections::{HashMap, VecDeque};
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::Duration;
+
+/// The most connections (and worker threads) kept to one origin.
+pub const PER_ORIGIN: usize = 64;
+/// A worker with no call for this long closes its connection and ends.
+const IDLE: Duration = Duration::from_secs(30);
 
 /// The response body's cap: the size 3.1 puts on a level 0 output and 3.2 on
 /// a level 1 line. An http response body is the call's output; the engine
@@ -72,28 +89,123 @@ impl Cancel {
     }
 }
 
-/// Begin one request on its own thread. `deadline` is the call's whole time
-/// budget (the neuron's `timeout`): the connect gets what remains of it, and
-/// every step after checks it. `idx` indexes the call on the engine's side.
+impl Cancel {
+    fn handle(&self) -> Cancel {
+        Cancel {
+            sock: self.sock.clone(),
+            cancelled: self.cancelled.clone(),
+        }
+    }
+}
+
+/// One call, waiting for or held by a worker of its origin.
+struct Job {
+    host: String,
+    port: u16,
+    path: String,
+    body: Vec<u8>,
+    budget: Budget,
+    cancel: Cancel,
+    post: host::Post,
+    idx: usize,
+}
+
+#[derive(Default)]
+struct Origin {
+    queue: VecDeque<Job>,
+    workers: usize,
+    idle: usize,
+}
+
+type OriginRef = Arc<(Mutex<Origin>, Condvar)>;
+
+fn origin_of(host: &str, port: u16) -> OriginRef {
+    static ORIGINS: OnceLock<Mutex<HashMap<(String, u16), OriginRef>>> = OnceLock::new();
+    let mut all = ORIGINS.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
+    all.entry((host.to_string(), port)).or_default().clone()
+}
+
+/// Begin one request. `deadline` is the call's whole time budget (the
+/// neuron's `timeout`), counted from now: waiting for a connection, the
+/// connect and every step after spend it. `idx` indexes the call on the
+/// engine's side.
 pub fn begin(post: host::Post, idx: usize, url: &str, body: &[u8], deadline: Duration) -> Cancel {
     let cancel = Cancel::new();
-    let thread_cancel = Cancel {
-        sock: cancel.sock.clone(),
-        cancelled: cancel.cancelled.clone(),
+    let budget = Budget {
+        started: std::time::Instant::now(),
+        deadline,
     };
-    let (body, url) = (body.to_vec(), url.to_string());
-    host::spawn_thread("http", move || {
-        let out = request(&url, &body, deadline, &thread_cancel);
+    let Some((host, port, path)) = parse_url(url) else {
+        let (url, thread_cancel) = (url.to_string(), cancel.handle());
+        host::spawn_thread("http", move || {
+            if !cancelled(&thread_cancel) {
+                let out = HttpOut::Err(format!("http: the URL cannot be used as a plain http request: '{url}'"));
+                post.post(host::Ev::HttpDone { idx, out });
+            }
+        });
+        return cancel;
+    };
+    let origin = origin_of(&host, port);
+    let job = Job {
+        host,
+        port,
+        path,
+        body: body.to_vec(),
+        budget,
+        cancel: cancel.handle(),
+        post,
+        idx,
+    };
+    let (lock, cv) = &*origin;
+    let mut o = lock.lock().unwrap_or_else(|e| e.into_inner());
+    o.queue.push_back(job);
+    if o.queue.len() > o.idle && o.workers < PER_ORIGIN {
+        o.workers += 1;
+        let origin = origin.clone();
+        host::spawn_thread("http", move || worker(origin));
+    }
+    cv.notify_one();
+    cancel
+}
+
+/// One of an origin's workers: its calls one at a time, on one connection
+/// kept between them, until it has had none for IDLE.
+fn worker(origin: OriginRef) {
+    let (lock, cv) = &*origin;
+    let mut conn: Option<TcpStream> = None;
+    loop {
+        let job = {
+            let mut o = lock.lock().unwrap_or_else(|e| e.into_inner());
+            loop {
+                if let Some(j) = o.queue.pop_front() {
+                    break j;
+                }
+                o.idle += 1;
+                let (g, waited) = cv.wait_timeout(o, IDLE).unwrap_or_else(|e| e.into_inner());
+                o = g;
+                o.idle -= 1;
+                if waited.timed_out() && o.queue.is_empty() {
+                    o.workers -= 1;
+                    return;
+                }
+            }
+        };
+        if cancelled(&job.cancel) {
+            continue;
+        }
+        let (out, keep) = call(&mut conn, &job);
+        if !keep || cancelled(&job.cancel) {
+            conn = None;
+        }
         // A cancelled request, and one that gave up at its deadline with
         // nothing read, report nothing: the engine's timeout owns the call.
-        if thread_cancel.cancelled.load(Ordering::SeqCst) {
-            return;
+        if cancelled(&job.cancel) {
+            continue;
         }
         if let Some(out) = out {
-            post.post(host::Ev::HttpDone { idx, out });
+            job.post.post(host::Ev::HttpDone { idx: job.idx, out });
         }
-    });
-    cancel
+    }
 }
 
 fn cancelled(c: &Cancel) -> bool {
@@ -127,73 +239,118 @@ impl Budget {
     }
 }
 
-/// Parse the URL and run the POST against it; `None` is the deadline ending
-/// the effort with nothing read (no outcome to push).
+/// One request on a fresh connection, not kept: the unit tests' way in.
+#[cfg(test)]
 fn request(url: &str, body: &[u8], deadline: Duration, cancel: &Cancel) -> Option<HttpOut> {
-    let budget = Budget {
-        started: std::time::Instant::now(),
-        deadline,
+    let (host, port, path) = parse_url(url)?;
+    let job = Job {
+        host,
+        port,
+        path,
+        body: body.to_vec(),
+        budget: Budget {
+            started: std::time::Instant::now(),
+            deadline,
+        },
+        cancel: cancel.handle(),
+        post: host::Host::new().post_handle(),
+        idx: 0,
     };
-    let Some((host, port, path)) = parse_url(url) else {
-        return Some(HttpOut::Err(format!(
-            "http: the URL cannot be used as a plain http request: '{url}'"
-        )));
-    };
+    call(&mut None, &job).0
+}
+
+/// Run one call on `conn` (opening it if there is none): the outcome, `None`
+/// for the deadline or a cancel with nothing to push, and whether the
+/// connection may carry the next call.
+fn call(conn: &mut Option<TcpStream>, job: &Job) -> (Option<HttpOut>, bool) {
+    for attempt in 0..2 {
+        let reused = conn.is_some();
+        if conn.is_none() {
+            match connect(&job.host, job.port, &job.budget, &job.cancel) {
+                Ok(s) => *conn = Some(s),
+                Err(out) => return (out, false),
+            }
+        }
+        let s = conn.as_mut().expect("a connection");
+        if let Ok(mut slot) = job.cancel.sock.lock() {
+            if cancelled(&job.cancel) {
+                return (None, false);
+            }
+            *slot = s.try_clone().ok();
+        }
+        let mut keep = true;
+        let mut early = false;
+        let out = exchange(s, job, &mut keep, &mut early);
+        if let Ok(mut slot) = job.cancel.sock.lock() {
+            *slot = None;
+        }
+        // A kept connection the server had closed: once more, on a new one.
+        if reused && early && attempt == 0 && !cancelled(&job.cancel) && job.budget.left().is_some() {
+            *conn = None;
+            continue;
+        }
+        let keep = keep && matches!(out, Some(HttpOut::Answer(_)) | Some(HttpOut::Quiet));
+        return (out, keep);
+    }
+    (None, false)
+}
+
+/// Resolve and connect within the budget. `Err(None)` is the deadline or a
+/// cancel; `Err(Some(out))` a failure to push.
+fn connect(host: &str, port: u16, budget: &Budget, cancel: &Cancel) -> Result<TcpStream, Option<HttpOut>> {
+    let Some(_) = budget.left() else { return Err(None) };
     // The name's resolution is the one step a cancel cannot interrupt: the
     // platform's resolver blocks, and std does not abort it.
-    budget.left()?;
-    let addrs: Vec<SocketAddr> = match (host.as_str(), port).to_socket_addrs() {
+    let addrs: Vec<SocketAddr> = match (host, port).to_socket_addrs() {
         Ok(it) => it.collect(),
-        Err(e) => return Some(HttpOut::Err(format!("http: cannot resolve '{host}': {e}"))),
+        Err(e) => return Err(Some(HttpOut::Err(format!("http: cannot resolve '{host}': {e}")))),
     };
     if addrs.is_empty() {
-        return Some(HttpOut::Err(format!("http: cannot resolve '{host}' (no addresses)")));
+        return Err(Some(HttpOut::Err(format!("http: cannot resolve '{host}' (no addresses)"))));
     }
-    let mut stream: Option<TcpStream> = None;
     let mut last = "nothing answered".to_string();
     for addr in addrs {
-        let left = budget.left()?;
+        let Some(left) = budget.left() else { return Err(None) };
         if cancelled(cancel) {
-            return None;
+            return Err(None);
         }
         match TcpStream::connect_timeout(&addr, left) {
             Ok(s) => {
-                stream = Some(s);
-                break;
+                let _ = s.set_nodelay(true);
+                return Ok(s);
             }
             // The deadline ended it, or the cancel: no outcome to push.
-            Err(e) if cancelled(cancel) || (e.kind() == std::io::ErrorKind::TimedOut && budget.left().is_none()) => return None,
+            Err(e) if cancelled(cancel) || (e.kind() == std::io::ErrorKind::TimedOut && budget.left().is_none()) => return Err(None),
             Err(e) => last = format!("{} ({addr}: {e})", last),
         }
     }
-    let Some(mut s) = stream else {
-        return Some(HttpOut::Err(format!("http: cannot connect to {host}:{port}: {last}")));
-    };
-    if let Ok(mut slot) = cancel.sock.lock() {
-        if cancelled(cancel) {
-            let _ = s.shutdown(std::net::Shutdown::Both);
-            return None;
-        }
-        *slot = Some(s.try_clone().expect("a socket handle"));
-    }
-    let _ = s.set_nodelay(true);
+    Err(Some(HttpOut::Err(format!("http: cannot connect to {host}:{port}: {last}"))))
+}
+
+/// Write the POST and read its response on `s`. `keep` ends false when the
+/// connection cannot carry another call; `early` is true when it failed
+/// before any byte of a response (the server had closed it).
+fn exchange(s: &mut TcpStream, job: &Job, keep: &mut bool, early: &mut bool) -> Option<HttpOut> {
+    let (budget, cancel) = (&job.budget, &job.cancel);
     let head_budget = budget.left()?;
     let _ = s.set_read_timeout(Some(head_budget));
     let _ = s.set_write_timeout(Some(head_budget));
     let head = format!(
-        "POST {} HTTP/1.1\r\nHost: {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-        path,
-        host_with_port(&host, port),
-        body.len()
+        "POST {} HTTP/1.1\r\nHost: {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n",
+        job.path,
+        host_with_port(&job.host, job.port),
+        job.body.len()
     );
-    let full = [head.as_bytes(), body].concat();
+    let full = [head.as_bytes(), &job.body].concat();
     if let Err(e) = s.write_all(&full) {
+        *keep = false;
         if gave_up(&e, cancel) {
             return None;
         }
+        *early = true;
         return Some(HttpOut::Err(format!("http: the request's write failed: {e}")));
     }
-    read_response(&mut s, &budget, cancel)
+    read_response(s, budget, cancel, keep, early)
 }
 
 fn host_with_port(host: &str, port: u16) -> String {
@@ -241,7 +398,15 @@ fn parse_url(url: &str) -> Option<(String, u16, String)> {
 /// reader's surplus is never thrown away. The deadline holds throughout; at
 /// it the client stops and returns `None` (the engine's timeout owns the
 /// call).
-fn read_response(s: &mut TcpStream, budget: &Budget, cancel: &Cancel) -> Option<HttpOut> {
+fn read_response(s: &mut TcpStream, budget: &Budget, cancel: &Cancel, keep: &mut bool, early: &mut bool) -> Option<HttpOut> {
+    let out = read_response_inner(s, budget, cancel, keep, early);
+    if !matches!(out, Some(HttpOut::Answer(_)) | Some(HttpOut::Quiet)) {
+        *keep = false;
+    }
+    out
+}
+
+fn read_response_inner(s: &mut TcpStream, budget: &Budget, cancel: &Cancel, keep: &mut bool, early: &mut bool) -> Option<HttpOut> {
     let mut head: Vec<u8> = Vec::new();
     let mut buf = [0u8; 8192];
     let head_done = loop {
@@ -253,12 +418,16 @@ fn read_response(s: &mut TcpStream, budget: &Budget, cancel: &Cancel) -> Option<
         }
         let _ = s.set_read_timeout(Some(budget.left()?));
         match s.read(&mut buf) {
-            Ok(0) => return Some(HttpOut::Err("http: the server closed before a response head".into())),
+            Ok(0) => {
+                *early = head.is_empty();
+                return Some(HttpOut::Err("http: the server closed before a response head".into()));
+            }
             Ok(n) => head.extend_from_slice(&buf[..n]),
             Err(e) => {
                 if gave_up(&e, cancel) {
                     return None;
                 }
+                *early = head.is_empty();
                 return Some(HttpOut::Err(format!("http: the response head could not be read: {e}")));
             }
         }
@@ -275,6 +444,10 @@ fn read_response(s: &mut TcpStream, budget: &Budget, cancel: &Cancel) -> Option<
         None => return Some(HttpOut::Err(format!("http: unreadable status line '{}'", trim(&status_line, 120)))),
     };
     let rest_of_line = status_line.splitn(3, ' ').nth(2).unwrap_or("").trim().to_string();
+    // Only an HTTP/1.1 response keeps its connection by default.
+    if !status_line.starts_with("HTTP/1.1 ") {
+        *keep = false;
+    }
     if (200..300).contains(&status) && status == 204 {
         return Some(HttpOut::Quiet); // a 204 carries no body (RFC 9110 6.4.2)
     }
@@ -298,17 +471,27 @@ fn read_response(s: &mut TcpStream, budget: &Budget, cancel: &Cancel) -> Option<
             content_length = v.parse().ok();
         } else if k == "transfer-encoding" && v.contains("chunked") {
             chunked = true;
+        } else if k == "connection" && v.split(',').any(|t| t.trim() == "close") {
+            *keep = false;
         } else if k == "content-encoding" && !v.is_empty() && v != "identity" {
             return Some(HttpOut::Err(format!(
                 "http: the server's encoding '{v}' cannot be read by a plain client"
             )));
         }
     }
+    // A body without a length ends at EOF: the connection ends with it.
+    if !chunked && content_length.is_none() {
+        *keep = false;
+    }
     let loaded = if chunked {
-        read_chunked(&mut src, budget, cancel)
+        read_chunked(&mut src, budget, cancel, keep)
     } else {
         read_plain(&mut src, content_length, budget, cancel)
     };
+    // Bytes past the body: the connection is not at a response's start.
+    if !src.carry.is_empty() {
+        *keep = false;
+    }
     // `None` is the deadline or a cancel ending the effort with nothing read
     // (the engine's timeout owns it); `Err` is an outcome to push.
     let loaded = loaded?;
@@ -385,7 +568,7 @@ fn read_plain(src: &mut Src, content_length: Option<usize>, budget: &Budget, can
             }
         };
         if n == 0 {
-            // EOF: with Connection: close, that is the whole body; a body
+            // EOF: without a length, that is the whole body; a body
             // that ends before its length never completes.
             break;
         }
@@ -401,7 +584,7 @@ fn read_plain(src: &mut Src, content_length: Option<usize>, budget: &Budget, can
 }
 
 /// A `Transfer-Encoding: chunked` body, de-chunked under the cap.
-fn read_chunked(src: &mut Src, budget: &Budget, cancel: &Cancel) -> Option<Result<Option<Vec<u8>>, HttpOut>> {
+fn read_chunked(src: &mut Src, budget: &Budget, cancel: &Cancel, keep: &mut bool) -> Option<Result<Option<Vec<u8>>, HttpOut>> {
     let mut body: Vec<u8> = Vec::new();
     let mut buf = [0u8; 8192];
     let mut carry: Vec<u8> = Vec::new();
@@ -443,7 +626,34 @@ fn read_chunked(src: &mut Src, budget: &Budget, cancel: &Cancel) -> Option<Resul
             Err(_) => return Some(Err(HttpOut::Err(format!("http: unreadable chunk size '{}'", trim(size_part, 60))))),
         };
         if size == 0 {
-            break; // the last chunk; trailers are not read
+            // The last chunk. Its trailers (read and dropped) end at an empty
+            // line; then the connection is at the next response's start.
+            loop {
+                if carry.starts_with(b"\r\n") {
+                    carry.drain(..2);
+                    break;
+                }
+                if let Some(hit) = carry.windows(4).position(|w| w == b"\r\n\r\n") {
+                    carry.drain(..hit + 4);
+                    break;
+                }
+                if carry.len() > HEAD_CAP {
+                    *keep = false;
+                    break;
+                }
+                match read_bytes(src, &mut carry) {
+                    Some(Ok(())) => {}
+                    // The body is whole; only the connection is lost.
+                    _ => {
+                        *keep = false;
+                        break;
+                    }
+                }
+            }
+            if !carry.is_empty() {
+                *keep = false;
+            }
+            break;
         }
         let Some(chunk_end) = size.checked_add(2) else {
             return Some(Err(HttpOut::OverCap));

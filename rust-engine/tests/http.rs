@@ -634,3 +634,145 @@ fn http_each_forwards_one_signal_per_item() {
     assert!(has(&trace, "\"message\":\"not an array"), "{}", trace);
     let _ = server;
 }
+
+// Decision 0030 step 1: the client keeps its connections. A server of our
+// own counts the connections it accepted; `mode` is how it answers:
+// "length" (Content-Length), "chunked" (chunked, with a trailer), "close"
+// (says `Connection: close` but leaves the socket open), "drop" (closes the
+// socket after one response, saying nothing).
+struct KeepServer {
+    port: u16,
+    accepts: std::sync::Arc<AtomicUsize>,
+}
+
+impl KeepServer {
+    fn new(mode: &'static str, delay: Duration) -> KeepServer {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("a port");
+        let port = listener.local_addr().expect("the address").port();
+        let accepts = std::sync::Arc::new(AtomicUsize::new(0));
+        let count = accepts.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut s) = stream else { break };
+                count.fetch_add(1, Ordering::SeqCst);
+                std::thread::spawn(move || {
+                    let mut buf: Vec<u8> = Vec::new();
+                    let mut chunk = [0u8; 4096];
+                    loop {
+                        // One request: its head, then its Content-Length of body.
+                        let head_end = loop {
+                            if let Some(i) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                                break i + 4;
+                            }
+                            match s.read(&mut chunk) {
+                                Ok(0) | Err(_) => return,
+                                Ok(n) => buf.extend_from_slice(&chunk[..n]),
+                            }
+                        };
+                        let head = String::from_utf8_lossy(&buf[..head_end]).to_ascii_lowercase();
+                        let len: usize = head
+                            .lines()
+                            .find_map(|l| l.strip_prefix("content-length:").map(|v| v.trim().parse().unwrap_or(0)))
+                            .unwrap_or(0);
+                        while buf.len() < head_end + len {
+                            match s.read(&mut chunk) {
+                                Ok(0) | Err(_) => return,
+                                Ok(n) => buf.extend_from_slice(&chunk[..n]),
+                            }
+                        }
+                        let body = String::from_utf8_lossy(&buf[head_end..head_end + len]).to_string();
+                        buf.drain(..head_end + len);
+                        std::thread::sleep(delay);
+                        let answer = format!("{{\"seen\":{body}}}");
+                        let response = match mode {
+                            "chunked" => format!(
+                                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\n\r\n{:x}\r\n{answer}\r\n0\r\nX-Done: yes\r\n\r\n",
+                                answer.len()
+                            ),
+                            "close" => format!(
+                                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}",
+                                answer.len()
+                            ),
+                            _ => format!(
+                                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{answer}",
+                                answer.len()
+                            ),
+                        };
+                        if s.write_all(response.as_bytes()).is_err() {
+                            return;
+                        }
+                        if mode == "drop" {
+                            return;
+                        }
+                    }
+                });
+            }
+        });
+        KeepServer { port, accepts }
+    }
+
+    fn url(&self) -> String {
+        format!("\"http://127.0.0.1:{}/\"", self.port)
+    }
+
+    fn accepted(&self) -> usize {
+        self.accepts.load(Ordering::SeqCst)
+    }
+}
+
+/// Three calls one after another to one neuron: the answers, and the trace.
+fn three_in_turn(server: &KeepServer, tag: &str) -> String {
+    let temp = Temp::new(tag);
+    let net = temp.write("network.json", &network(&[("h", "http", &server.url(), "")]));
+    let inputs = inputs_file(&temp, &[("0", "src", "1"), ("300", "src", "2"), ("600", "src", "3")]);
+    let out = run_cli(&temp, &net, &inputs, &["--trace", &temp.path("t.json").to_string_lossy()]);
+    assert!(out.status.success(), "stderr: {}", stderr(&out));
+    trace_of(&temp, "t.json")
+}
+
+#[test]
+fn http_calls_to_one_server_share_a_few_connections() {
+    let server = KeepServer::new("length", Duration::from_millis(20));
+    let temp = Temp::new("pool");
+    let ids: Vec<String> = (0..300).map(|i| format!("h{i}")).collect();
+    let url = server.url();
+    let entries: Vec<(&str, &str, &str, &str)> = ids.iter().map(|id| (id.as_str(), "http", url.as_str(), "")).collect();
+    let net = temp.write("network.json", &network(&entries));
+    let inputs = inputs_file(&temp, &[("0", "src", "7")]);
+    let out = run_cli(&temp, &net, &inputs, &["--trace", &temp.path("t.json").to_string_lossy()]);
+    assert!(out.status.success(), "stderr: {}", stderr(&out));
+    let trace = trace_of(&temp, "t.json");
+    assert_eq!(trace.matches("\"type\":\"answer\"").count(), 300, "every call answered");
+    assert!(!has(&trace, "\"type\":\"error\""), "no call failed");
+    // At most 64 connections (the client's PER_ORIGIN), not one per call.
+    let n = server.accepted();
+    assert!((1..=64).contains(&n), "300 calls on {n} connections");
+}
+
+#[test]
+fn http_keeps_a_chunked_connection_after_its_trailers() {
+    let server = KeepServer::new("chunked", Duration::ZERO);
+    let trace = three_in_turn(&server, "chunked-keep");
+    assert_eq!(trace.matches("\"type\":\"answer\"").count(), 3, "{trace}");
+    assert_eq!(server.accepted(), 1, "three calls in turn, one connection");
+}
+
+#[test]
+fn http_does_not_keep_a_connection_the_server_says_it_closes() {
+    let server = KeepServer::new("close", Duration::ZERO);
+    let trace = three_in_turn(&server, "close-header");
+    assert_eq!(trace.matches("\"type\":\"answer\"").count(), 3, "{trace}");
+    assert_eq!(server.accepted(), 3, "a connection per call after Connection: close");
+}
+
+#[test]
+fn http_sends_again_on_a_new_connection_when_a_kept_one_was_dropped() {
+    let server = KeepServer::new("drop", Duration::ZERO);
+    let trace = three_in_turn(&server, "drop");
+    assert_eq!(trace.matches("\"type\":\"answer\"").count(), 3, "{trace}");
+    assert!(
+        !has(&trace, "\"type\":\"error\""),
+        "a dropped kept connection is not the call's failure: {trace}"
+    );
+    assert_eq!(server.accepted(), 3);
+}

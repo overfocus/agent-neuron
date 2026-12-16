@@ -1,6 +1,7 @@
 # Decision record 0030: many calls, few connections (2026-12-16)
 
-**Status: proposed (2026-12-16), not built.** Kevin asked what a network of a thousand drones flying
+**Status: decided (Kevin, 2026-12-16: "yes" to accepting it and starting step 1). Step 1 built; steps 2 to 4
+not yet.** Kevin asked what a network of a thousand drones flying
 programmed formations would need, then for a prototype (agent-neuron-demos `swarm`), then for solutions that
 also serve the mesh sidecar (`agent-neuron-mesh/DESIGN.md`, local), with efficiency, manageability and scale
 all counted.
@@ -39,14 +40,22 @@ so the mesh sidecar carries one stream per pair of machines whatever the swarm's
 
 ### 1. The http client keeps its connections (no SPEC change)
 
-- Per origin (scheme, host, port), the engine keeps idle HTTP/1.1 connections and reuses them; at most 16
-  open per origin, more calls wait in arrival order. A fixed set of client threads, not one per call.
+- Per origin (host and port), the engine keeps idle HTTP/1.1 connections and reuses them; at most 64 open
+  per origin, more calls wait in arrival order. A worker thread per kept connection, not one per call.
+  (16 was proposed; 64 keeps a network of slow calls to one model API as concurrent as most such APIs
+  allow, and a call waiting for a connection has started, so its timeout runs.)
 - A cancel closes the connection it was on (HTTP/1.1 cannot cancel one request on a shared connection); the
-  pool opens another. A connection the server closed is retried once, for a request not yet sent.
+  pool opens another. A connection is kept after a response whose end is known (a `Content-Length`, a 204, a
+  chunked body read through its trailers) that did not say `Connection: close`. A request on a kept connection
+  the server had closed (nothing of a response read: an idle connection it timed out) is sent once more on a
+  new one; a server that closes an idle connection did not act on a request it never read.
 - SPEC 3.3 says nothing about connections; this is the engine's business. The conformance fixtures cannot
-  see it. A test in `tests/http.rs` counts accepted connections on a local server: 1,000 calls, at most 16.
-- Expected: the prototype at 1,000 drones stops failing; what remains is the engine's per-call work, which
-  this record's acceptance measures.
+  see it. Tests in `tests/http.rs` count accepted connections on a local server: 300 calls at once on at
+  most 64; three in turn on one (chunked, through its trailers); a `Connection: close` or a dropped kept
+  connection never fails a call.
+- **Measured** (the prototype, 1,000 drones, 5 ticks a second, 24 s): every drone reported every tick, the
+  clock ran at 1.00x, no call failed, 121,000 calls on 64 connections, 5 s of system CPU (422 s before).
+  The stream was 63 MB for 24 s, still over step 2's aim.
 
 ### 2. The trace refers, it does not copy
 
