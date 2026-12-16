@@ -1609,6 +1609,10 @@ expressed, is in [decisions/0002](decisions/0002-alert-storm-mapping.md).
   to the outside of what an effect inside a composed call did after `exit` had replied (11.5).
 - Budgets, later: usage claims in level 1 replies, an owed ledger, spend per source or per time
   window, settlement (10.8).
+- Ignore conditions: a neuron told to ignore input from a link while some other condition holds.
+- A network that rewires itself: links added or removed during a run.
+- Presence (telling a person that an item waits on them, issue #30 item 3) and run quiescence (a run
+  that ends when nobody has anything open, item 4): [issue #30](https://github.com/overfocus/agent-neuron/issues/30).
 
 ## Appendix C. The engine in this repository (informative)
 
@@ -1656,6 +1660,12 @@ to the text, what it leaves out and what it chose where the text is silent. Its 
 - **Budgets** (section 10): all of it.
 - **Peers** ([decision 0013](decisions/0013-p2p.md), `docs/P2P.md`): `run --peers <file>` places some of a
   network's neurons on other engines (`neuron-engine peer`). The text does not specify it.
+- **Mounts** ([decision 0027](decisions/0027-a-run-may-mount-mcp-servers.md), `docs/MCP-MOUNTS.md`): `run --mount
+  <uri>` mounts an MCP server for the run's length and puts its tools on `PATH`. The text does not specify it.
+- **The MCP server** (`neuron-engine mcp`, `docs/MCPFS.md`): the engine as a Model Context Protocol server over
+  stdio, or over Streamable HTTP with `mcp --listen`. Six tools (`check_network`, `describe_network`,
+  `run_network`, `start_run`, `poll_run`, `read_trace`) and this text, CONFORMANCE, TRACE and the schema as
+  resources. The text does not specify it.
 - **Process start failure** (no such executable) is an `exit` error, `exit 127:`
   then the reason; the table in 6.1 has no row for it.
 - **The inside of a composed neuron** is not available from a run: its events are discarded (2.6). An operator's

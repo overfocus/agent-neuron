@@ -5,7 +5,7 @@ support [mcpfs](https://github.com/openai/mcpfs) three ways — mountable as a
 server, reachable over HTTP, and usable from inside a run — and this record is
 the third: the run mounts a server, every neuron calls its tools like commands.
 The shape (a run flag and `PATH`, no network field) is the one recommended in
-[docs/MCP-MOUNTS.md](MCP-MOUNTS.md), which carries the reasoning and the
+[docs/MCP-MOUNTS.md](../MCP-MOUNTS.md), which carries the reasoning and the
 alternatives.
 
 ## The problem

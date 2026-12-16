@@ -5,8 +5,8 @@
 // One request per line, one response per line; notifications (no `id`) are
 // served without an answer; logs go to stderr only — stdout is the protocol.
 // The subset: the `initialize` handshake, `ping`, `tools/list` and
-// `tools/call` (five tools: `check_network`, `run_network`, `start_run`,
-// `poll_run`, `read_trace`), and `resources/list`/`read`/`subscribe`/
+// `tools/call` (six tools: `check_network`, `describe_network`, `run_network`,
+// `start_run`, `poll_run`, `read_trace`), and `resources/list`/`read`/`subscribe`/
 // `unsubscribe` (the four spec resources, embedded at build, and the live
 // `run://{job}` ones). No sampling, no elicitation, no prompts; `conform` and
 // the fixtures are not exposed. A network with `human` neurons is refused on

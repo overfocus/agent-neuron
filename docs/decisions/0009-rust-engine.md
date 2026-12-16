@@ -81,7 +81,7 @@ that listed the operative documents in order, the black-box bans, the commit dis
 criteria; the merge and feature commits carry the builder's co-author trailer (`Co-Authored-By: Hermes
 (agent)`), and the lead reran the gates on the merged tree before and after each `main` merge — the
 branch state verified last is never the state that ships. Ship discipline per
-[docs/agents/feature-loop.md](../agents/feature-loop.md): the merges to `main` carry the maintainer's
+`docs/agents/feature-loop.md` (local to the maintainer's machine since the repository went public): the merges to `main` carry the maintainer's
 go.
 
 ## Where the first attempt's misses stand now

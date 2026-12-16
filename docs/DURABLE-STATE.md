@@ -77,7 +77,7 @@ journal and the wire want the same folded list.
 | State class | Deposit shape | Where it lives today |
 |---|---|---|
 | Open hold (a desk item someone must answer) | deposit at the item's place: key, owner, payload, armed-at | in memory only (`desk.rs:461`) |
-| Grant (who may answer what) | deposit in the directory: subject, item kind, scope | a side file today (`engine.rs:571`, loaded at plant) |
+| Grant (who may answer what) | deposit in the directory: subject, item kind, scope | a side file today (`run --grants`, read by `desk.rs` at the run's start) |
 | Ground trail | the folded list itself | in memory only (`GroundState.places`) |
 | Accepted answer / decision record | the record line the desk already writes (`desk.rs:752`) plus the trace | stderr of a dead process |
 

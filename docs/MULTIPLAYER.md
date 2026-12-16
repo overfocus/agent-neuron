@@ -130,7 +130,7 @@ mechanism:
 | Colony mechanic | In agent-neuron | Built? |
 |---|---|---|
 | Stigmergy: coordination through deposits in a shared environment, not messages (Grassé) | the run folder, the desk and the trace are that environment; open asks are the trail the next worker or person reads | built — the desk and trace already work this way |
-| Pheromone reinforcement: a useful trail strengthens with each pass | strengthen-on-use: an event deposits strength on the links its chain crossed; `weight()` today always returns 1 | links: planned (whitepaper, "adaptive (planned, not built)") |
+| Pheromone reinforcement: a useful trail strengthens with each pass | strengthen-on-use: an event deposits strength on the links its chain crossed; today every sender counts 1, and the ground keeps strength per place, not per link | per place: built (`ground`, decision 0012); per link: planned (SPEC Appendix B) |
 | Evaporation: unused trails decay | staleness is built for *work* (`replaces`, the `'expired'` drop); link-strength decay between runs is not | work: built; links: planned |
 | Response thresholds: a worker self-selects when a stimulus passes its own bar; no scheduler assigns tasks (Bonabeau et al.; Gordon's task allocation) | `threshold` is already per-neuron — a worker host acting on "an item waits for me" is a threshold neuron over exactly that stimulus | semantics: built; network-hosted workers: the claiming axis below |
 | Alarm and recruitment: cheap, scoped, local signals bring the right neighbours | the page-pending notification with a token-scoped handle | gap (issue #30 item 3) |

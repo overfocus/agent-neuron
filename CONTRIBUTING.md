@@ -132,6 +132,12 @@ by them.
   wrong together and nothing here notices: write an `expect` by hand from the
   SPEC text, and review it as such.
 - A new engine rule gets a fixture.
+- A new engine surface the text does not specify (a command, a flag, a server)
+  gets a bullet in SPEC Appendix C, and a planned one a line in Appendix B: the
+  README sends readers there as the full list. `cargo test` fails on a relative
+  link or `#anchor` in tracked Markdown that does not resolve to a tracked file
+  (`rust-engine/tests/layout.rs`). It reads git's list of tracked files, so `git
+  add` a new or renamed document before the test can pass on links to it.
 - A new field in the network file needs a decision record in `docs/decisions/`
   that says what it costs against the field budget.
 - Run one fixture with `neuron-engine conform spec/fixtures --only <text>`.
