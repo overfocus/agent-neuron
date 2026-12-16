@@ -1167,7 +1167,7 @@ fn trace_header_and_stream_lines() {
     // The header of format v1 (docs/TRACE.md), with the engine named.
     assert!(has(&trace, "\"format\": \"agent-neuron-trace\""), "{}", trace);
     assert!(has(&trace, "\"version\": 1"));
-    assert!(has(&trace, "\"library\": \"0.0.0\""));
+    assert!(has(&trace, &format!("\"library\": \"{}\"", env!("CARGO_PKG_VERSION"))));
     assert!(has(&trace, "\"engine\": \"agent-neuron-rust\""));
     // The header's `ids`: the two id kinds the format names, both numbered
     // per run by this engine (written whenever the trace is written).

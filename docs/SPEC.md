@@ -217,7 +217,8 @@ same commit as its text here:
 | 0.11 | `retry` | 0022 |
 | 0.12 | a link's `label` | 0026 |
 
-A field's minor is the same wherever it appears. A range raised later (a `human` timeout or a `within` of
+A field's minor is the same in a network file and a neuron file; `effect` alone has two, by the kind of
+neuron that carries it. A range raised later (a `human` timeout or a `within` of
 a day) is not a field and has no minor of its own. A composed neuron's file (2.6) states its own version.
 
 ### 2.2 A neuron
@@ -1103,8 +1104,8 @@ module and the network view work unchanged.
 ### 7.1 Header
 
 `format` and `version` as v1. `demo` is the network's `name`, or the file name
-(TRACE.md defines `demo` as a free name). `library` stays the engine's version
-string (`0.0.0` today); an optional `engine` field names the engine. `description`
+(TRACE.md defines `demo` as a free name). `library` is the engine's version
+string (its release, [decision 0029](decisions/0029-release-identity.md)); an optional `engine` field names the engine. `description`
 from the file (the engine writes an empty string if the file has none); a neuron
 with no `description` is written as `<kind> neuron`, so every neuron has one. `neurons`: `id`, `description`, `kind` (the kind field's name,
 `network` written `composed`), `options` as set in the file

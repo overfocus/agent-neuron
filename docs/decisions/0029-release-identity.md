@@ -22,7 +22,8 @@ run" has no answer but a commit hash, and `--version` gives one only for a build
 - `version` is either the number `0` or a string `"0.N"`, N a whole number without leading zeros: `"0.12"`.
   A string, so `0.1` and `0.10` cannot be confused. The number `0.0` is the number `0` (JSON numbers are
   values: this also closes the `version` half of issue #97).
-- **The minor of each field** is fixed, in the order the fields arrived:
+- **The minor of each field** is fixed, in the order the steps that added them were decided (for decision
+  0022, its steps S2 to S5; by commit time `args` landed a few minutes before `each`):
 
   | Minor | Fields | Decision |
   |---|---|---|
