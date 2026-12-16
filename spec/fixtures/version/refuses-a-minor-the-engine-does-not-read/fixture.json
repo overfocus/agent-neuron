@@ -1,0 +1,13 @@
+{
+  "fixture": 0,
+  "description": "The file says \"0.13\", a minor above the highest this version of the text defines (0.12): an engine refuses it (2.1.1).",
+  "refuses": true,
+  "inputs": [
+    {
+      "at": 0,
+      "source": "s",
+      "payload": 1
+    }
+  ],
+  "expect": []
+}

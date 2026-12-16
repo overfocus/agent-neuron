@@ -22,7 +22,11 @@
       "type": "string"
     },
     "version": {
-      "const": 0
+      "description": "The format version (SPEC 2.1, decision 0029): the number 0 accepts every field; the string \"0.N\" accepts the fields of minors up to N, and an engine refuses a minor it does not read.",
+      "oneOf": [
+        { "const": 0 },
+        { "type": "string", "pattern": "^0\\.(0|[1-9][0-9]*)$" }
+      ]
     },
     "name": {
       "type": "string",

@@ -1,0 +1,13 @@
+{
+  "fixture": 0,
+  "description": "The file says \"0.10\" and a neuron carries `retry`, a field of 0.11: refused (2.1.1).",
+  "refuses": true,
+  "inputs": [
+    {
+      "at": 0,
+      "source": "s",
+      "payload": 1
+    }
+  ],
+  "expect": []
+}

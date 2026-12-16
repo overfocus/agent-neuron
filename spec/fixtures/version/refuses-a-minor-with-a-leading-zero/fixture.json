@@ -1,0 +1,13 @@
+{
+  "fixture": 0,
+  "description": "\"0.01\" is not \"0.N\": N is written without leading zeros, so 0.1 and 0.10 cannot be confused (2.1.1).",
+  "refuses": true,
+  "inputs": [
+    {
+      "at": 0,
+      "source": "s",
+      "payload": 1
+    }
+  ],
+  "expect": []
+}

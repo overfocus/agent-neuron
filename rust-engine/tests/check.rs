@@ -987,3 +987,48 @@ fn check_refusals_of_retry_each_on_its_own_rule() {
         assert!(errs[0].contains(message), "{fixture}: {}", errs[0]);
     }
 }
+
+/// Decision 0029: each version refusal names what it refuses, where it is.
+#[test]
+fn check_refuses_a_version_or_a_field_beyond_it_where_it_is() {
+    for (fixture, want, line, col) in [
+        (
+            "version/refuses-a-field-newer-than-the-files-minor",
+            "links[1]: label needs version \"0.12\" or later; the file says \"0.11\"",
+            31,
+            7,
+        ),
+        (
+            "version/refuses-a-retry-in-a-file-of-0-10",
+            "neurons[1]: retry needs version \"0.11\" or later; the file says \"0.10\"",
+            15,
+            7,
+        ),
+        (
+            "version/refuses-a-minor-the-engine-does-not-read",
+            "this engine reads up to version \"0.12\"; the file says \"0.13\"",
+            2,
+            3,
+        ),
+        (
+            "version/refuses-a-minor-with-a-leading-zero",
+            "version \"0.01\" is not \"0.N\"",
+            2,
+            3,
+        ),
+        ("version/refuses-a-version-of-1", "version must be 0 or a string \"0.N\"", 2, 3),
+        (
+            "neuronfile/refuses-a-neuron-file-older-than-the-neuron-file",
+            "the neuron file 'a.neuron.json': a neuron file needs version \"0.6\" or later; the file says \"0.5\"",
+            12,
+            7,
+        ),
+    ] {
+        let path = fixture_network(fixture);
+        let diags = check::tree(path.to_string_lossy().as_ref());
+        let errs: Vec<_> = diags.iter().filter(|d| d.error).collect();
+        assert_eq!(errs.len(), 1, "{fixture}: {errs:?}");
+        assert_eq!(errs[0].message, want, "{fixture}");
+        assert_eq!(errs[0].pos.map(|p| (p.line, p.column)), Some((line, col)), "{fixture}");
+    }
+}

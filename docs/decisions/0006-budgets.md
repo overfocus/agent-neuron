@@ -44,7 +44,8 @@ are marked **confirmed**.
    would always be 0.
 5. **The network file's `version` stays `0`.** The new fields are additions; the spec document is
    called 0.1 and the schema `$id` is unchanged. An engine that does not know `budget` or `cost`
-   rejects the file, as it rejects any unknown field.
+   rejects the file, as it rejects any unknown field. (2026-12-16: since [decision 0029](0029-release-identity.md)
+   a file may also name the minor of the fields it uses, `"0.N"`; `0` still accepts them all.)
 6. **The message of a refusal is `budget:` and what was short** (`budget: needs 6 credits, 4 left`);
    fixtures compare the prefix.
 7. **The injection field is `budget`**, an object of units to amounts. An injection that raises a

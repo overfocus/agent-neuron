@@ -28,7 +28,7 @@ use std::sync::{mpsc, Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 const SERVER_NAME: &str = "agent-neuron";
-const SERVER_VERSION: &str = "0.0.0";
+const SERVER_VERSION: &str = env!("CARGO_PKG_VERSION");
 /// The protocol versions this server speaks: the handshake answers with the
 /// client's request when it is one of these, and with the first stable
 /// protocol when it is not. Nothing else in the server branches on the
@@ -47,10 +47,7 @@ const EVENTS_WHOLE: usize = 300;
 /// is announced against it, as `Notice` says.
 const NOTICE_INTERVAL: Duration = Duration::from_secs(1);
 
-const SPEC_MD: &str = include_str!("../../docs/SPEC.md");
-const CONFORMANCE_MD: &str = include_str!("../../docs/CONFORMANCE.md");
-const TRACE_MD: &str = include_str!("../../docs/TRACE.md");
-const SCHEMA_JSON: &str = include_str!("../../spec/network.schema.json");
+use crate::contract::{CONFORMANCE_MD, NETWORK_SCHEMA as SCHEMA_JSON, SPEC_MD, TRACE_MD};
 
 pub fn main(args: &[String]) {
     match args {
@@ -672,7 +669,13 @@ impl Server {
             .set("capabilities", capabilities())
             .set(
                 "serverInfo",
-                Obj::new().str("name", SERVER_NAME).str("version", SERVER_VERSION).build(),
+                // The contract this binary embeds (decision 0029), beside the
+                // name and version MCP asks for.
+                Obj::new()
+                    .str("name", SERVER_NAME)
+                    .str("version", SERVER_VERSION)
+                    .set("contract", crate::contract::identity())
+                    .build(),
             )
             .build())
     }

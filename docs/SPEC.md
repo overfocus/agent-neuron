@@ -2,8 +2,8 @@
 
 Status: draft. Version 0.1 is version 0 plus budgets and the `finished` event
 (section 10), effects with the `unknown` outcome (section 11), the live trace stream (9.1), the `may`
-declaration (2.4), what confining a program to it means (2.9) and a neuron described in a file of its own (2.10); a network file's `version` stays `0`, because the new fields are
-additions. The spec may change in any way until it is called 1; a change
+declaration (2.4), what confining a program to it means (2.9) and a neuron described in a file of its own (2.10); a network file's `version` may stay `0`, and since [decision 0029](decisions/0029-release-identity.md) it may
+name the minor of the fields it uses (2.1.1). The spec may change in any way until it is called 1; a change
 is one commit to this file, `spec/network.schema.json` and the fixtures
 together. MUST, MUST NOT, SHOULD and MAY are used as in RFC 2119. Each section
 is marked **normative** (rules) or **informative** (no rules). If they
@@ -182,13 +182,43 @@ it was written; it may become a URL later.
 | Field | Type | Default | Meaning |
 |---|---|---|---|
 | `$schema` | string | none | For editors; ignored. |
-| `version` | `0` | required | Format version. |
+| `version` | `0` or `"0.N"` | required | Format version (2.1.1). |
 | `name` | string, 1 to 64 | none | A name for the network (written to the trace as `demo`). |
 | `description` | string | none | Prose; JSON has no comments. |
 | `neurons` | array, at least 1 | required | 2.2. |
 | `links` | array | `[]` | 2.5. |
 | `entry`, `exit` | neuron id | none | Both or neither (schema). Needed when the file is used by `network` (2.6). |
 | `budget` | units (10.1) | none | The most one trace may spend (10). |
+
+#### 2.1.1 The format's minor version (normative)
+
+[Decision 0029](decisions/0029-release-identity.md). `version` is the number `0` or a string `"0.N"`, N a
+whole number written without leading zeros. The number `0` (written `0` or `0.0`, the same JSON number)
+names no minor: the file may use every field the engine knows. A string names the minor the file needs:
+the file may use only the fields of minors 0 to N, and an engine MUST refuse a field of a higher minor
+(`retry needs version "0.11" or later; the file says "0.9"`) and a file whose N is above the highest it
+reads (`this engine reads up to version "0.12"; the file says "0.13"`). A file SHOULD name the oldest minor
+it needs. Each field has the minor of the step that added it; a new field takes the next minor, in the
+same commit as its text here:
+
+| Minor | Fields | Decision |
+|---|---|---|
+| 0.0 | `$schema`, `version`, `name`, `description`, `entry`, `exit`, `neurons`, `links`; the kinds `source`, `run`, `serve`, `http`, `human`, `network`; `threshold`, `within`, `maxHops`, `timeout`, `env`, `cwd`; a link's `from` and `to` | 0001 |
+| 0.1 | `budget`, `cost` | 0006 |
+| 0.2 | `effect`, except on a `network` neuron | 0007 |
+| 0.3 | `at` | 0011 |
+| 0.4 | `ground` | 0012 |
+| 0.5 | `may` | 0016 |
+| 0.6 | the `neuron` kind and the neuron file (2.10) | 0019 |
+| 0.7 | `maxInflight` | 0021 |
+| 0.8 | `each` | 0022 |
+| 0.9 | `effect` on a `network` neuron | 0022 |
+| 0.10 | `args` | 0022 |
+| 0.11 | `retry` | 0022 |
+| 0.12 | a link's `label` | 0026 |
+
+A field's minor is the same wherever it appears. A range raised later (a `human` timeout or a `within` of
+a day) is not a field and has no minor of its own. A composed neuron's file (2.6) states its own version.
 
 ### 2.2 A neuron
 
@@ -552,7 +582,8 @@ header included: the neuron appears with the kind its file gives it, and nothing
 named by a file.
 
 **The neuron file** is one UTF-8 JSON object with a closed schema of its own
-([spec/neuron.schema.json](../spec/neuron.schema.json)): `version` (`0`), `description`, exactly one of
+([spec/neuron.schema.json](../spec/neuron.schema.json)): `version` (`0`, or `"0.N"` with N at least 6, the
+minor the neuron file arrived at: 2.1.1), `description`, exactly one of
 `run`, `serve`, `http` and `human`, and the options that are the neuron's own (below). It has no `id`,
 and it is never a `source`, a `network` or another `neuron`: a neuron whose inside is other neurons is
 named by `network` (2.6). A command's relative paths and the neuron's `cwd` are relative to **the neuron
@@ -1662,6 +1693,9 @@ to the text, what it leaves out and what it chose where the text is silent. Its 
   network's neurons on other engines (`neuron-engine peer`). The text does not specify it.
 - **Mounts** ([decision 0027](decisions/0027-a-run-may-mount-mcp-servers.md), `docs/MCP-MOUNTS.md`): `run --mount
   <uri>` mounts an MCP server for the run's length and puts its tools on `PATH`. The text does not specify it.
+- **The contract in the binary** ([decision 0029](decisions/0029-release-identity.md)): `neuron-engine --version
+  --contract` prints the engine version, the highest format minor, the trace, level 1 and wire versions, and the
+  SHA-256 of this text, CONFORMANCE, TRACE and both schemas as built in; `docs/VERSIONS.md` is the matrix.
 - **The MCP server** (`neuron-engine mcp`, `docs/MCPFS.md`): the engine as a Model Context Protocol server over
   stdio, or over Streamable HTTP with `mcp --listen`. Six tools (`check_network`, `describe_network`,
   `run_network`, `start_run`, `poll_run`, `read_trace`) and this text, CONFORMANCE, TRACE and the schema as

@@ -1,0 +1,30 @@
+{
+  "version": 0,
+  "name": "refuses-a-neuron-file-older-than-the-neuron-file",
+  "description": "A neuron file says \"0.5\", a minor before the neuron file existed (0.6): refused (2.10, 2.1.1).",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "a",
+      "neuron": "a.neuron.json"
+    },
+    {
+      "id": "b",
+      "description": "The entry's description wins.",
+      "neuron": "kit/b.neuron.json"
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "a"
+    },
+    {
+      "from": "a",
+      "to": "b"
+    }
+  ]
+}

@@ -690,10 +690,22 @@ fn from_json(v: &Value, dir: Option<&Path>, scan: &Scan, out: &mut Vec<Diag>) ->
     if matches!(v.get("$schema"), Some(x) if x.as_str().is_none()) {
         push(FILE_SPAN, scan, "$schema", "$schema must be a string", out);
     }
-    match v.get("version") {
-        None => push(FILE_SPAN, scan, "version", "version is required", out),
-        Some(Value::Int(0)) => {}
-        Some(_) => push(FILE_SPAN, scan, "version", "version must be 0", out),
+    // The format's version (2.1, decision 0029): 0, or "0.N" for the fields
+    // of minors up to N.
+    let declared = match v.get("version") {
+        None => {
+            push(FILE_SPAN, scan, "version", "version is required", out);
+            crate::format::Declared::Open
+        }
+        Some(x) => crate::format::declared(x).unwrap_or_else(|why| {
+            push(FILE_SPAN, scan, "version", &why, out);
+            crate::format::Declared::Open
+        }),
+    };
+    for k in v.keys() {
+        if let Some(why) = declared.refuses(k, crate::format::top_level(k)) {
+            push(FILE_SPAN, scan, k, &why, out);
+        }
     }
     let name = match v.get("name") {
         None => String::new(),
@@ -729,6 +741,12 @@ fn from_json(v: &Value, dir: Option<&Path>, scan: &Scan, out: &mut Vec<Diag>) ->
         Some(Value::Arr(items)) if !items.is_empty() => {
             for (i, nv) in items.iter().enumerate() {
                 let span = neuron_spans.get(i).copied().unwrap_or(NONE_SPAN);
+                for k in nv.keys() {
+                    let needs = crate::format::neuron_member(k, nv.get("network").is_some());
+                    if let Some(why) = declared.refuses(k, needs) {
+                        push(span, scan, k, &format!("neurons[{i}]: {why}"), out);
+                    }
+                }
                 let node = neuron(nv, i, dir, scan, span, out);
                 if !node.id.is_empty() && !seen_ids.insert(node.id.clone()) {
                     push(span, scan, "id", &format!("the id '{}' is used twice", node.id), out);
@@ -747,6 +765,11 @@ fn from_json(v: &Value, dir: Option<&Path>, scan: &Scan, out: &mut Vec<Diag>) ->
             Some(items) => {
                 for (i, li) in items.iter().enumerate() {
                     let span = link_spans.get(i).copied().unwrap_or(NONE_SPAN);
+                    for k in li.keys() {
+                        if let Some(why) = declared.refuses(k, crate::format::link_member(k)) {
+                            push(span, scan, k, &format!("links[{i}]: {why}"), out);
+                        }
+                    }
                     links.push(link(li, i, scan, span, out));
                 }
             }
@@ -1110,8 +1133,27 @@ fn neuron_of_file(nv: &Value, i: usize, dir: Option<&Path>, scan: &Scan, span: S
         let why = d.message.strip_prefix("neurons[0] (a): ").unwrap_or(&d.message);
         push(span, scan, "neuron", &format!("the neuron file '{}': {}", rel, why), out);
     }
-    if of.get("version").and_then(|v| v.as_i64()) != Some(0) {
-        push(span, scan, "neuron", &format!("the neuron file '{}': version must be 0", rel), out);
+    // The neuron file's version takes the network file's forms (2.10,
+    // decision 0029); the file itself arrived at minor 0.6.
+    match of.get("version").map(crate::format::declared) {
+        None => push(
+            span,
+            scan,
+            "neuron",
+            &format!("the neuron file '{}': version is required", rel),
+            out,
+        ),
+        Some(Err(why)) => push(span, scan, "neuron", &format!("the neuron file '{}': {}", rel, why), out),
+        Some(Ok(declared)) => {
+            if let Some(why) = declared.refuses("a neuron file", crate::format::NEURON_FILE) {
+                push(span, scan, "neuron", &format!("the neuron file '{}': {}", rel, why), out);
+            }
+            for k in of.keys() {
+                if let Some(why) = declared.refuses(k, crate::format::neuron_file_member(k)) {
+                    push(span, scan, "neuron", &format!("the neuron file '{}': {}", rel, why), out);
+                }
+            }
+        }
     }
     if !found.is_empty() {
         return None; // nothing to narrow from
