@@ -130,7 +130,7 @@ The whole storm is this file, `spec/examples/alerts.network.json`. The programs 
 ## How it compares
 
 - **Unix pipes.** A level-0 neuron is a filter: a program that reads JSON on stdin and writes JSON on stdout. The difference is that neurons form a graph (many in, many out, loops allowed and bounded), not a line.
-- **Node-RED and similar flow files.** The shape is similar: a JSON file lists nodes and links. The difference I am trying for is that each node carries its own firing rules (threshold, staleness, budget, effect), and that those rules have a written specification and conformance fixtures, so another engine can be checked against the first. That happened three times: a TypeScript reference, a Python protocol test written from the text alone, and the Rust engine all passed the same fixtures, until [decision 0023](docs/decisions/0023-one-engine.md) kept only the Rust engine. It passes all 383.
+- **Node-RED and similar flow files.** The shape is similar: a JSON file lists nodes and links. The difference I am trying for is that each node carries its own firing rules (threshold, staleness, budget, effect), and that those rules have a written specification and conformance fixtures, so another engine can be checked against the first. That happened three times: a TypeScript reference, a Python protocol test written from the text alone, and the Rust engine all passed the same fixtures, until [decision 0023](docs/decisions/0023-one-engine.md) kept only the Rust engine. It passes all 385.
 - **Agent frameworks.** They usually put a controller or planner in the middle. Here nothing in the middle decides; and no model is required, since a neuron can be any program. And the top-level deciding can belong to the team: quorum, gates and budgets are neuron fields, so three people agreeing on a merge is the same graph that triages forty alerts by itself (`npm run demo:team`).
 
 I have not benchmarked any of these against it, and this one is far smaller and younger than all of them.
@@ -366,8 +366,9 @@ left the ten probes now in [`spec/probes/`](spec/probes/). The Rust engine resta
 terms ([decision 0009](docs/decisions/0009-rust-engine.md)) and passed them too. Each contract step was then built
 three times, and [decision 0023](docs/decisions/0023-one-engine.md) deleted the TypeScript library, the TypeScript
 engine and the Python engine: the commit before its build has them, with `docs/conformance-python.md`, the Python
-engine's account. What that costs (three engines no longer cross-check each hand-written expectation, and the mutant
-test that measured the fixtures is gone) is said plainly in the decision.
+engine's account. What that costs (three engines no longer cross-check each hand-written expectation, and the TypeScript
+mutant test that measured the fixtures went with its engine) is said plainly in the decision; the Rust engine's
+own mutation check (`npm run mutants`) has measured them again since #56.
 
 #### The engine, in Rust
 

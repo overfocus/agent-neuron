@@ -246,8 +246,9 @@ Until decision 0023, `test/conformance.test.ts` built 91 copies of the TypeScrip
 one deliberate bug (for
 example threshold counting the same sender twice, a cut call releasing its reservation, a stale input
 cutting an effect call, a ground write that does not age its value, or a ground draw in the reverse
-link order), and required each to fail at least one fixture. That test went with the engine it mutated; a mutant
-run against the Rust engine is not decided, so nothing in the repository measures this today.
+link order), and required each to fail at least one fixture. That test went with the engine it mutated. Since
+2026-12-16 (issue #56) the Rust engine has its own, smaller one: `npm run mutants` builds each entry of
+`rust-engine/mutants/mutants.json` and requires a fixture or probe to fail.
 
 ### 5.3 What "an agent-neuron engine" means
 

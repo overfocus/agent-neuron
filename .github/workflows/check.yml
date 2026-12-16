@@ -1,6 +1,7 @@
 # The full gate of `npm run check` on every proposed change (#57): formatting,
 # lint, every test (real processes, ports, timing) and the conformance fixtures
-# and probes, on macOS and on Linux, with one pinned Rust toolchain.
+# and probes, on macOS and on Linux, with one pinned Rust toolchain; and the
+# mutation check (#56) on Linux.
 name: check
 
 on:

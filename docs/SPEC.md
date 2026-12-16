@@ -1781,7 +1781,7 @@ wrapper: the same four global things below recur at every boundary, one level do
 | 4.2 | Delivery to each neuron in `to`; each is independent work | local | The sender's links. The order of `to` matters to others only through G1 and G3. |
 | 4.3 | Reply to the sender | local | Carried by the input: its `from`, `id`, `trace`, `hops`. |
 | 4.4 | Forward along outgoing links; key set, cleared or inherited; two hops per neuron | local | The neuron's links and the input's fields. |
-| 4.5 | The ground: a value per place, deposits, evaporation | global | Any reply may write any place, and a draw at one neuron reads its targets' places (G4). |
+| 4.5 | The ground: a value per place, deposits, evaporation | global | Any reply of the outer network may write any place, and a draw at one neuron reads its targets' places (G4). |
 | 4.5 | One generator per engine, one draw per omitted-`to` reply | global | The sequence of draws follows the order of every neuron's replies (G4, G3). |
 | 5.1 | Order at a delivery: hops, hold, wait for a place, run | local | |
 | 5.2 | Threshold: groups by (neuron, trace), distinct senders, `within` | local | The receiver's own inputs; the sender is on the signal. |

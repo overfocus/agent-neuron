@@ -27,7 +27,8 @@ npm run check   # fmt, clippy, the engine's tests, a release build, the fixtures
 ```
 
 `npm run check` is the gate: run it before you open a pull request. CI runs the same gate on macOS and Linux
-for every pull request and every push to `main` (`.github/workflows/check.yml`).
+for every pull request and every push to `main` (`.github/workflows/check.yml`), and the mutation check on Linux.
+After changing a line `rust-engine/mutants/mutants.json` names, or adding a rule, run `npm run mutants` too.
 
 ## Commands
 
@@ -42,6 +43,7 @@ npm run demo:network   # builds, then runs the alert storm from its network file
 npm run demo:human     # builds, then runs a network with a human neuron: open the address it prints on stderr and answer
 npm run demo:team      # the team-decisions demo (builds a debug engine itself); `-- --headless` and `-- --headless --tie` need no browser
 npm run demo:p2p       # builds, then four peer engines and a driver on this machine
+npm run mutants        # the mutation check: every mutant in rust-engine/mutants/ must fail a fixture (about 3 min)
 ```
 
 The engine's own commands, with `neuron-engine` standing for
