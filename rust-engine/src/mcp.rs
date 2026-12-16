@@ -1139,6 +1139,12 @@ fn describe(path: &Path, file: &str, composed: bool, open: &mut Vec<PathBuf>) ->
                 entries.push(("effect".to_string(), Value::Bool(true)));
             }
         }
+        // A copy of a counted entry (2.11) says which entry it came from.
+        if let Some(entry) = &n.copy_of {
+            if let Value::Obj(ref mut entries) = o {
+                entries.push(("copyOf".to_string(), Value::Str(entry.clone())));
+            }
+        }
         // `at` (decision 0025) is part of the trace's neuron shape now
         // (trace::neuron_value writes it), so a client drawing the network
         // reads it from the one place both surfaces share.

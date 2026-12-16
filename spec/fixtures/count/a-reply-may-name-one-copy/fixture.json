@@ -1,0 +1,47 @@
+{
+  "fixture": 0,
+  "description": "A level 1 reply's `to` may name one copy (3.2, 4.3): the copies are ordinary neurons, and a group link is a link to each.",
+  "inputs": [
+    {
+      "at": 0,
+      "source": "s",
+      "payload": {
+        "tick": 1
+      }
+    }
+  ],
+  "script": {
+    "w": {
+      "calls": [
+        {
+          "after": 5,
+          "reply": {
+            "answer": {
+              "go": 1
+            },
+            "to": [
+              "d-1"
+            ]
+          }
+        }
+      ]
+    },
+    "d-1": {
+      "calls": [
+        {
+          "after": 10,
+          "reply": {
+            "quiet": true
+          }
+        }
+      ]
+    }
+  },
+  "expect": [
+    {"type":"signal","t":0,"id":"#1","from":"s","to":["w"],"trace":"#1","hops":0,"payload":{"type":"json","data":{"tick":1}}},
+    {"type":"answer","t":5,"id":"#2","from":"w","to":["s"],"trace":"#1","replyTo":"#1","hops":1,"payload":{"type":"json","data":{"go":1}}},
+    {"type":"signal","t":5,"id":"#3","from":"w","to":["d-1"],"trace":"#1","cause":"#2","hops":2,"payload":{"type":"json","data":{"go":1}}},
+    {"type":"quiet","t":15,"id":"#4","from":"d-1","to":["w"],"trace":"#1","replyTo":"#3","hops":3},
+    {"type":"finished","t":15,"trace":"#1","status":"done"}
+  ]
+}

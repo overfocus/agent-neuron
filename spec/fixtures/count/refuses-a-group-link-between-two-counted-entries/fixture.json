@@ -1,0 +1,15 @@
+{
+  "fixture": 0,
+  "description": "A group link joins a counted entry to one neuron, not two counted entries (2.11).",
+  "refuses": true,
+  "inputs": [
+    {
+      "at": 0,
+      "source": "s",
+      "payload": {
+        "tick": 1
+      }
+    }
+  ],
+  "expect": []
+}

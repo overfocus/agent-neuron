@@ -1,0 +1,33 @@
+{
+  "version": 0,
+  "name": "refuses-count-on-a-network-neuron",
+  "description": "count is not an option of a network neuron (2.4, 2.11).",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "w",
+      "run": [
+        "neuron-w"
+      ]
+    },
+    {
+      "id": "d",
+      "network": "inner.network.json",
+      "count": 2
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "w"
+    },
+    {
+      "from": "w",
+      "to": "d",
+      "group": true
+    }
+  ]
+}

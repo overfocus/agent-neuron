@@ -1,0 +1,106 @@
+{
+  "fixture": 0,
+  "description": "count with gather: w tells every copy, and a group link from the copies brings their answers back to it as one call, `from` naming each copy (2.11, 5.5).",
+  "inputs": [
+    {
+      "at": 0,
+      "source": "s",
+      "payload": {
+        "tick": 1
+      }
+    }
+  ],
+  "script": {
+    "w": {
+      "calls": [
+        {
+          "when": {
+            "tick": 1
+          },
+          "after": 5,
+          "reply": {
+            "answer": {
+              "go": 1
+            }
+          }
+        },
+        {
+          "when": {
+            "payload": {
+              "d": 1
+            },
+            "inputs": [
+              {
+                "d": 0
+              },
+              {
+                "d": 2
+              },
+              {
+                "d": 1
+              }
+            ],
+            "from": [
+              "d-0",
+              "d-2",
+              "d-1"
+            ]
+          },
+          "after": 5,
+          "reply": {
+            "quiet": true
+          }
+        }
+      ]
+    },
+    "d-0": {
+      "calls": [
+        {
+          "after": 10,
+          "reply": {
+            "answer": {
+              "d": 0
+            }
+          }
+        }
+      ]
+    },
+    "d-1": {
+      "calls": [
+        {
+          "after": 30,
+          "reply": {
+            "answer": {
+              "d": 1
+            }
+          }
+        }
+      ]
+    },
+    "d-2": {
+      "calls": [
+        {
+          "after": 20,
+          "reply": {
+            "answer": {
+              "d": 2
+            }
+          }
+        }
+      ]
+    }
+  },
+  "expect": [
+    {"type":"signal","t":0,"id":"#1","from":"s","to":["w"],"trace":"#1","hops":0,"payload":{"type":"json","data":{"tick":1}}},
+    {"type":"answer","t":5,"id":"#2","from":"w","to":["s"],"trace":"#1","replyTo":"#1","hops":1,"payload":{"type":"json","data":{"go":1}}},
+    {"type":"signal","t":5,"id":"#3","from":"w","to":["d-0","d-1","d-2"],"trace":"#1","cause":"#2","hops":2,"payload":{"type":"json","data":{"go":1}}},
+    {"type":"answer","t":15,"id":"#4","from":"d-0","to":["w"],"trace":"#1","replyTo":"#3","hops":3,"payload":{"type":"json","data":{"d":0}}},
+    {"type":"signal","t":15,"id":"#5","from":"d-0","to":["w"],"trace":"#1","cause":"#4","hops":4,"payload":{"type":"json","data":{"d":0}}},
+    {"type":"answer","t":25,"id":"#6","from":"d-2","to":["w"],"trace":"#1","replyTo":"#3","hops":3,"payload":{"type":"json","data":{"d":2}}},
+    {"type":"signal","t":25,"id":"#7","from":"d-2","to":["w"],"trace":"#1","cause":"#6","hops":4,"payload":{"type":"json","data":{"d":2}}},
+    {"type":"answer","t":35,"id":"#8","from":"d-1","to":["w"],"trace":"#1","replyTo":"#3","hops":3,"payload":{"type":"json","data":{"d":1}}},
+    {"type":"signal","t":35,"id":"#9","from":"d-1","to":["w"],"trace":"#1","cause":"#8","hops":4,"payload":{"type":"json","data":{"d":1}}},
+    {"type":"quiet","t":40,"id":"#10","from":"w","to":["d-1"],"trace":"#1","replyTo":"#9","hops":5},
+    {"type":"finished","t":40,"trace":"#1","status":"done"}
+  ]
+}

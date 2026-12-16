@@ -1,0 +1,35 @@
+{
+  "version": 0,
+  "name": "a-counted-entry-is-its-copies",
+  "description": "count: an entry with `count` 3 is three neurons, d-0, d-1 and d-2, and a group link from w is a link to each, in copy order (2.11).",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "w",
+      "run": [
+        "neuron-w"
+      ]
+    },
+    {
+      "id": "d",
+      "run": [
+        "neuron-d"
+      ],
+      "count": 3
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "w"
+    },
+    {
+      "from": "w",
+      "to": "d",
+      "group": true
+    }
+  ]
+}

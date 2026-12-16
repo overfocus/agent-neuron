@@ -154,6 +154,7 @@ fn warnings(net: &crate::net::Network, scan: &Scan, file: &str, dir: &Path) -> V
     let neuron_spans = scan.array_spans("neurons");
     for (i, n) in net.nodes.iter().enumerate() {
         let span = neuron_spans.get(i).copied().unwrap_or(NONE_SPAN);
+        let from = out.len();
         match &n.kind {
             crate::net::Kind::Http(http) => {
                 // `http` runs for real (M2): `run` performs the request over
@@ -229,6 +230,12 @@ fn warnings(net: &crate::net::Network, scan: &Scan, file: &str, dir: &Path) -> V
                         ));
                     }
                 }
+            }
+        }
+        // A counted entry's warnings are said once, with the count (2.11).
+        if let Some(c) = n.opts.count {
+            for d in &mut out[from..] {
+                d.message.push_str(&format!(" (for each of its {} copies)", c));
             }
         }
     }

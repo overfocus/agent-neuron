@@ -1,0 +1,35 @@
+{
+  "version": 0,
+  "name": "refuses-a-count-above-100000",
+  "description": "count is an integer from 1 to 100000: 100001 is refused (2.4, 2.11).",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "w",
+      "run": [
+        "neuron-w"
+      ]
+    },
+    {
+      "id": "d",
+      "run": [
+        "neuron-d"
+      ],
+      "count": 100001
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "w"
+    },
+    {
+      "from": "w",
+      "to": "d",
+      "group": true
+    }
+  ]
+}

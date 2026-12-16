@@ -1,7 +1,8 @@
 # Decision record 0031: large swarms, as a shape the engine knows (2026-12-16)
 
 **Status: decided** (Kevin, 2026-12-16: "yes to both", accepting this record and the start of step 1).
-Step 1 is built; steps 2 to 5 each wait for Kevin's go. Kevin, after the drone swarm reached 1,233 drones: "i think we should look at this
+Step 1 is built (v0.13.0). Step 2, `count` and `group`, is built (Kevin, 2026-12-16: "build count and
+group"); steps 3 to 5 each wait for Kevin's go. Kevin, after the drone swarm reached 1,233 drones: "i think we should look at this
 as a structural problem since we will want the engine to be able to support large swarms like this".
 [Decision 0030](0030-many-calls-few-connections.md) made one call cheap (kept connections, step 1, in
 v0.12.0). This record is about what is still paid *per drone*: in the network file, in the hub, in the
@@ -88,6 +89,13 @@ fields in the network file (`gather`, `count`, `group` on a link end) and one ev
   the trace and describe; `describe_network` gives each, and the entry they came from.
 - `check` reports a problem of a counted entry once, with the count.
 - The swarm's network file is ten lines, whatever its size.
+- *As built:* SPEC 2.11, format minor 0.14. `count` is on `run`, `serve` and `http` entries, inline or
+  naming a neuron's file (where it sits on the entry, as the network's), not on `source`, `human` or
+  `network`. `{i}` is replaced in the command (an entry's `args` included) and the URL. One end of a
+  group link names a counted entry, the other one neuron; two counted ends are refused, not decided. The
+  file is checked as written and expanded where it is loaded (`net::load`), so `check` says an entry's
+  problem once ("for each of its N copies") and nothing past loading knows of `count`. `describe` gives
+  each copy with `copyOf`; the trace header lists every copy, as before, with no new field.
 
 ### 4. A stream for watching: `--stream-every <ms>`
 

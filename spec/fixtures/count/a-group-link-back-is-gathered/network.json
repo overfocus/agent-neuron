@@ -1,0 +1,43 @@
+{
+  "version": 0,
+  "name": "a-group-link-back-is-gathered",
+  "description": "count with gather: w tells every copy, and a group link from the copies brings their answers back to it as one call, `from` naming each copy (2.11, 5.5).",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "w",
+      "run": [
+        "neuron-w"
+      ],
+      "gather": true,
+      "within": 100,
+      "maxHops": 6
+    },
+    {
+      "id": "d",
+      "run": [
+        "neuron-d"
+      ],
+      "count": 3
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "w"
+    },
+    {
+      "from": "w",
+      "to": "d",
+      "group": true
+    },
+    {
+      "from": "d",
+      "to": "w",
+      "group": true
+    }
+  ]
+}

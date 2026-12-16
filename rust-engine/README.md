@@ -640,6 +640,24 @@ array, reported once, and each item is forwarded as a signal of its own, in the 
   `tests/http.rs` (an `http` neuron, which no fixture reaches) and one in `tests/check.rs` (each
   refusal on its own rule). Not tested: `each` on a neuron placed on a peer, or on a hosted file.
 
+## Count and group — many alike neurons as one entry (decision 0031, step 2)
+
+`"count": n` on a `run`, `serve` or `http` entry, and `"group": true` on a link that names it (SPEC
+2.11): the entry is *n* neurons, `<id>-0` ... `<id>-<n-1>`, and the link one link per copy.
+
+- **Checked as written, expanded when loaded**: `check_text` returns the file as written, with
+  `opts.count` and `Link.group`, so `check`'s warnings (which find a neuron's place by its index)
+  are said once per entry, " (for each of its N copies)". `net::load`, which `run`, `serve`, the
+  conformance runner and MCP all use, calls `expand`: copies in place, `{i}` replaced in the command
+  and URL, group links one per copy. Nothing after it knows of `count`.
+- **The rules**: `counted_rules` (copy ids are ids and free; no `entry`, `exit` or `deposit.by` names a
+  counted entry) and `check_graph` (a link to a counted entry is a group link; one counted end). A
+  refused `count` or `group` still marks its entry or link, so each refusal is one error.
+- `Node.copy_of` names the entry; `describe_network` gives it as `copyOf`.
+- Covered by `spec/fixtures/count/` (16), two tests in `tests/check.rs` (each refusal on its own rule;
+  one warning for a thousand copies), one in `tests/real.rs` (`{i}` in a real command) and one in
+  `tests/mcp.rs` (describe). Not tested: `count` on an `http` neuron run for real, or on a peer.
+
 ## Gather — the `gather` option (decision 0031, step 1)
 
 `"gather": true` on a `run`, `serve` or `http` neuron, with `within` (SPEC 2.4, 5.5): what the

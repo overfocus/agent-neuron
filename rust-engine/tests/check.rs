@@ -980,6 +980,83 @@ fn check_takes_gather_and_refuses_it_where_it_is_not_an_option() {
     }
 }
 
+/// `count` and `group` (2.11, decision 0031): each refusal fires on its own
+/// rule, and on that rule alone; a counted entry's warning is said once.
+#[test]
+fn check_takes_count_and_refuses_each_misuse_on_its_own_rule() {
+    for fixture in [
+        "count/a-counted-entry-is-its-copies",
+        "count/a-group-link-back-is-gathered",
+        "count/count-on-the-entry-that-names-the-neuron",
+        "count/a-reply-may-name-one-copy",
+    ] {
+        let path = fixture_network(fixture);
+        let diags = check::tree(path.to_string_lossy().as_ref());
+        assert!(err_lines(&diags).is_empty(), "{}: {}", fixture, err_lines(&diags).join("\n"));
+    }
+    for (fixture, want) in [
+        ("count/refuses-a-count-of-zero", "count is an integer from 1 to 100000"),
+        ("count/refuses-a-count-above-100000", "count is an integer from 1 to 100000"),
+        ("count/refuses-count-on-a-source", "option 'count' is not allowed on a source"),
+        ("count/refuses-count-on-a-human-neuron", "option 'count' is not allowed here"),
+        ("count/refuses-count-on-a-network-neuron", "option 'count' is not allowed here"),
+        (
+            "count/refuses-count-in-a-neurons-own-file",
+            "'count' is not the neuron's own (2.10)",
+        ),
+        (
+            "count/refuses-a-link-to-a-counted-entry-without-group",
+            "its links say \"group\": true",
+        ),
+        (
+            "count/refuses-group-on-a-link-with-no-counted-end",
+            "group is for a link with a counted end",
+        ),
+        ("count/refuses-a-group-link-between-two-counted-entries", "not two counted entries"),
+        ("count/refuses-a-group-that-is-not-true", "'group' is true"),
+        ("count/refuses-an-id-that-is-also-a-copy", "is also a copy of the counted entry 'd'"),
+    ] {
+        let path = fixture_network(fixture);
+        let diags = check::tree(path.to_string_lossy().as_ref());
+        let errs = err_lines(&diags);
+        assert_eq!(errs.len(), 1, "{}: {}", fixture, errs.join("\n"));
+        assert!(errs[0].contains(want), "{}: {}", fixture, errs[0]);
+    }
+    // Both new fields of 0.14, each refused on its own line.
+    let path = fixture_network("count/refuses-count-in-a-file-of-0-13");
+    let errs = err_lines(&check::tree(path.to_string_lossy().as_ref()));
+    assert_eq!(errs.len(), 2, "{}", errs.join("\n"));
+    assert!(errs[0].contains("count needs version \"0.14\""), "{}", errs[0]);
+    assert!(errs[1].contains("group needs version \"0.14\""), "{}", errs[1]);
+}
+
+/// A counted entry's warning is said once, with its count (2.11): a thousand
+/// http copies are one warning, not a thousand.
+#[test]
+fn check_says_a_counted_entrys_warning_once() {
+    let dir = std::env::temp_dir().join(format!("count-warn-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("network.json");
+    std::fs::write(
+        &file,
+        r#"{"version": 0, "name": "many", "description": "a thousand http copies",
+  "neurons": [
+    {"id": "s", "source": true},
+    {"id": "d", "http": "http://127.0.0.1:9/d/{i}", "count": 1000}
+  ],
+  "links": [{"from": "s", "to": "d", "group": true}]}
+"#,
+    )
+    .unwrap();
+    let diags = check::tree(file.to_string_lossy().as_ref());
+    let warns: Vec<&str> = diags.iter().filter(|d| !d.error).map(|d| d.message.as_str()).collect();
+    assert_eq!(warns.len(), 1, "{warns:?}");
+    assert!(warns[0].contains("http://127.0.0.1:9/d/{i}"), "{}", warns[0]);
+    assert!(warns[0].ends_with("(for each of its 1000 copies)"), "{}", warns[0]);
+    assert!(err_lines(&diags).is_empty());
+    std::fs::remove_dir_all(&dir).ok();
+}
+
 /// `retry` (2.4, 2.10): each refusal fires on its own rule, and on that rule
 /// alone.
 #[test]
@@ -1043,7 +1120,7 @@ fn check_refuses_a_version_or_a_field_beyond_it_where_it_is() {
         ),
         (
             "version/refuses-a-minor-the-engine-does-not-read",
-            "this engine reads up to version \"0.13\"; the file says \"0.14\"",
+            "this engine reads up to version \"0.14\"; the file says \"0.15\"",
             2,
             3,
         ),

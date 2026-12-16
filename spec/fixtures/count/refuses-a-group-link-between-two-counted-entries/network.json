@@ -1,0 +1,47 @@
+{
+  "version": 0,
+  "name": "refuses-a-group-link-between-two-counted-entries",
+  "description": "A group link joins a counted entry to one neuron, not two counted entries (2.11).",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "w",
+      "run": [
+        "neuron-w"
+      ]
+    },
+    {
+      "id": "d",
+      "run": [
+        "neuron-d"
+      ],
+      "count": 3
+    },
+    {
+      "id": "e",
+      "run": [
+        "neuron-e"
+      ],
+      "count": 2
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "w"
+    },
+    {
+      "from": "w",
+      "to": "d",
+      "group": true
+    },
+    {
+      "from": "d",
+      "to": "e",
+      "group": true
+    }
+  ]
+}
