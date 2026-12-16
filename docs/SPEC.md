@@ -1697,6 +1697,10 @@ to the text, what it leaves out and what it chose where the text is silent. Its 
   network's neurons on other engines (`neuron-engine peer`). The text does not specify it.
 - **Mounts** ([decision 0027](decisions/0027-a-run-may-mount-mcp-servers.md), `docs/MCP-MOUNTS.md`): `run --mount
   <uri>` mounts an MCP server for the run's length and puts its tools on `PATH`. The text does not specify it.
+- **Kept http connections** ([decision 0030](decisions/0030-many-calls-few-connections.md)): the engine's
+  http client keeps connections open per host and port, opens a new one rather than make a call wait (2.4),
+  checks a kept one before use, and resends a request on a kept connection that failed before any response
+  only for a neuron without `effect` (11.3).
 - **The contract in the binary** ([decision 0029](decisions/0029-release-identity.md)): `neuron-engine --version
   --contract` prints the engine version, the highest format minor, the trace, level 1 and wire versions, and the
   SHA-256 of this text, CONFORMANCE, TRACE and both schemas as built in; `docs/VERSIONS.md` is the matrix.

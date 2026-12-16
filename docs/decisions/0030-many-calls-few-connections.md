@@ -40,21 +40,27 @@ so the mesh sidecar carries one stream per pair of machines whatever the swarm's
 
 ### 1. The http client keeps its connections (no SPEC change)
 
-- Per origin (host and port), the engine keeps idle HTTP/1.1 connections and reuses them; at most 64 open
-  per origin, more calls wait in arrival order. A worker thread per kept connection, not one per call.
-  (16 was proposed; 64 keeps a network of slow calls to one model API as concurrent as most such APIs
-  allow, and a call waiting for a connection has started, so its timeout runs.)
-- A cancel closes the connection it was on (HTTP/1.1 cannot cancel one request on a shared connection); the
-  pool opens another. A connection is kept after a response whose end is known (a `Content-Length`, a 204, a
-  chunked body read through its trailers) that did not say `Connection: close`. A request on a kept connection
-  the server had closed (nothing of a response read: an idle connection it timed out) is sent once more on a
-  new one; a server that closes an idle connection did not act on a request it never read.
-- SPEC 3.3 says nothing about connections; this is the engine's business. The conformance fixtures cannot
-  see it. Tests in `tests/http.rs` count accepted connections on a local server: 300 calls at once on at
-  most 64; three in turn on one (chunked, through its trailers); a `Connection: close` or a dropped kept
-  connection never fails a call.
+- Per origin (host and port), the engine keeps HTTP/1.1 connections open between calls: a worker thread per
+  kept connection, not one per call. A call goes to an idle worker when there is one and opens a new
+  connection when there is not. **No call waits for a connection**: SPEC 2.4 says a call an engine holds back
+  for a limit of its own has not started (its timeout does not run, it is never `unknown`), so a cap here
+  would be a held state the engine must own, like `--at-once`. 16 a host was proposed; the review showed a
+  call waiting behind it timing out unsent, so there is none. Reuse alone ends the port exhaustion.
+- A connection is kept after a response whose end is known (a `Content-Length`, a 204 with no body, a chunked
+  body read through its trailers) that did not say `Connection: close` and was HTTP/1.1. A cancel closes the
+  connection it was on (HTTP/1.1 cannot cancel one request on a shared connection).
+- **Before a kept connection is used it is looked at** (a non-blocking peek): one the server closed, or on
+  which it sent something unasked (a 408, a late body), is dropped and a new one opened.
+- **A resend only without `effect`.** A request on a kept connection that still failed before any byte of a
+  response is sent once more on a new connection, only for a neuron with no `effect`: the server may have
+  acted before it closed, and an effect neuron without `retry` is never started again (SPEC 11.3).
+- SPEC 3.3 says nothing about connections; Appendix C records the engine's. Tests in `tests/http.rs`: three
+  rounds of 100 calls on at most 100 connections; three in turn on one (chunked, through its trailers); a
+  `Connection: close` or a dropped kept connection never fails a call; an effect call is sent once and is
+  `unknown` when the server closed after acting; 65 slow calls at once all answer; a 204's late body never
+  reaches the next call.
 - **Measured** (the prototype, 1,000 drones, 5 ticks a second, 24 s): every drone reported every tick, the
-  clock ran at 1.00x, no call failed, 121,000 calls on 64 connections, 5 s of system CPU (422 s before).
+  clock ran at 1.00x, no call failed, 121,000 calls on 156 connections, 5 s of system CPU (422 s before).
   The stream was 63 MB for 24 s, still over step 2's aim.
 
 ### 2. The trace refers, it does not copy

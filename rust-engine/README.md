@@ -142,7 +142,7 @@ of my own, written into a scratch directory outside the repository.
 ```sh
 cargo fmt --check                                   # max_width 140 (rustfmt.toml)
 cargo clippy --all-targets -- -D warnings           # zero
-cargo test                                          # 357: unit 41, args 4, check 29, composed_identity 7, confine 24, desk 17, format 2, http 23, layout 2, live 14, mcp 33, mcp_http 8, mounts 16, peers 59, real 63, result 5, settings 8, version 2
+cargo test                                          # 360: unit 41, args 4, check 29, composed_identity 7, confine 24, desk 17, format 2, http 26, layout 2, live 14, mcp 33, mcp_http 8, mounts 16, peers 59, real 63, result 5, settings 8, version 2
 cargo run --manifest-path rust-engine/Cargo.toml -- conform spec/fixtures   # 395, 0, 0
 cargo run --manifest-path rust-engine/Cargo.toml -- conform spec/probes     # 10, 0, 0
 target/debug/neuron-engine run spec/examples/alerts.network.json --inputs spec/examples/alerts.inputs.jsonl --trace alert.json
@@ -198,13 +198,14 @@ end-to-end one.
   socket wait that runs out there is the engine's timeout, not an `http`
   error), and a reply read at the timeout's instant is in time (6.2 rule 7).
 - **Connections are kept** ([decision 0030](../docs/decisions/0030-many-calls-few-connections.md)
-  step 1): per host and port at most 64 worker threads, each with one keep-alive
-  connection, taking calls in arrival order. A connection is kept after a
-  response with a `Content-Length`, a 204 or a chunked body read through its
-  trailers, unless it said `Connection: close` or was HTTP/1.0; a cancelled
-  call's connection is closed. A request on a kept connection the server had
-  closed (nothing of a response read) is sent once more on a new one. A call
-  waiting for a connection has started: its timeout runs.
+  step 1): per host and port, a worker thread per kept keep-alive connection.
+  A call takes an idle one or opens a new one, never waits (SPEC 2.4). A
+  connection is kept after a `Content-Length`, a 204 with no body or a chunked
+  body read through its trailers, unless it said `Connection: close` or was
+  HTTP/1.0; a cancelled call's connection is closed. A kept connection is
+  peeked before use and dropped if the server closed it or sent something
+  unasked. A request that still failed on a kept connection before any byte of
+  a response is sent once more on a new one, only without `effect` (11.3).
 - **`https://` is refused at plant time**: no TLS in a std-only crate. This
   is an honest limitation against SPEC 3.3, not a reading of it ("the http
   neuron names 'https://…', and this engine has no TLS").

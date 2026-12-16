@@ -731,22 +731,23 @@ fn three_in_turn(server: &KeepServer, tag: &str) -> String {
 }
 
 #[test]
-fn http_calls_to_one_server_share_a_few_connections() {
+fn http_calls_to_one_server_reuse_their_connections() {
+    // Three rounds of 100 calls at once: the first opens 100 connections (no
+    // call waits for one, SPEC 2.4), the next two reuse them.
     let server = KeepServer::new("length", Duration::from_millis(20));
     let temp = Temp::new("pool");
-    let ids: Vec<String> = (0..300).map(|i| format!("h{i}")).collect();
+    let ids: Vec<String> = (0..100).map(|i| format!("h{i}")).collect();
     let url = server.url();
     let entries: Vec<(&str, &str, &str, &str)> = ids.iter().map(|id| (id.as_str(), "http", url.as_str(), "")).collect();
     let net = temp.write("network.json", &network(&entries));
-    let inputs = inputs_file(&temp, &[("0", "src", "7")]);
+    let inputs = inputs_file(&temp, &[("0", "src", "7"), ("500", "src", "8"), ("1000", "src", "9")]);
     let out = run_cli(&temp, &net, &inputs, &["--trace", &temp.path("t.json").to_string_lossy()]);
     assert!(out.status.success(), "stderr: {}", stderr(&out));
     let trace = trace_of(&temp, "t.json");
     assert_eq!(trace.matches("\"type\":\"answer\"").count(), 300, "every call answered");
     assert!(!has(&trace, "\"type\":\"error\""), "no call failed");
-    // At most 64 connections (the client's PER_ORIGIN), not one per call.
     let n = server.accepted();
-    assert!((1..=64).contains(&n), "300 calls on {n} connections");
+    assert!((1..=100).contains(&n), "300 calls in three rounds of 100 on {n} connections");
 }
 
 #[test]
@@ -775,4 +776,137 @@ fn http_sends_again_on_a_new_connection_when_a_kept_one_was_dropped() {
         "a dropped kept connection is not the call's failure: {trace}"
     );
     assert_eq!(server.accepted(), 3);
+}
+
+// A server whose answer to its n-th request (the body) is scripted: the
+// writes, and whether the connection stays open after them; `None` reads the
+// request, acts on it, and closes with no answer.
+#[allow(clippy::type_complexity)]
+fn scripted_server(script: fn(usize, &str) -> Option<(Vec<Vec<u8>>, bool)>) -> (u16, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("a port");
+    let port = listener.local_addr().unwrap().port();
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let seen2 = seen.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut s) = stream else { break };
+            let seen = seen2.clone();
+            std::thread::spawn(move || {
+                let mut buf: Vec<u8> = Vec::new();
+                let mut chunk = [0u8; 4096];
+                loop {
+                    let head_end = loop {
+                        if let Some(i) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                            break i + 4;
+                        }
+                        match s.read(&mut chunk) {
+                            Ok(0) | Err(_) => return,
+                            Ok(n) => buf.extend_from_slice(&chunk[..n]),
+                        }
+                    };
+                    let head = String::from_utf8_lossy(&buf[..head_end]).to_ascii_lowercase();
+                    let len: usize = head
+                        .lines()
+                        .find_map(|l| l.strip_prefix("content-length:").map(|v| v.trim().parse().unwrap_or(0)))
+                        .unwrap_or(0);
+                    while buf.len() < head_end + len {
+                        match s.read(&mut chunk) {
+                            Ok(0) | Err(_) => return,
+                            Ok(n) => buf.extend_from_slice(&chunk[..n]),
+                        }
+                    }
+                    let body = String::from_utf8_lossy(&buf[head_end..head_end + len]).to_string();
+                    buf.drain(..head_end + len);
+                    let n = {
+                        let mut v = seen.lock().unwrap();
+                        v.push(body.clone());
+                        v.len()
+                    };
+                    match script(n, &body) {
+                        None => return, // read it, acted, then close with no answer
+                        Some((writes, keep)) => {
+                            for w in writes {
+                                if s.write_all(&w).is_err() {
+                                    return;
+                                }
+                                std::thread::sleep(Duration::from_millis(20));
+                            }
+                            if !keep {
+                                return;
+                            }
+                        }
+                    }
+                }
+            });
+        }
+    });
+    (port, seen)
+}
+
+fn ok_len(body: &str) -> Vec<u8> {
+    let a = format!("{{\"seen\":{body}}}");
+    format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{a}", a.len()).into_bytes()
+}
+
+#[test]
+fn http_never_sends_an_effect_call_twice() {
+    // The server acts on the second request, then closes with no answer: the
+    // call is not sent again (SPEC 11.3), and its outcome is unknown (11.2).
+    let (port, seen) = scripted_server(|n, body| if n == 2 { None } else { Some((vec![ok_len(body)], true)) });
+    let temp = Temp::new("effect-once");
+    let url = format!("\"http://127.0.0.1:{port}/\"");
+    let net = temp.write("network.json", &network(&[("h", "http", &url, ", \"effect\": true")]));
+    let inputs = inputs_file(&temp, &[("0", "src", "1"), ("300", "src", "2")]);
+    let _ = run_cli(&temp, &net, &inputs, &["--trace", &temp.path("t.json").to_string_lossy()]);
+    let trace = trace_of(&temp, "t.json");
+    assert_eq!(*seen.lock().unwrap(), vec!["1".to_string(), "2".to_string()]);
+    assert_eq!(trace.matches("\"type\":\"answer\"").count(), 1, "{trace}");
+    assert!(has(&trace, "unknown"), "the second call's outcome is unknown: {trace}");
+}
+
+#[test]
+fn http_a_call_never_waits_for_a_connection() {
+    // 65 slow effect calls at once, each with a timeout under two of the
+    // server's answers: every one is sent at once and answers (SPEC 2.4).
+    let (port, _seen) = scripted_server(|_, body| {
+        std::thread::sleep(Duration::from_millis(600));
+        Some((vec![ok_len(body)], true))
+    });
+    let temp = Temp::new("no-wait");
+    let url = format!("\"http://127.0.0.1:{port}/\"");
+    let ids: Vec<String> = (0..65).map(|i| format!("h{i}")).collect();
+    let entries: Vec<(&str, &str, &str, &str)> = ids
+        .iter()
+        .map(|id| (id.as_str(), "http", url.as_str(), ", \"timeout\": 1000, \"effect\": true"))
+        .collect();
+    let net = temp.write("network.json", &network(&entries));
+    let inputs = inputs_file(&temp, &[("0", "src", "7")]);
+    let _ = run_cli(&temp, &net, &inputs, &["--trace", &temp.path("t.json").to_string_lossy()]);
+    let trace = trace_of(&temp, "t.json");
+    assert_eq!(trace.matches("\"type\":\"answer\"").count(), 65, "{trace}");
+}
+
+#[test]
+fn http_a_204_with_a_late_body_does_not_reach_the_next_call() {
+    let (port, _seen) = scripted_server(|n, body| {
+        if n == 1 {
+            Some((
+                vec![
+                    b"HTTP/1.1 204 No Content\r\nContent-Length: 8\r\n\r\n".to_vec(),
+                    b"{\"x\": 1}".to_vec(),
+                ],
+                true,
+            ))
+        } else {
+            Some((vec![ok_len(body)], true))
+        }
+    });
+    let temp = Temp::new("late-204");
+    let url = format!("\"http://127.0.0.1:{port}/\"");
+    let net = temp.write("network.json", &network(&[("h", "http", &url, "")]));
+    let inputs = inputs_file(&temp, &[("0", "src", "1"), ("300", "src", "2")]);
+    let _ = run_cli(&temp, &net, &inputs, &["--trace", &temp.path("t.json").to_string_lossy()]);
+    let trace = trace_of(&temp, "t.json");
+    assert!(!has(&trace, "\"type\":\"error\""), "{trace}");
+    assert_eq!(trace.matches("\"type\":\"answer\"").count(), 1, "the second call answers: {trace}");
 }

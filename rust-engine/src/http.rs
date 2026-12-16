@@ -5,20 +5,24 @@
 // authentication; `https://` never reaches this file (the run refuses such a
 // network at its start: a std-only engine has no TLS).
 //
-// Connections are kept (decision 0030): per origin (host and port) at most
-// PER_ORIGIN worker threads, each holding one keep-alive connection and taking
-// calls from the origin's queue in arrival order. A thousand calls a second to
-// one server are a few dozen connections, not a thousand new ones (which ran
-// a machine out of local ports). A connection is kept only after a response
-// whose end is known (a Content-Length, or a 204) and that did not say
-// `Connection: close`; anything else closes it. A request on a reused
-// connection that the server closed before any byte of a response (an idle
-// connection it timed out) is sent once more on a new connection.
+// Connections are kept (decision 0030): per origin (host and port) worker
+// threads, each holding one keep-alive connection. A call goes to an idle
+// worker when there is one and to a new worker when there is not, so a call
+// never waits for a connection (SPEC 2.4: a call held back has not started)
+// and a thousand calls a second to one server reuse the connections they
+// opened instead of a thousand new ones a second (which ran a machine out of
+// local ports). A connection is kept only after a response whose end is known
+// (a Content-Length, a 204 with no body, a chunked body read through its
+// trailers) that did not say `Connection: close`; anything else closes it.
+// Before a kept connection is used it is looked at: one the server closed, or
+// on which it sent something unasked (a 408), is dropped and a new one opened.
+// A request on a kept connection that still failed before any byte of a
+// response is sent once more on a new connection only for a call with no
+// effect: an effect call is never sent twice (SPEC 11.3).
 //
 // A call reports through the engine's host
 // queue — the same channel the process layer reports through — stamped when
-// the thread pushed it. A call waiting in the queue has started, for the
-// engine: its timeout runs. A cancel (staleness or the call's timeout) shuts the
+// the thread pushed it. A cancel (staleness or the call's timeout) shuts the
 // socket down both ways. The thread's deadline is the call's `timeout` as
 // well, but the thread reports nothing at it: the engine owns the timeout (a
 // call times out only when strictly longer, 6.1's `timed out after N ms`, the
@@ -33,8 +37,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::Duration;
 
-/// The most connections (and worker threads) kept to one origin.
-pub const PER_ORIGIN: usize = 64;
 /// A worker with no call for this long closes its connection and ends.
 const IDLE: Duration = Duration::from_secs(30);
 
@@ -108,6 +110,7 @@ struct Job {
     cancel: Cancel,
     post: host::Post,
     idx: usize,
+    resend: bool,
 }
 
 #[derive(Default)]
@@ -129,7 +132,7 @@ fn origin_of(host: &str, port: u16) -> OriginRef {
 /// neuron's `timeout`), counted from now: waiting for a connection, the
 /// connect and every step after spend it. `idx` indexes the call on the
 /// engine's side.
-pub fn begin(post: host::Post, idx: usize, url: &str, body: &[u8], deadline: Duration) -> Cancel {
+pub fn begin(post: host::Post, idx: usize, url: &str, body: &[u8], deadline: Duration, resend: bool) -> Cancel {
     let cancel = Cancel::new();
     let budget = Budget {
         started: std::time::Instant::now(),
@@ -155,14 +158,17 @@ pub fn begin(post: host::Post, idx: usize, url: &str, body: &[u8], deadline: Dur
         cancel: cancel.handle(),
         post,
         idx,
+        resend,
     };
     let (lock, cv) = &*origin;
     let mut o = lock.lock().unwrap_or_else(|e| e.into_inner());
     o.queue.push_back(job);
-    if o.queue.len() > o.idle && o.workers < PER_ORIGIN {
-        o.workers += 1;
-        let origin = origin.clone();
-        host::spawn_thread("http", move || worker(origin));
+    // Every queued call has an idle worker or a new one: none waits.
+    if o.queue.len() > o.idle {
+        let w = origin.clone();
+        if std::thread::Builder::new().name("http".into()).spawn(move || worker(w)).is_ok() {
+            o.workers += 1;
+        }
     }
     cv.notify_one();
     cancel
@@ -255,6 +261,7 @@ fn request(url: &str, body: &[u8], deadline: Duration, cancel: &Cancel) -> Optio
         cancel: cancel.handle(),
         post: host::Host::new().post_handle(),
         idx: 0,
+        resend: true,
     };
     call(&mut None, &job).0
 }
@@ -264,6 +271,9 @@ fn request(url: &str, body: &[u8], deadline: Duration, cancel: &Cancel) -> Optio
 /// connection may carry the next call.
 fn call(conn: &mut Option<TcpStream>, job: &Job) -> (Option<HttpOut>, bool) {
     for attempt in 0..2 {
+        if conn.as_ref().is_some_and(|s| !still_open(s)) {
+            *conn = None;
+        }
         let reused = conn.is_some();
         if conn.is_none() {
             match connect(&job.host, job.port, &job.budget, &job.cancel) {
@@ -285,7 +295,7 @@ fn call(conn: &mut Option<TcpStream>, job: &Job) -> (Option<HttpOut>, bool) {
             *slot = None;
         }
         // A kept connection the server had closed: once more, on a new one.
-        if reused && early && attempt == 0 && !cancelled(&job.cancel) && job.budget.left().is_some() {
+        if job.resend && reused && early && attempt == 0 && !cancelled(&job.cancel) && job.budget.left().is_some() {
             *conn = None;
             continue;
         }
@@ -293,6 +303,16 @@ fn call(conn: &mut Option<TcpStream>, job: &Job) -> (Option<HttpOut>, bool) {
         return (out, keep);
     }
     (None, false)
+}
+
+/// Is a kept connection still good to send on: not closed by the server,
+/// and with nothing unasked waiting on it (a 408, a late body)?
+fn still_open(s: &TcpStream) -> bool {
+    if s.set_nonblocking(true).is_err() {
+        return false;
+    }
+    let good = matches!(s.peek(&mut [0u8; 1]), Err(e) if e.kind() == std::io::ErrorKind::WouldBlock);
+    s.set_nonblocking(false).is_ok() && good
 }
 
 /// Resolve and connect within the budget. `Err(None)` is the deadline or a
@@ -439,7 +459,11 @@ fn read_response_inner(s: &mut TcpStream, budget: &Budget, cancel: &Cancel, keep
     let text = String::from_utf8_lossy(&head[..head_done]);
     let mut lines = text.split("\r\n").filter(|l| !l.is_empty());
     let status_line = lines.next().unwrap_or("").to_string();
-    let status: u16 = match status_line.split_whitespace().nth(1).and_then(|c| c.parse().ok()) {
+    let status: u16 = match status_line
+        .strip_prefix("HTTP/")
+        .and_then(|l| l.split_whitespace().nth(1))
+        .and_then(|c| c.parse().ok())
+    {
         Some(c) => c,
         None => return Some(HttpOut::Err(format!("http: unreadable status line '{}'", trim(&status_line, 120)))),
     };
@@ -449,7 +473,16 @@ fn read_response_inner(s: &mut TcpStream, budget: &Budget, cancel: &Cancel, keep
         *keep = false;
     }
     if (200..300).contains(&status) && status == 204 {
-        return Some(HttpOut::Quiet); // a 204 carries no body (RFC 9110 6.4.2)
+        // A 204 carries no body (RFC 9110 6.4.2); one that says it has one, or
+        // sent bytes past its head, leaves the connection at no known point.
+        let lower = text.to_ascii_lowercase();
+        let says_body = lower
+            .lines()
+            .any(|l| l.starts_with("transfer-encoding:") || l.strip_prefix("content-length:").is_some_and(|v| v.trim() != "0"));
+        if says_body || !src.carry.is_empty() {
+            *keep = false;
+        }
+        return Some(HttpOut::Quiet);
     }
     if !(200..300).contains(&status) {
         // No redirects (3.3): a non-2xx is the error of its status; the body
@@ -479,8 +512,9 @@ fn read_response_inner(s: &mut TcpStream, budget: &Budget, cancel: &Cancel, keep
             )));
         }
     }
-    // A body without a length ends at EOF: the connection ends with it.
-    if !chunked && content_length.is_none() {
+    // A body without a length ends at EOF: the connection ends with it. Both
+    // a length and chunked is a response not to trust past (RFC 9112 6.3).
+    if (!chunked && content_length.is_none()) || (chunked && content_length.is_some()) {
         *keep = false;
     }
     let loaded = if chunked {
@@ -579,6 +613,15 @@ fn read_plain(src: &mut Src, content_length: Option<usize>, budget: &Budget, can
     }
     if content_length.map(|w| body.len() < w).unwrap_or(false) {
         return Some(Err(HttpOut::Err("http: the body ended before its length".into())));
+    }
+    // The body is its length; bytes read past it go back to the source, where
+    // they mark the connection as not at a response's start.
+    if let Some(w) = content_length {
+        if body.len() > w {
+            let mut over = body.split_off(w);
+            over.extend_from_slice(&src.carry);
+            src.carry = over;
+        }
     }
     Some(Ok((!body.is_empty()).then_some(body)))
 }

@@ -147,7 +147,7 @@ enum WKind {
     Serve,
     Human,
     Composed,
-    /// An `http` neuron's one call: the request runs in its own thread (3.3);
+    /// An `http` neuron's one call: the request runs on a worker of the client's pool (3.3);
     /// the engine's timeout and staleness cancel it.
     Http,
 }
@@ -3692,8 +3692,8 @@ impl Engine {
         self.arm(self.now + self.nodes[node].timeout, Wake::CallTimeout { work });
     }
 
-    /// An `http` call (3.3): the check, the reserve, the request starting in
-    /// its own thread, then only the timeout wake-up. The outcome arrives
+    /// An `http` call (3.3): the check, the reserve, the request starting on a
+    /// worker of the client's pool, then only the timeout wake-up. The outcome arrives
     /// from the host's queue (3.3, 6.1); the timeout and staleness cancel it.
     fn start_http(&mut self, work: usize) {
         let node = self.works[work].node;
@@ -3717,7 +3717,10 @@ impl Engine {
         self.reserve_call(work);
         self.works[work].st = WSt::Running;
         self.effect_begun(work);
-        let cancel = crate::http::begin(post, idx, &url, input.as_bytes(), Duration::from_millis(timeout));
+        // An effect call is never sent twice (SPEC 11.3): the client may resend
+        // only a call with no effect, on a kept connection the server closed.
+        let resend = !self.nodes[node].effect;
+        let cancel = crate::http::begin(post, idx, &url, input.as_bytes(), Duration::from_millis(timeout), resend);
         self.https.push(cancel);
         self.works[work].http = Some(idx);
         self.arm(self.now + timeout, Wake::CallTimeout { work });
