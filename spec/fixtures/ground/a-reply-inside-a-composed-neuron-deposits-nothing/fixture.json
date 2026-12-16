@@ -1,0 +1,19 @@
+{
+  "fixture": 0,
+  "description": "Inside diag, e's reply carries place and amount and deposits nothing; diag's answer, the exit's reply seen outside, is a reply of the outer network and deposits once.",
+  "inputs": [
+    {"at":0,"source":"s","payload":{"n":1}}
+  ],
+  "script": {
+    "diag/e": {"calls":[{"after":10,"reply":{"answer":{"place":"b","amount":5}}}]},
+    "diag/x": {"calls":[{"after":5,"reply":{"answer":{"place":"b","amount":2}}}]},
+    "b": {"calls":[{"after":1,"reply":{"quiet":true}}]}
+  },
+  "expect": [
+    {"type":"signal","t":0,"id":"#1","from":"s","to":["diag"],"trace":"#1","hops":0,"payload":{"type":"json","data":{"n":1}}},
+    {"type":"answer","t":15,"id":"#2","from":"diag","to":["s"],"trace":"#1","replyTo":"#1","hops":1,"payload":{"type":"json","data":{"place":"b","amount":2}}},
+    {"type":"ground","t":15,"place":"b","v":2,"cause":"#2"},
+    {"type":"signal","t":15,"id":"#3","from":"diag","to":["b"],"trace":"#1","cause":"#2","hops":2,"payload":{"type":"json","data":{"place":"b","amount":2}}},
+    {"type":"quiet","t":16,"id":"#4","from":"b","to":["diag"],"trace":"#1","replyTo":"#3","hops":3}
+  ]
+}

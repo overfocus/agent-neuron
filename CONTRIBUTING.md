@@ -27,7 +27,8 @@ npm run check   # fmt, clippy, the engine's tests, a release build, the fixtures
 ```
 
 `npm run check` is the gate: run it before you open a pull request. CI runs the same gate on macOS and Linux
-for every pull request and every push to `main` (`.github/workflows/check.yml`).
+for every pull request and every push to `main` (`.github/workflows/check.yml`), and the mutation check on Linux.
+After changing a line `rust-engine/mutants/mutants.json` names, or adding a rule, run `npm run mutants` too.
 
 ## Commands
 
@@ -42,6 +43,7 @@ npm run demo:network   # builds, then runs the alert storm from its network file
 npm run demo:human     # builds, then runs a network with a human neuron: open the address it prints on stderr and answer
 npm run demo:team      # the team-decisions demo (builds a debug engine itself); `-- --headless` and `-- --headless --tie` need no browser
 npm run demo:p2p       # builds, then four peer engines and a driver on this machine
+npm run mutants        # the mutation check: every mutant in rust-engine/mutants/ must fail a fixture (about 3 min)
 ```
 
 The engine's own commands, with `neuron-engine` standing for
@@ -126,11 +128,16 @@ by them.
 - Fixtures are engine-independent: no real time, no ties the spec does not
   decide (a ping due at the instant of an injection), invented data.
 - **One engine checks the fixtures now.** Until decision 0023 three engines had
-  to agree with each hand-written `expect`, and a mutant test (a hundred
-  deliberately broken engines that each had to fail a fixture) measured whether
-  the fixtures pin the rules. Both are gone, so a fixture and the engine can be
-  wrong together and nothing here notices: write an `expect` by hand from the
-  SPEC text, and review it as such.
+  to agree with each hand-written `expect`. That cross-check is gone, so a
+  fixture and the engine can be wrong together and nothing here notices: write
+  an `expect` by hand from the SPEC text, and review it as such.
+- **The mutation check** (`npm run mutants`, a CI job of its own) measures
+  whether the fixtures pin the rules: each entry of
+  `rust-engine/mutants/mutants.json` is the engine with one deliberate bug, and
+  each must fail a fixture or a probe. A mutant that lives is a rule no fixture
+  pins: add the fixture (with its SPEC text), not an exception. A new rule may
+  add its mutant. An edit whose text no longer occurs in the source stops the
+  run, so the list is kept current with the code.
 - A new engine rule gets a fixture.
 - A new engine surface the text does not specify (a command, a flag, a server)
   gets a bullet in SPEC Appendix C, and a planned one a line in Appendix B: the

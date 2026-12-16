@@ -15,4 +15,4 @@ The first release with a name.
   schemas it embeds; MCP's `initialize` carries the same in `serverInfo.contract`. `--version` keeps its
   one line of three words.
 - The engine, the package and a trace's `library` field report `0.12.0`, not `0.0.0`.
-- 393 conformance fixtures (a `version/` area and two neuron-file fixtures added), 10 probes.
+- 395 conformance fixtures (a `version/` area and two neuron-file fixtures added), 10 probes.

@@ -1,0 +1,16 @@
+{
+  "fixture": 0,
+  "description": "A question nobody answers times out, and the timeout is followed by the `cancel` note of a started call: a person's call has started when it is asked (SPEC 6.3, 3.4).",
+  "notes": true,
+  "inputs": [
+    {"at":0,"source":"s","payload":"x"}
+  ],
+  "script": {
+    "person": {"calls":[{"reply":{"hang":true}}]}
+  },
+  "expect": [
+    {"type":"signal","t":0,"id":"#1","from":"s","to":["person"],"trace":"#1","hops":0,"payload":{"type":"text","text":"x"}},
+    {"type":"error","t":100,"id":"#1","from":"s","to":["person"],"trace":"#1","hops":0,"neuron":"person","message":"timed out after 100 ms","code":"timeout","payload":{"type":"text","text":"x"}},
+    {"type":"note","t":100,"neuron":"person","what":"cancel"}
+  ]
+}

@@ -1,0 +1,10 @@
+{
+  "version": 0,
+  "name": "a-timed-out-question-is-cancelled",
+  "description": "A human call that times out has started, so the engine cancels it with a note (SPEC 6.3).",
+  "neurons": [
+    { "id": "s", "source": true },
+    { "id": "person", "human": true, "timeout": 100 }
+  ],
+  "links": [{ "from": "s", "to": "person" }]
+}
