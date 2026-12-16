@@ -8,7 +8,8 @@
 //   node rust-engine/mutants/run.mjs --only <text> the mutants whose name contains <text>
 //   node rust-engine/mutants/run.mjs --all         every failing fixture per mutant, not just the first
 //
-// Exit 0: every mutant caught. 1: one lived or did not build. 2: a usage
+// Exit 0: every mutant caught. 1: one lived or did not build (or the runner
+// itself crashed). 2: a usage
 // error, a stale list (an edit's text no longer occurs as many times as it
 // says), or an unmutated engine that already fails a fixture.
 //
@@ -19,8 +20,7 @@
 // it for the files the engine embeds. The real crate is never written.
 
 import { spawnSync } from 'node:child_process';
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { cpSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -31,12 +31,12 @@ const here = dirname(fileURLToPath(import.meta.url));
 const crate = resolve(here, '..');
 const root = resolve(crate, '..');
 const args = process.argv.slice(2);
-for (const a of args) {
-  if (a.startsWith('--') && a !== '--only' && a !== '--all') usage(`unknown flag ${a}`);
-}
 const onlyAt = args.indexOf('--only');
 const only = onlyAt >= 0 ? args[onlyAt + 1] : undefined;
 if (onlyAt >= 0 && (only === undefined || only.startsWith('--'))) usage('--only needs the text a mutant name contains');
+args.forEach((a, i) => {
+  if (a !== '--only' && a !== '--all' && (onlyAt < 0 || i !== onlyAt + 1)) usage(`unknown argument ${a}`);
+});
 const all = args.includes('--all');
 
 function usage(why) {
@@ -72,23 +72,24 @@ if (stale.length) {
 
 const target = join(crate, 'target', 'mutants');
 const bin = join(target, 'debug', 'neuron-engine');
-let scratch;
-const cleanUp = () => scratch && rmSync(scratch, { recursive: true, force: true });
-for (const signal of ['SIGINT', 'SIGTERM']) {
-  process.on(signal, () => {
-    cleanUp();
-    process.exit(130);
-  });
-}
+// The scratch copy lives at a fixed place in the target dir and is made anew
+// on each run, so a run stopped by a signal (whose spawnSync loop no handler
+// can interrupt) leaves nothing the next run trips on.
+const scratch = join(target, 'scratch');
+const cleanUp = () => rmSync(scratch, { recursive: true, force: true });
 
+// Null when the engine built; otherwise why not. The binary is removed first,
+// so a build that fails cannot leave the previous one to be tested.
 function build(copy) {
+  rmSync(bin, { force: true });
   const run = spawnSync('cargo', ['build', '-q'], {
     cwd: copy,
     env: { ...process.env, CARGO_TARGET_DIR: target },
     encoding: 'utf8',
     timeout: BUILD_MS,
   });
-  return run.status === 0 ? null : run.error ? String(run.error) : run.stderr;
+  if (run.status === 0) return null;
+  return run.error ? String(run.error) : run.stderr || `cargo ended with ${run.status ?? run.signal}`;
 }
 
 // The fixtures and probes that fail, or why conform could not say.
@@ -108,7 +109,8 @@ function conform(stopAtFirst) {
 
 const survivors = [];
 try {
-  scratch = mkdtempSync(join(tmpdir(), 'neuron-mutants-'));
+  cleanUp();
+  mkdirSync(scratch, { recursive: true });
   const copy = join(scratch, 'rust-engine');
   for (const part of ['Cargo.toml', 'Cargo.lock', 'build.rs', 'src']) cpSync(join(crate, part), join(copy, part), { recursive: true });
   symlinkSync(join(root, 'docs'), join(scratch, 'docs'));
