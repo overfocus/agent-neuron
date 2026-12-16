@@ -38,7 +38,7 @@ thing of its own.** Level 1 already works this way on a pipe (calls tagged `re`,
 `maxInflight` in `ready`). The steps take that shape to sockets, to shared processes, and to the peer wire,
 so the mesh sidecar carries one stream per pair of machines whatever the swarm's size.
 
-### 1. The http client keeps its connections (no SPEC change)
+### 1. The http client keeps its connections (no normative SPEC change; Appendix C, informative, records it)
 
 - Per origin (host and port), the engine keeps HTTP/1.1 connections open between calls: a worker thread per
   kept connection, not one per call. A call goes to an idle worker when there is one and opens a new
