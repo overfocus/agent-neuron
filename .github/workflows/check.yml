@@ -54,3 +54,22 @@ jobs:
           cargo build --release
           target/release/neuron-engine conform ../spec/fixtures
           target/release/neuron-engine conform ../spec/probes
+
+  # The mutation check (#56): every deliberately broken engine in
+  # rust-engine/mutants/mutants.json must fail a fixture or probe. One
+  # machine is enough: it measures the fixtures, not the platform.
+  mutants:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust ${{ env.RUST_VERSION }}
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal
+          rustup override set "$RUST_VERSION"
+      - name: Mutants
+        # Each mutant is built from a copy outside the checkout, where the
+        # override does not reach: name the toolchain.
+        env:
+          RUSTUP_TOOLCHAIN: ${{ env.RUST_VERSION }}
+        run: node rust-engine/mutants/run.mjs

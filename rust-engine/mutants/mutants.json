@@ -1,0 +1,222 @@
+[
+  {
+    "name": "maxHops off by one (SPEC 5.1)",
+    "file": "src/engine.rs",
+    "edits": [
+      [
+        "max_hops.map(|max| hops > max)",
+        "max_hops.map(|max| hops >= max)"
+      ]
+    ]
+  },
+  {
+    "name": "a reply with the same hops as its input",
+    "file": "src/engine.rs",
+    "edits": [
+      [
+        "                hops: rec.hops + 1,\n                reply_to: Some(sig),",
+        "                hops: rec.hops,\n                reply_to: Some(sig),"
+      ]
+    ]
+  },
+  {
+    "name": "a forward with the same hops as its answer",
+    "file": "src/engine.rs",
+    "edits": [
+      [
+        "            payload,\n            rec.hops + 1,\n            None,\n            Some(reply),",
+        "            payload,\n            rec.hops,\n            None,\n            Some(reply),"
+      ]
+    ]
+  },
+  {
+    "name": "threshold counting the same sender twice (SPEC 5.2)",
+    "file": "src/engine.rs",
+    "edits": [
+      [
+        "if self.works[h].done || self.sigs[&self.works[h].sig].from != sender {",
+        "if true {"
+      ]
+    ]
+  },
+  {
+    "name": "threshold met one input early",
+    "file": "src/engine.rs",
+    "edits": [
+      [
+        "list.len() as u64 >= self.nodes[node].threshold",
+        "list.len() as u64 + 1 >= self.nodes[node].threshold"
+      ]
+    ]
+  },
+  {
+    "name": "a replaced held input not reported",
+    "file": "src/engine.rs",
+    "edits": [
+      [
+        "            let old_sig = self.works[h].sig;\n            self.emit_drop(old_sig, node, \"replaced\", Some(\"waiting\"));\n",
+        "            let _old_sig = self.works[h].sig;\n"
+      ]
+    ]
+  },
+  {
+    "name": "a queued drop reported as running",
+    "file": "src/engine.rs",
+    "edits": [
+      [
+        "                let node = self.works[work].node;\n                self.emit_drop(sig, node, \"replaced\", Some(\"waiting\"));",
+        "                let node = self.works[work].node;\n                self.emit_drop(sig, node, \"replaced\", Some(\"running\"));"
+      ]
+    ]
+  },
+  {
+    "name": "an effect call cut like any other (SPEC 11.2)",
+    "file": "src/engine.rs",
+    "edits": [
+      [
+        "if self.nodes[node].effect && started && !force {",
+        "if false && self.nodes[node].effect && started && !force {"
+      ]
+    ]
+  },
+  {
+    "name": "a marked effect answer not marked forwarded: false",
+    "file": "src/engine.rs",
+    "edits": [
+      [
+        "entries.push((\"forwarded\".into(), Value::Bool(false)));",
+        "let _ = entries;"
+      ]
+    ]
+  },
+  {
+    "name": "a signal without its cause",
+    "file": "src/engine.rs",
+    "edits": [
+      [
+        "        if let Some(c) = rec.cause {\n            o = o.str(\"cause\", c.to_string());\n        }",
+        "        let _ = rec.cause;"
+      ]
+    ]
+  },
+  {
+    "name": "a held input that never expires (within)",
+    "file": "src/engine.rs",
+    "edits": [
+      [
+        "            Wake::Within { work } => self.fire_within(work),",
+        "            Wake::Within { work } => { let _ = work; }"
+      ]
+    ]
+  },
+  {
+    "name": "a budget that lets a call spend the last unit twice (SPEC 10)",
+    "file": "src/engine.rs",
+    "edits": [
+      [
+        "            if left < *amt {",
+        "            if left + 1 < *amt {"
+      ]
+    ]
+  },
+  {
+    "name": "maxInflight off by one (decision 0021)",
+    "file": "src/engine.rs",
+    "edits": [
+      [
+        "            let held = self.places.entry(node).or_default();\n            if held.len() as u64 >= limit {",
+        "            let held = self.places.entry(node).or_default();\n            if held.len() as u64 > limit {"
+      ]
+    ]
+  },
+  {
+    "name": "retry one attempt too many (decision 0022)",
+    "file": "src/engine.rs",
+    "edits": [
+      [
+        "w.stale_marked || w.cut || w.attempt > times {",
+        "w.stale_marked || w.cut || w.attempt > times + 1 {"
+      ]
+    ]
+  },
+  {
+    "name": "a retried budget refusal",
+    "file": "src/engine.rs",
+    "edits": [
+      [
+        "if matches!(code, \"budget\" | \"start\") || w.stale_marked",
+        "if matches!(code, \"start\") || w.stale_marked"
+      ]
+    ]
+  },
+  {
+    "name": "the ground that never evaporates (decision 0012)",
+    "file": "src/engine.rs",
+    "edits": [
+      [
+        "v * (-self.evaporate * (t - at) as f64 / 1000.0).exp()",
+        "v * (0.0 * self.evaporate * (t - at) as f64).exp()"
+      ]
+    ]
+  },
+  {
+    "name": "an inner network that deposits on the outer ground (SPEC 2.6)",
+    "file": "src/engine.rs",
+    "edits": [
+      [
+        "        if inst != 0 {\n            return; // the ground is the outer network's (4.5, 2.6)\n        }\n",
+        ""
+      ]
+    ]
+  },
+  {
+    "name": "an expired input reported as replaced",
+    "file": "src/engine.rs",
+    "edits": [
+      [
+        "self.emit_drop(sig, node, \"expired\", None);",
+        "self.emit_drop(sig, node, \"replaced\", None);"
+      ]
+    ]
+  },
+  {
+    "name": "a reply due at the timeout instant loses to the timeout (SPEC 6.2 rule 7)",
+    "file": "src/engine.rs",
+    "edits": [
+      [
+        "        // rule 7); a `hang` never answers by itself.\n        let hangs = reply_is_hang(&entry.reply);\n        if !hangs {\n            self.arm(self.now + entry.after, Wake::CallEnd { work });\n        }\n        self.arm(self.now + self.nodes[node].timeout, Wake::CallTimeout { work });",
+        "        // rule 7); a `hang` never answers by itself.\n        let hangs = reply_is_hang(&entry.reply);\n        self.arm(self.now + self.nodes[node].timeout, Wake::CallTimeout { work });\n        if !hangs {\n            self.arm(self.now + entry.after, Wake::CallEnd { work });\n        }"
+      ]
+    ]
+  },
+  {
+    "name": "the inside of a composed neuron leaking into the outer trace (SPEC 2.6)",
+    "file": "src/engine.rs",
+    "edits": [
+      [
+        "    fn emit(&mut self, inst: u32, ev: Value) {\n        if inst != 0 {\n            return;\n        }",
+        "    fn emit(&mut self, inst: u32, ev: Value) {\n        let _ = inst;"
+      ]
+    ]
+  },
+  {
+    "name": "a level 0 call timed out without its cancel note",
+    "file": "src/engine.rs",
+    "edits": [
+      [
+        "            WKind::Run => {\n                self.emit(0, self.node_note(node, \"cancel\"));\n                self.terminate_l0(",
+        "            WKind::Run => {\n                self.terminate_l0("
+      ]
+    ]
+  },
+  {
+    "name": "a human call timed out without its cancel note",
+    "file": "src/engine.rs",
+    "edits": [
+      [
+        "                self.desk_set_status_work(work, crate::desk::Status::TimedOut);\n                self.emit(0, self.node_note(node, \"cancel\"));",
+        "                self.desk_set_status_work(work, crate::desk::Status::TimedOut);"
+      ]
+    ]
+  }
+]

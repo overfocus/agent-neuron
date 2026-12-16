@@ -1,0 +1,11 @@
+{
+  "version": 0,
+  "description": "The network inside a composed neuron: both replies carry the deposit fields.",
+  "neurons": [
+    { "id": "e", "run": ["neuron-e"] },
+    { "id": "x", "run": ["neuron-x"] }
+  ],
+  "links": [{ "from": "e", "to": "x" }],
+  "entry": "e",
+  "exit": "x"
+}

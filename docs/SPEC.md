@@ -829,7 +829,10 @@ composed network's inner file MUST NOT declare one; the scope question waits.
   If the aged sum is not finite, the write deposits nothing and emits no event.
   `evaporate` is a per-second rate; 0 when absent. Every write is one `ground`
   event (7.2), emitted immediately after its answer's event; a payload missing
-  either field deposits nothing, and a reply deposits at most one place.
+  either field deposits nothing, and a reply deposits at most one place. The
+  replies checked are the outer network's: a reply inside a composed neuron
+  deposits nothing (the inside is sealed, 2.6), and the composed neuron's own
+  answer outside is checked like any other.
 - **Selection.** With `select` true, a reply that names no `to` forwards along
   exactly one of *N*'s outgoing links, in declaration order, chosen by weight
   `max(0, base + effectiveValue(to))^power`; `base` 1, `power` 1, `seed` 0 as the

@@ -14,6 +14,7 @@
     "engine:clippy": "cargo clippy --release --all-targets --manifest-path rust-engine/Cargo.toml -- -D warnings",
     "engine:test": "RUST_TEST_THREADS=1 cargo test --release --manifest-path rust-engine/Cargo.toml",
     "conform": "npm run -s engine:build && rust-engine/target/release/neuron-engine conform spec/fixtures && rust-engine/target/release/neuron-engine conform spec/probes",
+    "mutants": "node rust-engine/mutants/run.mjs",
     "check": "npm run -s engine:fmt && npm run -s engine:clippy && npm run -s engine:test && npm run -s conform",
     "demo:network": "npm run -s engine:build && node examples/network.mjs",
     "demo:human": "npm run -s engine:build && rust-engine/target/release/neuron-engine run examples/human/human.network.json --inputs examples/human/human.inputs.jsonl",
