@@ -168,13 +168,15 @@ fn every_relative_link_in_the_docs_resolves() {
                 Some((n, a)) => (n, Some(a)),
                 None => (target.as_str(), None),
             };
-            let rel = if name.is_empty() {
-                file.clone()
-            } else {
-                lexical(&format!("{}/{name}", parent_of(file)))
+            // A link starting with `/` is from the repository's root, as
+            // GitHub reads it; any other from the linking file's directory.
+            let rel = match name {
+                "" => file.clone(),
+                _ if name.starts_with('/') => lexical(name),
+                _ => lexical(&format!("{}/{name}", parent_of(file))),
             };
             let goal = root.join(&rel);
-            if !is_tracked(&rel) {
+            if !is_tracked(&rel) || !goal.exists() {
                 broken.push(format!("{file}: {target} (no such file)"));
                 continue;
             }

@@ -1611,6 +1611,8 @@ expressed, is in [decisions/0002](decisions/0002-alert-storm-mapping.md).
   window, settlement (10.8).
 - Ignore conditions: a neuron told to ignore input from a link while some other condition holds.
 - A network that rewires itself: links added or removed during a run.
+- Presence (who is at the desk now) and run quiescence (a run that ends when nobody has anything open),
+  [issue #30](https://github.com/overfocus/agent-neuron/issues/30).
 
 ## Appendix C. The engine in this repository (informative)
 

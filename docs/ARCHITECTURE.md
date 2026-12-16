@@ -105,7 +105,7 @@ RUN MODES
   hosted  peer --network                                   never ends; serve programs persist; events only to --stream
   flags   --ping --grants --peers --confine (not with --peers) --at-once <n> --result <path | -> (one object at the end; exit 3 on any error or unknown)
           --mount <uri>... --mount-root <dir> --mcpfs <path> (not with --peers or --confine)
-  exit    1 = run refused/failed to start, or a mount's teardown failed; 2 = usage
+  exit    1 = run refused/failed to start, its answers, trace or result could not be written, or a mount's teardown failed; 2 = usage
 
 GLOBALS the driver holds for everyone (SPEC App. E.2 G1-G8 + 0020 S4d table)
   one table of work/signals, staleness + thresholds, placement, confinement, teardown (kill_live_groups on signal), time limits, the caller's door
