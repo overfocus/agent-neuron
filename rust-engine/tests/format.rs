@@ -92,6 +92,7 @@ fn every_network_field_has_a_minor() {
         format::top_level("ground"),
         format::neuron_member("retry", false),
         format::link_member("label"),
+        format::neuron_member("gather", false),
         format::neuron_member("effect", true),
     ];
     assert_eq!(rows.into_iter().max(), Some(format::HIGHEST));

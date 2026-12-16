@@ -1,0 +1,122 @@
+{
+  "fixture": 0,
+  "description": "gather with each: the forwards of one answer's items are one emission; every item's return is in the one gathered call (5.4, 5.5).",
+  "inputs": [
+    {
+      "at": 0,
+      "source": "s",
+      "payload": {
+        "tick": 1
+      }
+    }
+  ],
+  "script": {
+    "w": {
+      "calls": [
+        {
+          "when": {
+            "tick": 1
+          },
+          "after": 5,
+          "reply": {
+            "answer": [
+              1,
+              2
+            ]
+          }
+        },
+        {
+          "when": {
+            "payload": {
+              "b": 2
+            },
+            "inputs": [
+              {
+                "a": 1
+              },
+              {
+                "b": 1
+              },
+              {
+                "a": 2
+              },
+              {
+                "b": 2
+              }
+            ],
+            "from": [
+              "a",
+              "b",
+              "a",
+              "b"
+            ]
+          },
+          "after": 5,
+          "reply": {
+            "quiet": true
+          }
+        }
+      ]
+    },
+    "a": {
+      "calls": [
+        {
+          "when": 1,
+          "after": 10,
+          "reply": {
+            "answer": {
+              "a": 1
+            }
+          }
+        },
+        {
+          "when": 2,
+          "after": 20,
+          "reply": {
+            "answer": {
+              "a": 2
+            }
+          }
+        }
+      ]
+    },
+    "b": {
+      "calls": [
+        {
+          "when": 1,
+          "after": 15,
+          "reply": {
+            "answer": {
+              "b": 1
+            }
+          }
+        },
+        {
+          "when": 2,
+          "after": 25,
+          "reply": {
+            "answer": {
+              "b": 2
+            }
+          }
+        }
+      ]
+    }
+  },
+  "expect": [
+    {"type":"signal","t":0,"id":"#1","from":"s","to":["w"],"trace":"#1","hops":0,"payload":{"type":"json","data":{"tick":1}}},
+    {"type":"answer","t":5,"id":"#2","from":"w","to":["s"],"trace":"#1","replyTo":"#1","hops":1,"payload":{"type":"json","data":[1,2]}},
+    {"type":"signal","t":5,"id":"#3","from":"w","to":["a","b"],"trace":"#1","cause":"#2","hops":2,"payload":{"type":"json","data":1}},
+    {"type":"signal","t":5,"id":"#4","from":"w","to":["a","b"],"trace":"#1","cause":"#2","hops":2,"payload":{"type":"json","data":2}},
+    {"type":"answer","t":15,"id":"#5","from":"a","to":["w"],"trace":"#1","replyTo":"#3","hops":3,"payload":{"type":"json","data":{"a":1}}},
+    {"type":"signal","t":15,"id":"#6","from":"a","to":["w"],"trace":"#1","cause":"#5","hops":4,"payload":{"type":"json","data":{"a":1}}},
+    {"type":"answer","t":20,"id":"#7","from":"b","to":["w"],"trace":"#1","replyTo":"#3","hops":3,"payload":{"type":"json","data":{"b":1}}},
+    {"type":"signal","t":20,"id":"#8","from":"b","to":["w"],"trace":"#1","cause":"#7","hops":4,"payload":{"type":"json","data":{"b":1}}},
+    {"type":"answer","t":25,"id":"#9","from":"a","to":["w"],"trace":"#1","replyTo":"#4","hops":3,"payload":{"type":"json","data":{"a":2}}},
+    {"type":"signal","t":25,"id":"#10","from":"a","to":["w"],"trace":"#1","cause":"#9","hops":4,"payload":{"type":"json","data":{"a":2}}},
+    {"type":"answer","t":30,"id":"#11","from":"b","to":["w"],"trace":"#1","replyTo":"#4","hops":3,"payload":{"type":"json","data":{"b":2}}},
+    {"type":"signal","t":30,"id":"#12","from":"b","to":["w"],"trace":"#1","cause":"#11","hops":4,"payload":{"type":"json","data":{"b":2}}},
+    {"type":"quiet","t":35,"id":"#13","from":"w","to":["b"],"trace":"#1","replyTo":"#12","hops":5},
+    {"type":"finished","t":35,"trace":"#1","status":"done"}
+  ]
+}

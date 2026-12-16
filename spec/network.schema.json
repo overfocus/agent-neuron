@@ -149,6 +149,10 @@
       "minimum": 1,
       "description": "The most calls of the neuron at once; the rest wait in arrival order (SPEC 2.4, decision 0021). Absent: no limit."
     },
+    "gather": {
+      "const": true,
+      "description": "What the neurons each answer of this neuron went to send back to it is held, and given to it as one call: when every one of them has ended its call, or at `within` (SPEC 2.4, 5.5, decision 0031). Absent: each return is an input of its own."
+    },
     "each": {
       "const": true,
       "description": "The answer is a JSON array, and each item is forwarded as a signal of its own, in order (SPEC 2.4, 4.4, decision 0022). Absent: one answer, one forward."
@@ -205,10 +209,28 @@
             "id",
             "run"
           ],
-          "dependentRequired": {
-            "within": [
-              "threshold"
-            ]
+          "dependentSchemas": {
+            "within": {
+              "anyOf": [
+                {
+                  "required": [
+                    "threshold"
+                  ]
+                },
+                {
+                  "required": [
+                    "gather"
+                  ]
+                }
+              ]
+            },
+            "gather": {
+              "properties": {
+                "threshold": {
+                  "maximum": 1
+                }
+              }
+            }
           },
           "properties": {
             "id": {
@@ -260,6 +282,9 @@
             "each": {
               "$ref": "#/$defs/each"
             },
+            "gather": {
+              "$ref": "#/$defs/gather"
+            },
             "may": {
               "$ref": "#/$defs/may"
             },
@@ -275,10 +300,28 @@
             "id",
             "serve"
           ],
-          "dependentRequired": {
-            "within": [
-              "threshold"
-            ]
+          "dependentSchemas": {
+            "within": {
+              "anyOf": [
+                {
+                  "required": [
+                    "threshold"
+                  ]
+                },
+                {
+                  "required": [
+                    "gather"
+                  ]
+                }
+              ]
+            },
+            "gather": {
+              "properties": {
+                "threshold": {
+                  "maximum": 1
+                }
+              }
+            }
           },
           "properties": {
             "id": {
@@ -327,6 +370,9 @@
             "each": {
               "$ref": "#/$defs/each"
             },
+            "gather": {
+              "$ref": "#/$defs/gather"
+            },
             "may": {
               "$ref": "#/$defs/may"
             },
@@ -342,10 +388,28 @@
             "id",
             "http"
           ],
-          "dependentRequired": {
-            "within": [
-              "threshold"
-            ]
+          "dependentSchemas": {
+            "within": {
+              "anyOf": [
+                {
+                  "required": [
+                    "threshold"
+                  ]
+                },
+                {
+                  "required": [
+                    "gather"
+                  ]
+                }
+              ]
+            },
+            "gather": {
+              "properties": {
+                "threshold": {
+                  "maximum": 1
+                }
+              }
+            }
           },
           "properties": {
             "id": {
@@ -392,6 +456,9 @@
             },
             "each": {
               "$ref": "#/$defs/each"
+            },
+            "gather": {
+              "$ref": "#/$defs/gather"
             },
             "retry": {
               "$ref": "#/$defs/retry"

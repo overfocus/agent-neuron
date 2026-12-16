@@ -1,6 +1,7 @@
 # Decision record 0031: large swarms, as a shape the engine knows (2026-12-16)
 
-**Status: proposed.** Kevin, after the drone swarm reached 1,233 drones: "i think we should look at this
+**Status: decided** (Kevin, 2026-12-16: "yes to both", accepting this record and the start of step 1).
+Step 1 is built; steps 2 to 5 each wait for Kevin's go. Kevin, after the drone swarm reached 1,233 drones: "i think we should look at this
 as a structural problem since we will want the engine to be able to support large swarms like this".
 [Decision 0030](0030-many-calls-few-connections.md) made one call cheap (kept connections, step 1, in
 v0.12.0). This record is about what is still paid *per drone*: in the network file, in the hub, in the
@@ -50,10 +51,16 @@ fields in the network file (`gather`, `count`, `group` on a link end) and one ev
 
 ### 1. Gather: a neuron's fan-out answers back to it as one input
 
-- An option on the neuron that fans out: `"gather": { "within": <ms> }` (run, serve, http, network). When
-  one emission of this neuron (an answer forwarded to many, or the forwards of one `each` answer) comes
-  back to it on the same trace, from the neurons it went to, those returns are held and delivered as **one
-  input**: a JSON array of `{ "from", "payload" }` in arrival order.
+- An option on the neuron that fans out: `"gather": true`, with the existing `within` (run, serve, http).
+  When one emission of this neuron (an answer forwarded to many, or the forwards of one `each` answer)
+  comes back to it on the same trace, from the neurons it went to, those returns are held and delivered as
+  **one call**, shaped as a threshold call is: `{"payload", "inputs", "from"}`, inputs in arrival order,
+  `from` who sent each (SPEC 3.1, 5.5).
+- *As built, changed from the proposal:* `gather` is `true` and reuses `within`, not an object of its own;
+  the call's value is threshold's shape with `from` added, not a new array of pairs, so a neuron that
+  reads threshold calls reads gathered ones; it is not on a `network` neuron (whose own forwards come from
+  inside it) and not in a neuron's own file (SPEC 2.10); and it does not combine with a `threshold` above 1.
+  Format minor 0.13.
 - It is delivered when every neuron the emission went to has returned or ended its call without
   returning (quiet, error, drop), or at `within`, with what has come. A return after that is dropped,
   reason `late` (phase `waiting`), and recorded; nothing is lost silently.

@@ -1,0 +1,68 @@
+{
+  "version": 0,
+  "name": "refuses-gather-with-a-threshold",
+  "description": "gather and a threshold above 1 do not go together: check refuses it and the engine refuses to start (2.4).",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "w",
+      "run": [
+        "neuron-w"
+      ],
+      "maxHops": 6,
+      "gather": true,
+      "threshold": 2
+    },
+    {
+      "id": "a",
+      "run": [
+        "neuron-a"
+      ]
+    },
+    {
+      "id": "b",
+      "run": [
+        "neuron-b"
+      ]
+    },
+    {
+      "id": "c",
+      "run": [
+        "neuron-c"
+      ]
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "w"
+    },
+    {
+      "from": "w",
+      "to": "a"
+    },
+    {
+      "from": "w",
+      "to": "b"
+    },
+    {
+      "from": "w",
+      "to": "c"
+    },
+    {
+      "from": "a",
+      "to": "w"
+    },
+    {
+      "from": "b",
+      "to": "w"
+    },
+    {
+      "from": "c",
+      "to": "w"
+    }
+  ]
+}

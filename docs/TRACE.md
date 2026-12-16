@@ -87,7 +87,7 @@ No engine writes strength yet, so no trace sets it. Replay already honours it (s
 | `signal` | a send or emit |
 | `answer` | a neuron's answer, with a payload |
 | `quiet` | an answer that says nothing (empty text): the neuron chose not to act. No payload |
-| `drop` | work for a signal was dropped at `neuron`, `reason` `replaced`, `expired` or `hops` |
+| `drop` | work for a signal was dropped at `neuron`, `reason` `replaced`, `expired`, `hops` or `late` (a return after its gather closed, SPEC 5.5) |
 | `error` | `neuron` failed handling a signal; `message` |
 | `unknown` | optional, from engines following docs/SPEC.md: a call of a neuron declared `effect` started and then failed (crash, hang, timeout, ...), so nobody can tell whether its effect happened. The fields of an `error`: `neuron`, `message`, `code`, payload. **A reader that does not know this type must not conclude that nothing happened**: it is in place of an `error`, and a count of failures must count it too (or separately) |
 | `fail` | the run itself failed; `message` only |

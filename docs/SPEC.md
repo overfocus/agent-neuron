@@ -48,8 +48,9 @@ Try it by hand: `echo '{"severity":"crit","service":"gateway"}' | python3 flag.p
 
 A neuron whose `threshold` is more than 1 gets one value shaped
 `{"payload": P, "inputs": [P1, P2, ...]}` (`inputs` in arrival order, the
-input that crossed last, `payload` that same input). Any other neuron gets the
-bare payload:
+input that crossed last, `payload` that same input). A gathered call (5.5)
+gets the same, with `"from": [N1, N2, ...]`, who sent each input. Any other
+neuron gets the bare payload:
 
 ```json
 {"payload": {"d": 2}, "inputs": [{"d": 1}, {"d": 2}]}
@@ -197,7 +198,7 @@ whole number written without leading zeros. The number `0` (written `0` or `0.0`
 names no minor: the file may use every field the engine knows. A string names the minor the file needs:
 the file may use only the fields of minors 0 to N, and an engine MUST refuse a field of a higher minor
 (`retry needs version "0.11" or later; the file says "0.9"`) and a file whose N is above the highest it
-reads (`this engine reads up to version "0.12"; the file says "0.13"`). A file SHOULD name the oldest minor
+reads (`this engine reads up to version "0.13"; the file says "0.14"`). A file SHOULD name the oldest minor
 it needs. Each field has the minor of the step that added it; a new field takes the next minor, in the
 same commit as its text here:
 
@@ -216,6 +217,7 @@ same commit as its text here:
 | 0.10 | `args` | 0022 |
 | 0.11 | `retry` | 0022 |
 | 0.12 | a link's `label` | 0026 |
+| 0.13 | `gather` | 0031 |
 
 A field's minor is the same in a network file and a neuron file; `effect` alone has two, by the kind of
 neuron that carries it. A range raised later (a `human` timeout or a `within` of
@@ -259,7 +261,7 @@ program's working directory.
 | Option | Type | Default | On | Meaning |
 |---|---|---|---|---|
 | `threshold` | integer, at least 1 | none | run, serve, http, human | act when this many distinct senders have each sent an input on one trace (5.2) |
-| `within` | integer ms | 10000 | with `threshold` | longest a held input waits; applies to holds only, never to queued or running work. At most 86400000 (a day: the group may wait on a person; [decision 0024](decisions/0024-a-join-that-waits-on-a-person.md)) |
+| `within` | integer ms | 10000 | with `threshold` or `gather` | longest a held input waits (with `gather`, longest a gather stays open, 5.5); applies to holds only, never to queued or running work. At most 86400000 (a day: the group may wait on a person; [decision 0024](decisions/0024-a-join-that-waits-on-a-person.md)) |
 | `maxHops` | integer, at least 0 | none | all but source | refuse inputs with more hops (5.3) |
 | `timeout` | integer ms | 30000 | all but source | longest a call may run, counted from its start; for `network`, the whole composed call. At most 3600000 (an hour); on `human`, at most 86400000 (a day: a person is slower than a program; [decision 0008](decisions/0008-human-neurons-on-a-page.md)) |
 | `env` | array of unique names | `[]` | run, serve | environment variables passed through: names only |
@@ -270,6 +272,7 @@ program's working directory.
 | `maxInflight` | integer, at least 1 | none: no limit | run, http, network | at most this many calls of the neuron at once; the rest wait in the order they arrived (below) |
 | `each` | `true` | none | run, serve, http, network | the answer is a JSON array, and each item is forwarded as a signal of its own (below) |
 | `retry` | `{ "times", "wait" }` | none: no retry | run, serve, http, network | a call that fails is started again with the same input, at most `times` more times (below) |
+| `gather` | `true` | none | run, serve, http | what the neurons each of its answers went to send back to it is held and given to it as one call (5.5); not with a `threshold` above 1 |
 
 A program's environment is empty except `PATH` and the `env` names (a name the
 engine lacks stays unset). `threshold` and `within` are not allowed on `network`.
@@ -642,7 +645,8 @@ One process per call, in its own process group. The engine writes one JSON value
 to stdin and closes it, ignoring write errors (a program need not read stdin).
 
 - **Input:** the bare payload; but if `threshold` is greater than 1,
-  `{"payload": P, "inputs": [P1, ...]}` as in section 0.
+  `{"payload": P, "inputs": [P1, ...]}` as in section 0, and for a gathered
+  call (5.5) that value with `"from"`.
 - **Output:** exit 0 and stdout empty or whitespace: quiet. Exit 0 and stdout
   one JSON value (whitespace around allowed): an answer. A level 0 program has
   no envelope: the answer goes to all outgoing links with the inherited key.
@@ -676,7 +680,7 @@ on read), at most 1 MiB, blank lines ignored, every object has a string
 | `type` | Fields | Meaning |
 |---|---|---|
 | `hello` | `v` (1), `neuron` (the neuron's id in its file) | first line |
-| `signal` | `re`, `payload`, `inputs` only if threshold > 1 | an input; value shapes as 3.1 |
+| `signal` | `re`, `payload`, `inputs` only if threshold > 1 or the call is gathered (5.5), and then `from` too for a gathered call | an input; value shapes as 3.1 |
 | `cancel` | `re` | advisory; the neuron SHOULD stop, and MUST reply for `re` (any reply, such as `quiet`) to free its slot |
 | `ping` | `n` | only when nothing is running |
 | (stdin closed) | | shut down |
@@ -889,7 +893,8 @@ composed network's inner file MUST NOT declare one; the scope question waits.
 
 ### 5.1 Order at a delivery
 
-For input *s* at *N*: the hops check (5.3); then, if `threshold` is more than 1,
+For input *s* at *N*: the hops check (5.3); then, if *N* has `gather` and *s*
+is a return (5.5), hold it in its gather; else, if `threshold` is more than 1,
 hold *s* (5.2); then, when the program may start, run it (queued first at
 level 1 if all slots are running, or, on a neuron with `maxInflight` (2.4), if
 all its places are taken). Threshold 1 or none: no hold.
@@ -960,6 +965,33 @@ cut as any composed call is until an effect inside it has started, and is not cu
 
 A 5.2 same-sender regroup replaces a *held* input only. It never cuts a running
 call by itself; only (sender, key) staleness does.
+
+### 5.5 Gather
+
+[Decision 0031](decisions/0031-large-swarms.md). A neuron *N* with `gather`
+collects what comes back from each of its answers. The forwards of one answer
+of *N* are one **emission** (5.4); each delivery of them that becomes work at
+a target is a **target call**. An input *r* at *N* is a **return** of the
+emission when *r* is a forward of an answer to one of the emission's forwards
+(its `cause` is that answer, and the answer's `replyTo` is the forward).
+
+- A return is held in its emission's **gather**. Any other input of *N* (from
+  a source, from a neuron its forward did not reach, or a reply's own
+  forward further down) is delivered as usual: a gather never holds it.
+- The gather **closes** when every target call has ended (answered, quiet,
+  failed, dropped or cut), once what those calls forwarded has been
+  delivered; or at `within` after the emission, whichever comes first. A
+  delivery dropped before it became work (`hops`, 5.3) is not waited for.
+- When it closes, what it holds is one call of *N*, as a threshold crossing
+  is (5.2): its inputs in arrival order, the last one the crossing input,
+  which the call answers; its value is `{"payload", "inputs", "from"}`
+  (3.1). With nothing held, nothing starts.
+- A return that arrives after its gather closed is dropped, reason `late`,
+  phase `waiting`. Nothing a target sends back is lost without an event.
+- Each emission has its own gather, also two on one trace. Held returns go
+  stale as held inputs do (5.4), and a stale one is not in the call.
+- A gather holds no slot and reserves nothing (10); its held returns are
+  waiting work and keep their trace unfinished.
 
 ## 6. Failures and event order (normative)
 
@@ -1143,7 +1175,7 @@ v1 readers, which ignore what they do not know, are unaffected):
 
 | Addition | Rule |
 |---|---|
-| `phase` (`waiting` or `running`) on `drop` | MUST on reason `replaced`; MUST NOT on `hops` or `expired` |
+| `phase` (`waiting` or `running`) on `drop` | MUST on reason `replaced` and `late` (`waiting`, 5.5); MUST NOT on `hops` or `expired` |
 | `replaces` on `signal` | MUST when the signal has a key; on `signal` events only, never on `drop`, `error`, `answer` or `quiet` |
 | `code` on `error` | MUST, from the 6.1 table (`budget` included) |
 | `unknown` event: the fields of an `error` (`neuron`, `message`, `code`, the signal's fields and payload) | MUST, in place of the `error`, for the failures of a started effect call (6.1, 11.3); MUST NOT for any other neuron |
@@ -1271,7 +1303,9 @@ covers its inside and two that do not) and a neuron named by its own file (`neur
 the inline neuron, the network's options on the entry, the file's own options applied, a narrowed `timeout`
 that fires, the fold reading the narrowed `may`, and each refusal), and `retry` (`retry/`: an error retried to an answer, the attempts
 used up, the cost of each attempt, the wait, a waiting attempt dropped, what is never retried, `unknown` on an effect neuron
-with and without it, a composed neuron, narrowing from a neuron's file, and each refusal).
+with and without it, a composed neuron, narrowing from a neuron's file, and each refusal), and `gather` (`gather/`: every
+return in one call with `from`, a quiet, failing or `hops`-dropped target not waited for, `within` and a `late` return,
+an input that is not a return, the items of one `each` answer, the level 1 line, and each refusal).
 
 ### 8.5 The observer rule
 
@@ -1636,8 +1670,10 @@ expressed, is in [decisions/0002](decisions/0002-alert-storm-mapping.md).
 - A limit on calls at once, later ([decision 0021](decisions/0021-a-limit-on-calls-at-once.md)): a bound on
   how many calls may wait or for how long, at level 1 as well; a cap on connections to a peer; limits by
   trace or by caller; backpressure to a live producer.
-- Fan-out, later ([decision 0022](decisions/0022-what-a-swarm-needs.md)): a join for the items of one `each`
-  answer, and a name for that group; a bound on how many items one answer may forward.
+- Fan-out, later ([decision 0022](decisions/0022-what-a-swarm-needs.md)): a name for the group of one `each`
+  answer's items; a bound on how many items one answer may forward. (The join for them is `gather`, 5.5.)
+- Gather, later ([decision 0031](decisions/0031-large-swarms.md)): a gather across traces or by a key; one
+  that delivers in batches before it closes; `gather` in a neuron's own file (2.10).
 - Retry, later ([decision 0022](decisions/0022-what-a-swarm-needs.md)): a wait that grows, a retry that
   depends on the failure's code, and a limit on retries across a trace.
 - Effects, later: an engine-held `unknown` that blocks a key until reconciled, and a report
@@ -1828,6 +1864,7 @@ wrapper: the same four global things below recur at every boundary, one level do
 | 5.4 | Staleness, when the newer signal reaches the same target | local | The target sees the newer (sender, key) input and cuts its own older work. |
 | 5.4 | Staleness, when the newer signal does not reach a target that holds older work (a reply's `to` named a subset, or the ground drew another link) | link | The sender tells that target with a cut: a key reaches every outgoing link of its sender (5.4, decision 0017). |
 | 5.4 | A stale answer is discarded; an effect call is not cut; a running threshold call is cut by any of its inputs | local | The receiver's own work. |
+| 5.5 | Gather: returns held by emission; closes when every target call has ended, or at `within`; `late` | link | Replies come back to the sender (4.3); a target's drop or failure must be told it on the same link. |
 | 6.1 | Every failure row but the three below | local | Wrapper and program. |
 | 6.1 | `budget` | global | The pool (G1). |
 | 6.1 | `inner` | global (inside) | 2.6 step 3. |

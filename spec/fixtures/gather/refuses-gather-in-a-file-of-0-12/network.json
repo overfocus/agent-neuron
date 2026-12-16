@@ -1,0 +1,68 @@
+{
+  "version": "0.12",
+  "name": "refuses-gather-in-a-file-of-0-12",
+  "description": "A file that says \"0.12\" may not use `gather`, a field of 0.13 (2.1.1): check refuses it and the engine refuses to start.",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "w",
+      "run": [
+        "neuron-w"
+      ],
+      "maxHops": 6,
+      "gather": true,
+      "within": 100
+    },
+    {
+      "id": "a",
+      "run": [
+        "neuron-a"
+      ]
+    },
+    {
+      "id": "b",
+      "run": [
+        "neuron-b"
+      ]
+    },
+    {
+      "id": "c",
+      "run": [
+        "neuron-c"
+      ]
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "w"
+    },
+    {
+      "from": "w",
+      "to": "a"
+    },
+    {
+      "from": "w",
+      "to": "b"
+    },
+    {
+      "from": "w",
+      "to": "c"
+    },
+    {
+      "from": "a",
+      "to": "w"
+    },
+    {
+      "from": "b",
+      "to": "w"
+    },
+    {
+      "from": "c",
+      "to": "w"
+    }
+  ]
+}

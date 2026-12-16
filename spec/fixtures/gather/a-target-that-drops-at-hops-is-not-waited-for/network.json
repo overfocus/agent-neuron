@@ -1,0 +1,51 @@
+{
+  "version": 0,
+  "name": "a-target-that-drops-at-hops-is-not-waited-for",
+  "description": "gather: a target whose maxHops refuses the forward never starts a call, and is not waited for (5.3, 5.5).",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "w",
+      "run": [
+        "neuron-w"
+      ],
+      "maxHops": 6,
+      "gather": true,
+      "within": 100
+    },
+    {
+      "id": "a",
+      "run": [
+        "neuron-a"
+      ]
+    },
+    {
+      "id": "z",
+      "run": [
+        "neuron-z"
+      ],
+      "maxHops": 0
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "w"
+    },
+    {
+      "from": "w",
+      "to": "a"
+    },
+    {
+      "from": "a",
+      "to": "w"
+    },
+    {
+      "from": "w",
+      "to": "z"
+    }
+  ]
+}

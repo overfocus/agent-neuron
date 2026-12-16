@@ -408,6 +408,17 @@ struct TraceInfo {
     finished: bool,
 }
 
+/// Gather (SPEC 5.5, decision 0031): one answer of a gathering neuron,
+/// forwarded, waiting for what the neurons it went to send back.
+struct Gather {
+    node: usize,
+    trace: u64,
+    /// Target works not yet ended: the gather closes when none is left.
+    pending: usize,
+    /// The returns held, in arrival order.
+    held: Vec<usize>,
+}
+
 struct Inst {
     nodes: Vec<usize>,
     entry: Option<usize>,
@@ -432,6 +443,9 @@ struct INode {
     /// `retry` (SPEC 2.4): how many more attempts a failed call gets, and
     /// the wait before each, in ms.
     retry: Option<(u64, u64)>,
+    /// `gather` (SPEC 2.4, 5.5): the returns of each of its answers are held
+    /// and given to it as one call.
+    gather: bool,
     cost: Option<Units>,
     out: Vec<usize>,
     prog: String,
@@ -508,6 +522,9 @@ enum Wake {
     },
     CallTimeout {
         work: usize,
+    },
+    GatherWithin {
+        emission: u64,
     },
     Within {
         work: usize,
@@ -695,7 +712,20 @@ pub struct Engine {
     sigs: HashMap<u64, SigRec>,
     works: Vec<Work>,
     groups: BTreeMap<(usize, u64), Vec<usize>>, // (node, trace) -> held works, arrival order
-    pools: HashMap<u64, Units>,                 // trace -> the pool
+    /// Gather (SPEC 5.5): the open gathers, by emission (the answer whose
+    /// forwards they wait on).
+    gathers: HashMap<u64, Gather>,
+    /// Each forward of a gathering neuron's answer -> its emission. Kept
+    /// until the trace is forgotten: a late return is known by it.
+    gather_of: HashMap<u64, u64>,
+    /// A target's work (one delivery of an emission's forward) -> the emission.
+    gather_target: HashMap<usize, u64>,
+    /// Closed gathers, by emission: their neuron and trace. A return now is late.
+    gather_closed: HashMap<u64, (usize, u64)>,
+    /// Gathers whose every target's work has ended in this step: they close
+    /// at the step's end, after the step's forwards are delivered.
+    gather_due: Vec<u64>,
+    pools: HashMap<u64, Units>, // trace -> the pool
     stale: BTreeMap<(ScopeKey, String, String), Vec<StaleEnt>>,
     /// The traces not yet finished, each with the order it began in (the
     /// order `finished` is announced in when several finish at once).
@@ -856,6 +886,11 @@ impl Engine {
             sigs: HashMap::new(),
             works: Vec::new(),
             groups: BTreeMap::new(),
+            gathers: HashMap::new(),
+            gather_of: HashMap::new(),
+            gather_target: HashMap::new(),
+            gather_closed: HashMap::new(),
+            gather_due: Vec::new(),
             pools: HashMap::new(),
             stale: BTreeMap::new(),
             traces: HashMap::new(),
@@ -1219,6 +1254,7 @@ impl Engine {
             effect: false,
             each: false,
             retry: None,
+            gather: false,
             cost: None,
             out: Vec::new(),
             prog: id,
@@ -1315,6 +1351,7 @@ impl Engine {
                 effect: n.opts.effect,
                 each: n.opts.each,
                 retry: n.opts.retry,
+                gather: n.opts.gather,
                 cost: n.opts.cost.clone(),
                 out: Vec::new(),
                 prog,
@@ -1514,6 +1551,7 @@ impl Engine {
             self.fire(w);
             self.wake_composed_calls();
             self.place_drain();
+            self.gather_drain();
         }
         if self.is_real() {
             self.end_run_quietly();
@@ -1526,7 +1564,10 @@ impl Engine {
             + self.trace_sigs.len()
             + self.trace_works.len()
             + self.forget_later.len()
-            + self.groups.values().filter(|held| !held.is_empty()).count();
+            + self.groups.values().filter(|held| !held.is_empty()).count()
+            + self.gathers.len()
+            + self.gather_of.len()
+            + self.gather_closed.len();
         RunOutcome {
             events: std::mem::take(&mut self.events),
             refused: self.refused.take(),
@@ -1592,6 +1633,7 @@ impl Engine {
         };
         if self.host_step(cap) {
             self.place_drain();
+            self.gather_drain();
             self.cap_drain();
             self.wake_composed_calls();
             return Step::Advanced;
@@ -1614,6 +1656,7 @@ impl Engine {
             // set, and to nothing at all when none is.
             if self.host_step(self.deadline) {
                 self.place_drain();
+                self.gather_drain();
                 self.cap_drain();
                 self.wake_composed_calls();
                 return Step::Advanced;
@@ -1625,6 +1668,7 @@ impl Engine {
         };
         self.fire(w);
         self.place_drain();
+        self.gather_drain();
         self.cap_drain();
         self.wake_composed_calls();
         Step::Advanced
@@ -1878,6 +1922,7 @@ impl Engine {
             Wake::CallEnd { work } => self.fire_call_end(work),
             Wake::CallTimeout { work } => self.fire_call_timeout(work),
             Wake::Within { work } => self.fire_within(work),
+            Wake::GatherWithin { emission } => self.fire_gather_within(emission),
             Wake::L1Reply { work } => self.fire_l1_reply(work),
             Wake::CancelReply { work } => self.fire_cancel_reply(work),
             Wake::EndAt { server, gen } => self.fire_end_at(server, gen),
@@ -2486,6 +2531,15 @@ impl Engine {
             return;
         }
         w.done = true;
+        if let Some(em) = self.gather_target.remove(&work) {
+            if let Some(g) = self.gathers.get_mut(&em) {
+                g.pending -= 1;
+                if g.pending == 0 {
+                    self.gather_due.push(em);
+                }
+            }
+        }
+        let w = &mut self.works[work];
         if let Some(n) = self.open_works.get_mut(&w.trace) {
             *n -= 1;
             if *n == 0 {
@@ -2557,6 +2611,8 @@ impl Engine {
             !list.is_empty()
         });
         self.groups.retain(|(_, t), list| *t != trace || !list.is_empty());
+        self.gather_of.retain(|sig, _| !sigs.contains(sig));
+        self.gather_closed.retain(|_, (_, t)| *t != trace);
         self.pools.remove(&trace);
     }
 
@@ -2915,11 +2971,91 @@ impl Engine {
             self.emit_drop(sig, node, "hops", None);
             return;
         }
+        if self.nodes[node].gather {
+            if let Some(em) = self.return_of(node, sig) {
+                if self.gathers.contains_key(&em) {
+                    let work = self.make_call(node, sig, WSt::Held);
+                    self.gathers.get_mut(&em).expect("open").held.push(work);
+                } else {
+                    // Its gather has closed: late (5.5).
+                    self.emit_drop(sig, node, "late", Some("waiting"));
+                }
+                return;
+            }
+        }
         if self.nodes[node].threshold > 1 {
             self.hold_or_cross(node, sig);
             return;
         }
         self.start_call(node, sig);
+    }
+
+    /// Gather (5.5): the emission whose return to `node` this signal is: a
+    /// forward caused by an answer to one of `node`'s own gathered forwards.
+    fn return_of(&self, node: usize, sig: u64) -> Option<u64> {
+        let answer = self.sigs.get(&sig)?.cause?;
+        let input = self.sigs.get(&answer)?.reply_to?;
+        let em = *self.gather_of.get(&input)?;
+        let owner = match self.gathers.get(&em) {
+            Some(g) => g.node,
+            None => self.gather_closed.get(&em)?.0,
+        };
+        (owner == node).then_some(em)
+    }
+
+    /// Gather (5.5): an emission's forward is on its way; its deliveries'
+    /// works are counted as they are made (`make_call`).
+    fn gather_register(&mut self, node: usize, emission: u64, fsig: u64) {
+        self.gather_of.insert(fsig, emission);
+        if !self.gathers.contains_key(&emission) {
+            let trace = self.sigs[&fsig].trace;
+            self.gathers.insert(
+                emission,
+                Gather {
+                    node,
+                    trace,
+                    pending: 0,
+                    held: Vec::new(),
+                },
+            );
+            self.arm(self.now + self.nodes[node].within, Wake::GatherWithin { emission });
+        }
+    }
+
+    /// The gathers whose targets have all ended close, now that the step's
+    /// forwards are delivered.
+    fn gather_drain(&mut self) {
+        if self.gather_due.is_empty() {
+            return;
+        }
+        let due = std::mem::take(&mut self.gather_due);
+        for em in due {
+            if self.gathers.get(&em).is_some_and(|g| g.pending == 0) {
+                self.gather_close(em);
+            }
+        }
+        self.finish_check(None);
+    }
+
+    fn fire_gather_within(&mut self, emission: u64) {
+        if self.gathers.contains_key(&emission) {
+            self.gather_close(emission);
+            self.finish_check(None);
+        }
+    }
+
+    /// A gather closes: what it holds is one call, in arrival order, which
+    /// answers the input that came last (as a threshold call, 5.2). With
+    /// nothing held, nothing starts.
+    fn gather_close(&mut self, emission: u64) {
+        let Some(g) = self.gathers.remove(&emission) else { return };
+        self.gather_closed.insert(emission, (g.node, g.trace));
+        let held: Vec<usize> = g.held.into_iter().filter(|&h| !self.works[h].done).collect();
+        let Some(&crossing) = held.last() else { return };
+        let work = self.make_call(g.node, self.works[crossing].sig, WSt::Running);
+        self.works[work].inputs = held.clone();
+        self.consume_held(work, &held);
+        self.start_new_call(work);
     }
 
     /// Threshold: inputs are grouped by (neuron, trace); a sender counts once:
@@ -2963,7 +3099,14 @@ impl Engine {
         let crossing = *inputs.last().expect("the crossing input");
         let work = self.make_call(node, self.works[crossing].sig, WSt::Running);
         self.works[work].inputs = inputs.clone();
-        for &h in &inputs {
+        self.consume_held(work, &inputs);
+        self.start_new_call(work);
+    }
+
+    /// Held inputs become one call's: they never expire (5.2) and report
+    /// nothing, and any of them going stale cuts the call.
+    fn consume_held(&mut self, work: usize, inputs: &[usize]) {
+        for &h in inputs {
             // The consumed inputs never expire (5.2) and report nothing.
             self.set_done(h);
             // Any input it was built from going stale cuts the call: the call
@@ -2976,7 +3119,6 @@ impl Engine {
                 }
             }
         }
-        self.start_new_call(work);
     }
 
     /// A call work: registered under its input's (sender, key) entry.
@@ -3034,6 +3176,14 @@ impl Engine {
         }
         self.works.push(work);
         self.register_work(sig, ix);
+        // A delivery of a gathering neuron's forward (5.5): its gather waits
+        // until this work has ended.
+        if let Some(&em) = self.gather_of.get(&sig) {
+            if let Some(g) = self.gathers.get_mut(&em) {
+                g.pending += 1;
+                self.gather_target.insert(ix, em);
+            }
+        }
         ix
     }
 }
@@ -4039,7 +4189,15 @@ impl Engine {
             rec.inst,
             rec.owner_call,
         );
+        if self.nodes[node].gather {
+            // The forwards of one answer are one emission (5.4): one gather.
+            self.gather_register(node, reply, fsig);
+        }
         self.deliver_signal(fsig);
+        if self.gathers.get(&reply).is_some_and(|g| g.pending == 0) {
+            // Nothing made a work (every delivery dropped): it may close at the step's end.
+            self.gather_due.push(reply);
+        }
     }
 
     /// A reply's deposit (4.5, decision 0012): the engine checks every
@@ -4440,7 +4598,10 @@ impl Engine {
                 ("re".to_string(), Value::Int(re as i64)),
             ];
             match &input_value {
-                Value::Obj(entries) if threshold > 1 => fields.extend(entries.iter().cloned()),
+                // A gathered call (5.5) has the same wrapper, with `from`.
+                Value::Obj(entries) if threshold > 1 || (self.nodes[node].gather && !self.works[work].inputs.is_empty()) => {
+                    fields.extend(entries.iter().cloned())
+                }
                 other => fields.push(("payload".to_string(), other.clone())),
             }
             let gen = l1.1;
@@ -6192,6 +6353,25 @@ impl Engine {
     /// the group's inputs travel in arrival order.
     fn input_value_of(&self, work: usize) -> Value {
         let w = &self.works[work];
+        if self.nodes[w.node].gather && !w.inputs.is_empty() {
+            // A gathered call (5.5): the threshold envelope, and who sent each.
+            let inputs: Vec<Value> = w
+                .inputs
+                .iter()
+                .map(|h| self.sigs[&self.works[*h].sig].payload.as_json_raw())
+                .collect();
+            let from: Vec<Value> = w
+                .inputs
+                .iter()
+                .map(|h| Value::Str(self.nodes[self.sigs[&self.works[*h].sig].from].display.clone()))
+                .collect();
+            let crossing = self.works[*w.inputs.last().expect("crossing")].sig;
+            return Value::Obj(vec![
+                ("payload".into(), self.sigs[&crossing].payload.as_json_raw()),
+                ("inputs".into(), Value::Arr(inputs)),
+                ("from".into(), Value::Arr(from)),
+            ]);
+        }
         if self.nodes[w.node].threshold > 1 {
             let crossing = if w.inputs.is_empty() {
                 w.sig

@@ -55,6 +55,10 @@ pub struct Opts {
     /// `retry` (SPEC 2.4, decision 0022): `times` more attempts of a failed
     /// call, each after `wait` ms.
     pub retry: Option<(u64, u64)>,
+    /// `gather` (SPEC 2.4 and 5.5, decision 0031): what the neurons an answer
+    /// of this one went to send back to it is held and given to it as one
+    /// call.
+    pub gather: bool,
 }
 
 /// A `may` (SPEC 2.4): four lists, each as the file wrote it. A member the
@@ -1477,6 +1481,7 @@ fn neuron(nv: &Value, i: usize, dir: Option<&Path>, scan: &Scan, span: Span, out
             "may" => is_command || is_network,
             "maxInflight" => matches!(kind, Kind::Run(_) | Kind::Http(_) | Kind::Network(_)),
             "each" | "retry" => matches!(kind, Kind::Run(_) | Kind::Serve(_) | Kind::Http(_) | Kind::Network(_)),
+            "gather" => matches!(kind, Kind::Run(_) | Kind::Serve(_) | Kind::Http(_)),
             _ => false,
         };
         if !allowed {
@@ -1511,12 +1516,12 @@ fn neuron(nv: &Value, i: usize, dir: Option<&Path>, scan: &Scan, span: Span, out
                 out,
             ),
         }
-        if opts.threshold.is_none() {
+        if opts.threshold.is_none() && !matches!(nv.get("gather"), Some(x) if x.as_bool() == Some(true)) {
             push(
                 span,
                 scan,
                 "within",
-                &format!("{}: within is allowed only with threshold", what),
+                &format!("{}: within is allowed only with threshold or gather", what),
                 out,
             );
         }
@@ -1614,6 +1619,23 @@ fn neuron(nv: &Value, i: usize, dir: Option<&Path>, scan: &Scan, span: Span, out
         match x.as_bool() {
             Some(true) => opts.each = true,
             _ => push(span, scan, "each", &format!("{}: each is true", what), out),
+        }
+    }
+    if let Some(x) = nv.get("gather") {
+        match x.as_bool() {
+            Some(true) => opts.gather = true,
+            _ => push(span, scan, "gather", &format!("{}: gather is true", what), out),
+        }
+        // A threshold groups every input by trace and sender; a gather, the
+        // returns of one answer. One neuron does not do both (decision 0031).
+        if opts.threshold.is_some_and(|t| t > 1) {
+            push(
+                span,
+                scan,
+                "gather",
+                &format!("{}: gather and a threshold above 1 do not go together", what),
+                out,
+            );
         }
     }
     if let Some(x) = nv.get("cost") {
