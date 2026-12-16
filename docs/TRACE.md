@@ -45,7 +45,7 @@ library      the library or engine VERSION that ran it (no dates, hosts or paths
 engine       optional: the name of the engine that wrote it; absent in the recordings of the deleted TypeScript library
 parameters   (the alerts recordings only) { threshold }: the setting this run was recorded with
 budget       optional, from engines following docs/SPEC.md: the network file's `budget`, units to whole-number ceilings
-ids          how the event ids were assigned, keyed by id kind: the engine writes {"signal":"run-numbered","trace":"run-numbered"} (SPEC Appendix C)
+ids          optional: how the event ids were assigned, keyed by id kind; the engine always writes {"signal":"run-numbered","trace":"run-numbered"} (SPEC Appendix C)
 neurons      [ ... ]   declared up front, including neurons that never send
 links        [ ... ]   the connections, declared up front, so the network can be drawn before any traffic
 events       [ ... ]   in the order the network reported them

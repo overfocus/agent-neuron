@@ -117,20 +117,47 @@ fn links(text: &str) -> Vec<String> {
     out
 }
 
+/// The directory of a repository-relative path, "" at the root.
+fn parent_of(file: &str) -> &str {
+    file.rsplit_once('/').map(|(d, _)| d).unwrap_or("")
+}
+
+/// A repository-relative path with its `.` and `..` resolved by text, as a
+/// browser resolves a link; a path that climbs out of the repository keeps
+/// its `..` and so matches nothing tracked.
+fn lexical(path: &str) -> String {
+    let mut parts: Vec<&str> = Vec::new();
+    for part in path.split('/') {
+        match part {
+            "" | "." => {}
+            ".." if parts.last().is_some_and(|p| *p != "..") => {
+                parts.pop();
+            }
+            _ => parts.push(part),
+        }
+    }
+    parts.join("/")
+}
+
 /// Every relative link in the repository's Markdown names a file that exists,
 /// and every `#anchor` into a Markdown file names one of its headings: a
 /// document that moves or renames a section breaks the build, not a reader.
 #[test]
 fn every_relative_link_in_the_docs_resolves() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-    let Ok(out) = Command::new("git").args(["ls-files", "--", "*.md"]).current_dir(&root).output() else {
+    let Ok(out) = Command::new("git").args(["ls-files"]).current_dir(&root).output() else {
         return;
     };
     if !out.status.success() {
         return;
     }
+    // A target must be tracked, not merely on this disk: a git-ignored file
+    // (the maintainer's local `docs/agents/`) or a case-insensitive match on
+    // macOS would hide a link that is broken for every other reader.
+    let tracked: Vec<String> = String::from_utf8_lossy(&out.stdout).lines().map(String::from).collect();
+    let is_tracked = |rel: &str| rel.is_empty() || tracked.iter().any(|t| t == rel || t.starts_with(&format!("{rel}/")));
     let mut broken = Vec::new();
-    for file in String::from_utf8_lossy(&out.stdout).lines() {
+    for file in tracked.iter().filter(|f| f.ends_with(".md")) {
         let path = root.join(file);
         let Ok(text) = std::fs::read_to_string(&path) else { continue };
         for target in links(&text) {
@@ -141,12 +168,13 @@ fn every_relative_link_in_the_docs_resolves() {
                 Some((n, a)) => (n, Some(a)),
                 None => (target.as_str(), None),
             };
-            let goal = if name.is_empty() {
-                path.clone()
+            let rel = if name.is_empty() {
+                file.clone()
             } else {
-                path.parent().unwrap().join(name)
+                lexical(&format!("{}/{name}", parent_of(file)))
             };
-            if !goal.exists() {
+            let goal = root.join(&rel);
+            if !is_tracked(&rel) {
                 broken.push(format!("{file}: {target} (no such file)"));
                 continue;
             }
