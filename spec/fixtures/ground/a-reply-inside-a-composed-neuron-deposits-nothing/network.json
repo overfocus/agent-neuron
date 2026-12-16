@@ -1,0 +1,15 @@
+{
+  "version": 0,
+  "name": "a-reply-inside-a-composed-neuron-deposits-nothing",
+  "description": "The ground is the outer network's: a reply inside a composed neuron deposits nothing (SPEC 4.5, 2.6).",
+  "neurons": [
+    { "id": "s", "source": true },
+    { "id": "diag", "network": "inner.network.json" },
+    { "id": "b", "run": ["neuron-b"] }
+  ],
+  "links": [
+    { "from": "s", "to": "diag" },
+    { "from": "diag", "to": "b" }
+  ],
+  "ground": { "deposit": { "on": "place", "add": "amount" } }
+}

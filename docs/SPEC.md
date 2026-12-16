@@ -829,7 +829,10 @@ composed network's inner file MUST NOT declare one; the scope question waits.
   If the aged sum is not finite, the write deposits nothing and emits no event.
   `evaporate` is a per-second rate; 0 when absent. Every write is one `ground`
   event (7.2), emitted immediately after its answer's event; a payload missing
-  either field deposits nothing, and a reply deposits at most one place.
+  either field deposits nothing, and a reply deposits at most one place. The
+  replies checked are the outer network's: a reply inside a composed neuron
+  deposits nothing (the inside is sealed, 2.6), and the composed neuron's own
+  answer outside is checked like any other.
 - **Selection.** With `select` true, a reply that names no `to` forwards along
   exactly one of *N*'s outgoing links, in declaration order, chosen by weight
   `max(0, base + effectiveValue(to))^power`; `base` 1, `power` 1, `seed` 0 as the
@@ -1778,7 +1781,7 @@ wrapper: the same four global things below recur at every boundary, one level do
 | 4.2 | Delivery to each neuron in `to`; each is independent work | local | The sender's links. The order of `to` matters to others only through G1 and G3. |
 | 4.3 | Reply to the sender | local | Carried by the input: its `from`, `id`, `trace`, `hops`. |
 | 4.4 | Forward along outgoing links; key set, cleared or inherited; two hops per neuron | local | The neuron's links and the input's fields. |
-| 4.5 | The ground: a value per place, deposits, evaporation | global | Any reply may write any place, and a draw at one neuron reads its targets' places (G4). |
+| 4.5 | The ground: a value per place, deposits, evaporation | global | Any reply of the outer network may write any place, and a draw at one neuron reads its targets' places (G4). |
 | 4.5 | One generator per engine, one draw per omitted-`to` reply | global | The sequence of draws follows the order of every neuron's replies (G4, G3). |
 | 5.1 | Order at a delivery: hops, hold, wait for a place, run | local | |
 | 5.2 | Threshold: groups by (neuron, trace), distinct senders, `within` | local | The receiver's own inputs; the sender is on the signal. |
