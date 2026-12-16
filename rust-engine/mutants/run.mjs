@@ -110,6 +110,9 @@ function conform(stopAtFirst) {
 const survivors = [];
 try {
   cleanUp();
+  // A build killed by a signal can leave cargo's incremental cache broken
+  // for the same path, which is now fixed: start every run without it.
+  rmSync(join(target, 'debug', 'incremental'), { recursive: true, force: true });
   mkdirSync(scratch, { recursive: true });
   const copy = join(scratch, 'rust-engine');
   for (const part of ['Cargo.toml', 'Cargo.lock', 'build.rs', 'src']) cpSync(join(crate, part), join(copy, part), { recursive: true });
