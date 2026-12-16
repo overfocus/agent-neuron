@@ -58,7 +58,9 @@ fields in the network file (`gather`, `count`, `group` on a link end) and one ev
   `from` who sent each (SPEC 3.1, 5.5).
 - *As built, changed from the proposal:* `gather` is `true` and reuses `within`, not an object of its own;
   the call's value is threshold's shape with `from` added, not a new array of pairs, so a neuron that
-  reads threshold calls reads gathered ones; it is not on a `network` neuron (whose own forwards come from
+  reads threshold calls reads gathered ones; the returns of one gather do not make each other stale (the
+  keyed items of an `each` answer to one neuron would otherwise reach it as the last one only); it sits on
+  the entry that names a neuron's file, as `within` does; it is not on a `network` neuron (whose own forwards come from
   inside it) and not in a neuron's own file (SPEC 2.10); and it does not combine with a `threshold` above 1.
   Format minor 0.13.
 - It is delivered when every neuron the emission went to has returned or ended its call without

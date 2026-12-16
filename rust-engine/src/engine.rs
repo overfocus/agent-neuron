@@ -2735,6 +2735,10 @@ impl Engine {
                 works: Vec::new(),
             });
             for work in doomed {
+                // One gather's returns do not make each other stale (5.5).
+                if self.held_in_gather_of(work, id) {
+                    continue;
+                }
                 self.cut_work(work);
             }
         }
@@ -2768,8 +2772,24 @@ impl Engine {
             None => Vec::new(),
         };
         for work in doomed {
+            // The returns of one gather are its inputs together, not newer
+            // versions of each other: none makes another stale (5.5).
+            if self.held_in_gather_of(work, sig) {
+                continue;
+            }
             self.cut_work(work);
         }
+    }
+
+    /// Is `work` held in the gather that `sig` is also a return of (5.5)?
+    fn held_in_gather_of(&self, work: usize, sig: u64) -> bool {
+        let node = self.works[work].node;
+        if !self.nodes[node].gather || self.works[work].st != WSt::Held {
+            return false;
+        }
+        self.return_of(node, sig)
+            .and_then(|em| self.gathers.get(&em))
+            .is_some_and(|g| g.held.contains(&work))
     }
 
     /// Register a work under its signal's (sender, key) entry, so a later
@@ -3028,10 +3048,14 @@ impl Engine {
         if self.gather_due.is_empty() {
             return;
         }
-        let due = std::mem::take(&mut self.gather_due);
-        for em in due {
-            if self.gathers.get(&em).is_some_and(|g| g.pending == 0) {
-                self.gather_close(em);
+        // A gathered call that ends at once (a budget refusal, say) may be a
+        // target call of another gather: loop until none is due.
+        while !self.gather_due.is_empty() {
+            let due = std::mem::take(&mut self.gather_due);
+            for em in due {
+                if self.gathers.get(&em).is_some_and(|g| g.pending == 0) {
+                    self.gather_close(em);
+                }
             }
         }
         self.finish_check(None);

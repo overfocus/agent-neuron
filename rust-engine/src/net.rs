@@ -1014,7 +1014,7 @@ fn link(lv: &Value, i: usize, scan: &Scan, span: Span, out: &mut Vec<Diag>) -> L
 ///
 /// What is the neuron's sits in its file (the kind, `cwd`, `effect`, `each`, and
 /// `may`, `env`, `timeout`); what is the network's sits on the entry (`id`,
-/// `at`, `threshold`, `within`, `maxHops`, `cost`). The entry may restate
+/// `at`, `threshold`, `within`, `gather`, `maxHops`, `cost`). The entry may restate
 /// `timeout`, `env`, `may` and `maxInflight` only to narrow them. Its `args` (decision 0022)
 /// are appended to the file's command, after its own arguments, and are gone
 /// from the neuron returned: nothing after this knows of them.
@@ -1033,6 +1033,7 @@ fn neuron_of_file(nv: &Value, i: usize, dir: Option<&Path>, scan: &Scan, span: S
                 | "args"
                 | "threshold"
                 | "within"
+                | "gather"
                 | "maxHops"
                 | "cost"
                 | "timeout"

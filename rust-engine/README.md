@@ -655,8 +655,12 @@ neurons one of its answers went to send back is held and given to it as one call
 - **It closes** when its count of target calls reaches 0 (`set_done` decrements) and their forwards
   have been delivered (`gather_drain` after each delivery pass), or at `within`; the held works that
   are still waiting become one call through threshold's `consume_held`, the last one crossing.
-- `forget` drops a trace's gather maps with it; `kept` counts them.
-- Covered by `spec/fixtures/gather/` (12) and one test in `tests/real.rs` (the level 1 line on the real
+- **One gather's returns are not stale to each other**: `held_in_gather_of` exempts them in both
+  staleness cuts (`new_signal` and `stale_and_cut`), so the keyed items of an `each` answer to one
+  neuron all reach the call. `gather_drain` loops until nothing is due.
+- `forget` drops a trace's gather maps with it; `kept` counts them (each `retain` scans the whole map,
+  as the staleness maps' do; to index them by trace is left for 0031's later steps).
+- Covered by `spec/fixtures/gather/` (17) and one test in `tests/real.rs` (the level 1 line on the real
   host). Not tested: `gather` on an `http` neuron or on a neuron placed on a peer.
 
 ## Retry — the `retry` option (decision 0022, S5)

@@ -1,0 +1,15 @@
+{
+  "fixture": 0,
+  "description": "`gather` is not the neuron's own (2.10): a neuron's file that sets it is refused by check and the engine refuses to start.",
+  "refuses": true,
+  "inputs": [
+    {
+      "at": 0,
+      "source": "s",
+      "payload": {
+        "tick": 1
+      }
+    }
+  ],
+  "expect": []
+}

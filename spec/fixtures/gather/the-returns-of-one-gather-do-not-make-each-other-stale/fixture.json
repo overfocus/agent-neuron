@@ -1,0 +1,106 @@
+{
+  "fixture": 0,
+  "description": "gather with each and a key: the items' returns come from one sender with one inherited key, yet none makes another stale; the gathered call has all three (5.4, 5.5).",
+  "inputs": [
+    {
+      "at": 0,
+      "source": "s",
+      "payload": {
+        "tick": 1
+      },
+      "replaces": "k"
+    }
+  ],
+  "script": {
+    "w": {
+      "calls": [
+        {
+          "when": {
+            "tick": 1
+          },
+          "after": 5,
+          "reply": {
+            "answer": [
+              1,
+              2,
+              3
+            ]
+          }
+        },
+        {
+          "when": {
+            "payload": {
+              "a": 3
+            },
+            "inputs": [
+              {
+                "a": 1
+              },
+              {
+                "a": 2
+              },
+              {
+                "a": 3
+              }
+            ],
+            "from": [
+              "a",
+              "a",
+              "a"
+            ]
+          },
+          "after": 5,
+          "reply": {
+            "quiet": true
+          }
+        }
+      ]
+    },
+    "a": {
+      "calls": [
+        {
+          "when": 1,
+          "after": 10,
+          "reply": {
+            "answer": {
+              "a": 1
+            }
+          }
+        },
+        {
+          "when": 2,
+          "after": 20,
+          "reply": {
+            "answer": {
+              "a": 2
+            }
+          }
+        },
+        {
+          "when": 3,
+          "after": 30,
+          "reply": {
+            "answer": {
+              "a": 3
+            }
+          }
+        }
+      ]
+    }
+  },
+  "expect": [
+    {"type":"signal","t":0,"id":"#1","from":"s","to":["w"],"trace":"#1","hops":0,"payload":{"type":"json","data":{"tick":1}},"replaces":"k"},
+    {"type":"answer","t":5,"id":"#2","from":"w","to":["s"],"trace":"#1","replyTo":"#1","hops":1,"payload":{"type":"json","data":[1,2,3]}},
+    {"type":"signal","t":5,"id":"#3","from":"w","to":["a"],"trace":"#1","cause":"#2","hops":2,"payload":{"type":"json","data":1},"replaces":"k"},
+    {"type":"signal","t":5,"id":"#4","from":"w","to":["a"],"trace":"#1","cause":"#2","hops":2,"payload":{"type":"json","data":2},"replaces":"k"},
+    {"type":"signal","t":5,"id":"#5","from":"w","to":["a"],"trace":"#1","cause":"#2","hops":2,"payload":{"type":"json","data":3},"replaces":"k"},
+    {"type":"answer","t":15,"id":"#6","from":"a","to":["w"],"trace":"#1","replyTo":"#3","hops":3,"payload":{"type":"json","data":{"a":1}}},
+    {"type":"signal","t":15,"id":"#7","from":"a","to":["w"],"trace":"#1","cause":"#6","hops":4,"payload":{"type":"json","data":{"a":1}},"replaces":"k"},
+    {"type":"answer","t":25,"id":"#8","from":"a","to":["w"],"trace":"#1","replyTo":"#4","hops":3,"payload":{"type":"json","data":{"a":2}}},
+    {"type":"signal","t":25,"id":"#9","from":"a","to":["w"],"trace":"#1","cause":"#8","hops":4,"payload":{"type":"json","data":{"a":2}},"replaces":"k"},
+    {"type":"answer","t":35,"id":"#10","from":"a","to":["w"],"trace":"#1","replyTo":"#5","hops":3,"payload":{"type":"json","data":{"a":3}}},
+    {"type":"signal","t":35,"id":"#11","from":"a","to":["w"],"trace":"#1","cause":"#10","hops":4,"payload":{"type":"json","data":{"a":3}},"replaces":"k"},
+    {"type":"quiet","t":40,"id":"#12","from":"w","to":["a"],"trace":"#1","replyTo":"#11","hops":5},
+    {"type":"finished","t":40,"trace":"#1","status":"done"}
+  ]
+}

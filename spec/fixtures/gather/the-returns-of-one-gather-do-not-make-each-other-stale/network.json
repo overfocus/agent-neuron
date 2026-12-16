@@ -1,0 +1,41 @@
+{
+  "version": 0,
+  "name": "the-returns-of-one-gather-do-not-make-each-other-stale",
+  "description": "gather with each and a key: the items' returns come from one sender with one inherited key, yet none makes another stale; the gathered call has all three (5.4, 5.5).",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "w",
+      "run": [
+        "neuron-w"
+      ],
+      "gather": true,
+      "within": 100,
+      "each": true,
+      "maxHops": 6
+    },
+    {
+      "id": "a",
+      "run": [
+        "neuron-a"
+      ]
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "w"
+    },
+    {
+      "from": "w",
+      "to": "a"
+    },
+    {
+      "from": "a",
+      "to": "w"
+    }
+  ]
+}

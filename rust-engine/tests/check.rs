@@ -951,6 +951,7 @@ fn check_takes_gather_and_refuses_it_where_it_is_not_an_option() {
         "gather/every-return-is-one-call",
         "gather/level1-gets-the-envelope-with-from",
         "gather/the-items-of-one-each-answer-are-one-gather",
+        "gather/gather-stays-on-the-entry-that-names-the-neuron",
     ] {
         let path = fixture_network(fixture);
         let diags = check::tree(path.to_string_lossy().as_ref());
@@ -964,6 +965,12 @@ fn check_takes_gather_and_refuses_it_where_it_is_not_an_option() {
             "gather and a threshold above 1 do not go together",
         ),
         ("gather/refuses-gather-in-a-file-of-0-12", "gather needs version \"0.13\" or later"),
+        ("gather/refuses-gather-on-a-human-neuron", "option 'gather' is not allowed here"),
+        ("gather/refuses-gather-on-a-network-neuron", "option 'gather' is not allowed here"),
+        (
+            "gather/refuses-gather-in-a-neurons-own-file",
+            "'gather' is not the neuron's own (2.10)",
+        ),
     ] {
         let path = fixture_network(fixture);
         let diags = check::tree(path.to_string_lossy().as_ref());

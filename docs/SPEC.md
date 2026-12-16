@@ -351,8 +351,9 @@ becomes one forward per item.
   What changes is the forward (4.4): the engine emits one forward per item, in the array's order, each
   with that item as its payload. An empty array forwards nothing.
 - **The items of one answer are one emission** for staleness (5.4): none makes another stale.
-- **Nothing waits for the items.** There is no join: no rule gathers what the items caused, and the
-  items of one answer are not told apart from any other forwards of the neuron. A threshold counts
+- **Nothing waits for the items** unless the neuron has `gather` (5.5), which is the join: what the
+  items' targets send back comes to it as one call. Otherwise the items of one answer are not told apart
+  from any other forwards of the neuron. A threshold counts
   senders (5.2), so the items of one answer do not add up at a threshold neuron. Inside a composed
   neuron the first reply of `exit` is still the reply (2.6 step 2), whatever item it came from.
 - **Without it** a neuron behaves exactly as before, and an answer that is an array is one forward with
@@ -484,14 +485,16 @@ a `maxInflight` that is not an integer of at least 1, or one on a `serve`, `huma
 file or in a neuron's own file (2.4) (errors); an `each` that is not `true`, or one on a `human` or `source` neuron, in a network
 file or in a neuron's own file (2.4) (errors); a `retry` that is not an object of `times` (an integer of at least 1) and, optionally, `wait` (an
 integer from 0 to 3600000), or one on a `human` or `source` neuron, in a network file or in a neuron's own file (2.4); on an entry that names a
-neuron's file, a `retry` with a `wait`, with more `times` than the file's, or over a file that has no `retry` (2.10) (errors); a settings file of a neuron that lists `env` names that cannot be read, or with a line that is not
+neuron's file, a `retry` with a `wait`, with more `times` than the file's, or over a file that has no `retry` (2.10) (errors); a `gather`
+that is not `true`, one on a `human`, `source` or `network` neuron, one with a `threshold` above 1, or one in a neuron's own
+file (2.4, 2.10) (errors); a settings file of a neuron that lists `env` names that cannot be read, or with a line that is not
 `NAME=value` (2.4) (error, naming the file, and the line or the reason, never the text); `args` on an entry whose file is an `http` or `human` neuron (error; on a neuron written
 inline `args` is an unknown field, and a string of it that is not a literal is a schema violation, 2).
 
 ### 2.8 Field budget (informative)
 
 10 top-level fields (`budget` is the ninth, `ground` the tenth — [decision
-0012](decisions/0012-the-ground.md)); per neuron `id`, `description`, `at`, one kind field, at most 12
+0012](decisions/0012-the-ground.md)); per neuron `id`, `description`, `at`, one kind field, at most 13
 options; 3 per link (`label` is the third, [decision
 0026](decisions/0026-what-crosses-a-link.md)). The kinds are seven: `neuron` is the seventh, admitted by
 [decision 0019](decisions/0019-the-neuron-file.md) and costing no option. `args` (2.10,
@@ -514,7 +517,10 @@ protocol already had (3.2). `each` is the eleventh, the budget extended for it b
 [decision 0022](decisions/0022-what-a-swarm-needs.md): whether one answer goes on as one signal or as one
 per item is how the neuron connects, and it reads the answer's shape (an array or not), never what is in it.
 `retry` is the twelfth, by the same decision: whether a failed call is started again is the engine's to apply,
-as `timeout` is, and it reads that the call failed, never what it said.
+as `timeout` is, and it reads that the call failed, never what it said. `gather` is the thirteenth
+([decision 0031](decisions/0031-large-swarms.md)): whether what comes back from one answer's targets reaches the
+neuron as one call or as many is how the neuron connects, and it reads what each return answers, never what
+is in it.
 
 ### 2.9 Confinement (normative)
 
@@ -603,7 +609,7 @@ written on the entry.
 | the kind and its command or URL; `cwd`; `effect`; `each` | yes | never |
 | `may`, `env`, `timeout`, `maxInflight`, `retry` | yes | to narrow only |
 | `description` | yes | yes; the entry's is the neuron's when both have one |
-| `id`, `at`, `threshold`, `within`, `maxHops`, `cost` | never | yes |
+| `id`, `at`, `threshold`, `within`, `gather`, `maxHops`, `cost` | never | yes |
 | `args` | never | yes, where the file is a `run` or `serve` neuron: added to its command |
 
 Each option is allowed only where it is on an inline neuron of the file's kind (2.4). An option on the
@@ -989,7 +995,11 @@ emission when *r* is a forward of an answer to one of the emission's forwards
 - A return that arrives after its gather closed is dropped, reason `late`,
   phase `waiting`. Nothing a target sends back is lost without an event.
 - Each emission has its own gather, also two on one trace. Held returns go
-  stale as held inputs do (5.4), and a stale one is not in the call.
+  stale as held inputs do (5.4), and a stale one is not in the call; but the
+  returns of one gather never make each other stale, even from one sender
+  with one key (the items of an `each` answer sent to one neuron).
+- `gather` is the network's (2.10): it sits on an entry that names a neuron's
+  file, never in the file.
 - A gather holds no slot and reserves nothing (10); its held returns are
   waiting work and keep their trace unfinished.
 
@@ -1305,7 +1315,8 @@ that fires, the fold reading the narrowed `may`, and each refusal), and `retry` 
 used up, the cost of each attempt, the wait, a waiting attempt dropped, what is never retried, `unknown` on an effect neuron
 with and without it, a composed neuron, narrowing from a neuron's file, and each refusal), and `gather` (`gather/`: every
 return in one call with `from`, a quiet, failing or `hops`-dropped target not waited for, `within` and a `late` return,
-an input that is not a return, the items of one `each` answer, the level 1 line, and each refusal).
+an input that is not a return, the items of one `each` answer (with a key too), the level 1 line, `gather` on an entry
+that names a neuron's file, and each refusal).
 
 ### 8.5 The observer rule
 
