@@ -69,7 +69,7 @@ version 0.1 leaves out. Where another document disagrees with them, they are rig
 | Network files: a JSON format, a closed schema, a validator and an engine that runs them (`neuron-engine check`, `neuron-engine run`) | A `human` wait that survives a restart |
 | Per-trace budgets, effects that are never cut, a live event stream | A neuron reporting its own spend |
 | The engine, in Rust (`rust-engine/`): real processes, `http` neurons, `human` neurons on the desk, peers on other machines, the MCP server `neuron-engine mcp` | `https` (needs a dependency policy) and packaging of the engine binary for npm |
-| Composed neurons: a whole network behind one wrapper, sealed from outside | Anything that learns: today each call is its own process and nothing is kept |
+| Composed neurons: a whole network behind one wrapper, sealed from outside | Anything that learns between runs: today nothing is kept when a run ends |
 | 383 conformance fixtures any other engine must pass (decisions 0012, 0016's `may`, 0019's neuron file, 0021's `maxInflight` and 0022's `args`, `each`, effects inside a composed file and `retry` included); recorded traces | A real model: no model is called anywhere, every "model" in the demos is a timed stand-in |
 
 ## Try it
