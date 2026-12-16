@@ -3,12 +3,15 @@
 One section per release (a tag `v0.N.P` on `main`, [decision 0029](docs/decisions/0029-release-identity.md)).
 What each release speaks is in [docs/VERSIONS.md](docs/VERSIONS.md).
 
-## Unreleased
+## v0.13.0 (2026-12-16)
+
+Format minor 0.13. 412 fixtures (17 new under `spec/fixtures/gather/`).
 
 - **Gather** (decision 0031 step 1, SPEC 5.5, format minor 0.13): `"gather": true` on a run, serve or
   http neuron holds what its targets send back for each of its answers and gives it to the neuron as one
   call, `{"payload", "inputs", "from"}`, when every target call has ended or at `within`. A return after
-  that is dropped, reason `late`. The join for an `each` answer that Appendix B listed.
+  that is dropped, reason `late`. The join for an `each` answer that Appendix B listed. One gather's returns
+  never make each other stale, and `gather` sits on an entry that names a neuron's file, as `within` does.
 
 ## v0.12.0 (2026-12-16)
 

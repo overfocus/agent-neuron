@@ -7,6 +7,7 @@ with the SHA-256 of each contract text it embeds; the MCP handshake carries them
 
 | Release | Network format | Trace format | Level 1 protocol | Peer wire | Contract digest |
 |---|---|---|---|---|---|
+| v0.13.0 | `0` and `"0.0"` to `"0.13"` | 1 | 1 | 1 | `sha256:e17d88d38498a283bafc45aa83cc61bc2758b78c5c8716465847a102db3f0522` |
 | v0.12.0 | `0` and `"0.0"` to `"0.12"` | 1 | 1 | 1 | `sha256:d6efc9c63aad6e2da8bc19114069806d7f12cf62594873ebba6a724dd7f72f29` |
 
 A file that names a minor runs on every release whose format reaches it; a file that says `0` runs on a
