@@ -3,7 +3,7 @@
 One section per release (a tag `v0.N.P` on `main`, [decision 0029](docs/decisions/0029-release-identity.md)).
 What each release speaks is in [docs/VERSIONS.md](docs/VERSIONS.md).
 
-## v0.12.0 (unreleased)
+## v0.12.0 (2026-12-16)
 
 The first release with a name.
 
@@ -15,4 +15,9 @@ The first release with a name.
   schemas it embeds; MCP's `initialize` carries the same in `serverInfo.contract`. `--version` keeps its
   one line of three words.
 - The engine, the package and a trace's `library` field report `0.12.0`, not `0.0.0`.
+- **The http client keeps its connections** (decision 0030 step 1): a kept connection per worker, reused
+  call after call, instead of a thread and a new connection per call. No call waits for a connection, a
+  kept one is checked before use, and an effect call is never sent twice. A thousand calls a second to one
+  server no longer run the machine out of local ports.
+- A mutation check (`npm run mutants`, #56): 22 deliberate engine bugs, each caught by a fixture.
 - 395 conformance fixtures (a `version/` area and two neuron-file fixtures added), 10 probes.
