@@ -861,7 +861,11 @@ fn http_never_sends_an_effect_call_twice() {
     let trace = trace_of(&temp, "t.json");
     assert_eq!(*seen.lock().unwrap(), vec!["1".to_string(), "2".to_string()]);
     assert_eq!(trace.matches("\"type\":\"answer\"").count(), 1, "{trace}");
-    assert_eq!(trace.matches("\"type\":\"unknown\"").count(), 1, "the second call's outcome is unknown: {trace}");
+    assert_eq!(
+        trace.matches("\"type\":\"unknown\"").count(),
+        1,
+        "the second call's outcome is unknown: {trace}"
+    );
 }
 
 #[test]
