@@ -651,11 +651,13 @@ array, reported once, and each item is forwarded as a signal of its own, in the 
   conformance runner and MCP all use, calls `expand`: copies in place, `{i}` replaced in the command
   and URL, group links one per copy. Nothing after it knows of `count`.
 - **The rules**: `counted_rules` (copy ids are ids and free; no `entry`, `exit` or `deposit.by` names a
-  counted entry) and `check_graph` (a link to a counted entry is a group link; one counted end). A
-  refused `count` or `group` still marks its entry or link, so each refusal is one error.
+  counted entry; at most 100,000 copies in one file) and `check_graph` (a link to a counted entry is a
+  group link; one counted end). A refused `count` is `Some(0)` (still counted, expanded to nothing) and
+  a refused `group` is `group_said` without `group`, so each refusal is one error whatever the link
+  around it. A counted executable with `{i}` is looked for as copy 0's.
 - `Node.copy_of` names the entry; `describe_network` gives it as `copyOf`.
-- Covered by `spec/fixtures/count/` (16), two tests in `tests/check.rs` (each refusal on its own rule;
-  one warning for a thousand copies), one in `tests/real.rs` (`{i}` in a real command) and one in
+- Covered by `spec/fixtures/count/` (19), four tests in `tests/check.rs` (each refusal on its own rule,
+  also beside a plain link; `exit` naming a counted entry; one warning for a thousand copies), one in `tests/real.rs` (`{i}` in a real command) and one in
   `tests/mcp.rs` (describe). Not tested: `count` on an `http` neuron run for real, or on a peer.
 
 ## Gather — the `gather` option (decision 0031, step 1)

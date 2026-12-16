@@ -1,0 +1,47 @@
+{
+  "version": 0,
+  "name": "refuses-more-than-100000-counted-neurons-in-one-file",
+  "description": "The counted entries of one file declare at most 100000 neurons together (2.11): 60000 and 60000 are refused.",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "w",
+      "run": [
+        "neuron-w"
+      ]
+    },
+    {
+      "id": "d",
+      "run": [
+        "neuron-d"
+      ],
+      "count": 60000
+    },
+    {
+      "id": "e",
+      "run": [
+        "neuron-e"
+      ],
+      "count": 60000
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "w"
+    },
+    {
+      "from": "w",
+      "to": "d",
+      "group": true
+    },
+    {
+      "from": "w",
+      "to": "e",
+      "group": true
+    }
+  ]
+}

@@ -492,8 +492,9 @@ that is not `true`, one on a `human`, `source` or `network` neuron, one with a `
 file (2.4, 2.10) (errors); a `count` that is not an integer from 1 to 100000, one on a `source`, `human` or `network`
 neuron, or one in a neuron's own file (2.4, 2.10); a link to or from a counted entry without `"group": true`, a `group`
 that is not `true`, a group link with no counted end or with two, a copy id that is not an id (over 64 characters), an id
-that is also a copy's, and a composed file's `entry` or `exit` or the ground's `deposit.by` naming a counted entry (2.11)
-(errors); a settings file of a neuron that lists `env` names that cannot be read, or with a line that is not
+that is also a copy's, a composed file's `entry` or `exit` or the ground's `deposit.by` naming a counted entry, and
+counted entries declaring more than 100000 neurons in one file (2.11) (errors); each refusal of `count` or `group` is
+said once: a refused one still marks its entry counted, or its link a group link, to the rules after it; a settings file of a neuron that lists `env` names that cannot be read, or with a line that is not
 `NAME=value` (2.4) (error, naming the file, and the line or the reason, never the text); `args` on an entry whose file is an `http` or `human` neuron (error; on a neuron written
 inline `args` is an unknown field, and a string of it that is not a literal is a schema violation, 2).
 
@@ -655,13 +656,19 @@ A neuron written inline remains valid, and means what it meant.
 
 [Decision 0031](decisions/0031-large-swarms.md). An entry with `"count": n` (a `run`, `serve` or `http`
 neuron, written inline or naming a neuron's file) is *n* neurons, `<id>-0` to `<id>-<n-1>`, in that order
-where the entry stands among the neurons. Each copy is the entry, with `{i}` in its command (with an
-entry's `args`, 2.10) or its URL replaced by the copy's number. Nothing else of the entry changes.
+where the entry stands among the neurons. The counted entries of one file declare at most 100000 neurons
+together. Each copy is the entry, with every `{i}` in its command (the neuron file's own and an entry's
+`args`, 2.10) or its URL replaced by the copy's number; there is no escape for a literal `{i}`. Nothing
+else of the entry changes: each copy has the entry's `cwd`, `env`, `timeout`, `maxInflight`, `cost` and
+`retry`, its own, as two neurons written alike would.
 
 A link whose `from` or `to` names a counted entry MUST say `"group": true`, and is one link per copy, in
 copy order, where it stands among the links: `{"from": "w", "to": "d", "group": true}` is `w -> d-0`,
 `w -> d-1`, and on. One end of a group link names a counted entry, and the other names one neuron. A
-copy's id is not written in a link: a group link names the entry.
+copy's id is not written anywhere in the file (a link, a composed file's `entry` or `exit`, the
+ground's `deposit.by`): the file names the entry, and none of those three may name a counted entry,
+since each names one neuron. Outside the file a copy is named by its id: a reply's `to`, and a peers
+file that places one copy.
 
 From there on the copies are ordinary neurons: in routing (a reply's `to` may name one copy, 4.3), in
 events, the trace, observers and `describe`, which gives each copy and the entry it came from (`copyOf`).
@@ -1342,7 +1349,8 @@ with and without it, a composed neuron, narrowing from a neuron's file, and each
 return in one call with `from`, a quiet, failing or `hops`-dropped target not waited for, `within` and a `late` return,
 an input that is not a return, the items of one `each` answer (with a key too), the level 1 line, `gather` on an entry
 that names a neuron's file, and each refusal), and `count` (`count/`: an entry as its copies in order, a group link
-each way with gather, `count` on an entry that names a neuron's file, a reply naming one copy, and each refusal).
+each way with gather, `count` on an entry that names a neuron's file, a reply naming one copy, and the refusals a
+network file can show alone; `exit` naming a counted entry, which needs a composed file, is the engine's own test).
 
 ### 8.5 The observer rule
 

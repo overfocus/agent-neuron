@@ -1,0 +1,15 @@
+{
+  "fixture": 0,
+  "description": "The counted entries of one file declare at most 100000 neurons together (2.11): 60000 and 60000 are refused.",
+  "refuses": true,
+  "inputs": [
+    {
+      "at": 0,
+      "source": "s",
+      "payload": {
+        "tick": 1
+      }
+    }
+  ],
+  "expect": []
+}

@@ -187,6 +187,9 @@ pub struct Link {
     /// `group` (SPEC 2.11, decision 0031): an end of this link names a
     /// counted entry, and the link stands for one link per copy.
     pub group: bool,
+    /// Whether the file wrote `group` at all, valid or not: a refused one is
+    /// still a group link to the rules, so its refusal is said once.
+    pub group_said: bool,
 }
 
 /// One network file and where it lives: the real host needs the declaring
@@ -599,6 +602,7 @@ pub fn expand(net: Network) -> Network {
         };
         for i in 0..count {
             let mut c = n.clone();
+            c.opts.count = None;
             let num = i.to_string();
             let sub = |s: &String| s.replace("{i}", &num);
             c.kind = match &n.kind {
@@ -1041,6 +1045,7 @@ fn link(lv: &Value, i: usize, scan: &Scan, span: Span, out: &mut Vec<Diag>) -> L
             to: String::new(),
             label: None,
             group: false,
+            group_said: false,
         };
     }
     for k in lv.keys() {
@@ -1088,11 +1093,16 @@ fn link(lv: &Value, i: usize, scan: &Scan, span: Span, out: &mut Vec<Diag>) -> L
         Some(Value::Bool(true)) => true,
         Some(_) => {
             push(span, scan, "group", &format!("links[{}]: 'group' is true", i), out);
-            // Meant as a group link: judged as one, so this is said once.
-            true
+            false
         }
     };
-    Link { from, to, label, group }
+    Link {
+        from,
+        to,
+        label,
+        group,
+        group_said: lv.get("group").is_some(),
+    }
 }
 
 /// The neuron an entry with `neuron` stands for (SPEC 2.10, decision 0019),
@@ -1474,6 +1484,11 @@ fn neuron(nv: &Value, i: usize, dir: Option<&Path>, scan: &Scan, span: Span, out
                 let mut node = empty_node(Kind::Run(Vec::new()));
                 node.id = nv.get("id").and_then(|v| v.as_str()).filter(|s| is_id(s)).unwrap_or("").to_string();
                 node.opts.max_hops = nv.get("maxHops").and_then(|v| v.as_u64());
+                // A counted entry stays counted (refused, 0), so its links
+                // are not judged a second time (2.11).
+                if nv.has("count") {
+                    node.opts.count = Some(0);
+                }
                 node.opts.cost = nv
                     .get("cost")
                     .and_then(|x| units(x, "cost", scan, span, span, "cost", &mut Vec::new()));
@@ -1735,20 +1750,25 @@ fn neuron(nv: &Value, i: usize, dir: Option<&Path>, scan: &Scan, span: Span, out
         opts.cost = units(x, &format!("{}: cost", what), scan, cost_anchor, cost_probe, "cost", out);
     }
     // `count` (2.11, decision 0031): copies of this entry, from 1 to 100,000.
+    // A refused `count` (a bad value, or on a kind that has none) is
+    // `Some(0)`: the entry is still counted, so its links are judged as a
+    // counted entry's, and no later rule speaks of it again.
     if let Some(x) = nv.get("count") {
+        let kind_takes = matches!(kind, Kind::Run(_) | Kind::Serve(_) | Kind::Http(_));
         match x.as_u64() {
-            Some(n) if (1..=MAX_COUNT).contains(&n) => opts.count = Some(n),
+            Some(n) if kind_takes && (1..=MAX_COUNT).contains(&n) => opts.count = Some(n),
+            Some(n) if !kind_takes && (1..=MAX_COUNT).contains(&n) => opts.count = Some(0),
             _ => {
-                push(
-                    span,
-                    scan,
-                    "count",
-                    &format!("{}: count is an integer from 1 to {}", what, MAX_COUNT),
-                    out,
-                );
-                // Still counted, so its links are judged as a counted
-                // entry's and the refusal is said once.
-                opts.count = Some(1);
+                if kind_takes {
+                    push(
+                        span,
+                        scan,
+                        "count",
+                        &format!("{}: count is an integer from 1 to {}", what, MAX_COUNT),
+                        out,
+                    );
+                }
+                opts.count = Some(0);
             }
         }
     }
@@ -1927,9 +1947,24 @@ fn counted_rules(
     if counted.is_empty() {
         return;
     }
+    // One file declares at most MAX_COUNT neurons by counting, all its
+    // counted entries together (2.11).
+    let total: u64 = counted.values().sum();
+    if total > MAX_COUNT {
+        push(
+            FILE_SPAN,
+            scan,
+            "neurons",
+            &format!(
+                "the counted entries of this file declare {} neurons; at most {} (2.11)",
+                total, MAX_COUNT
+            ),
+            out,
+        );
+    }
     for (i, n) in nodes.iter().enumerate() {
         let span = spans.get(i).copied().unwrap_or(NONE_SPAN);
-        if let Some(c) = n.opts.count {
+        if let Some(c) = n.opts.count.filter(|&c| c > 0 && !n.id.is_empty()) {
             let last = copy_id(&n.id, c - 1);
             if !is_id(&last) {
                 push(
@@ -1946,6 +1981,9 @@ fn counted_rules(
         }
         // An id that is also a copy's: `<counted>-<number below its count>`.
         for (&cid, &c) in &counted {
+            if c == 0 || cid.is_empty() {
+                continue;
+            }
             let Some(rest) = n.id.strip_prefix(cid).and_then(|r| r.strip_prefix('-')) else {
                 continue;
             };
@@ -2018,7 +2056,9 @@ fn check_graph(net: &Network, scan: &Scan, out: &mut Vec<Diag>) {
         // A group link (2.11): exactly one end names a counted entry, and a
         // link to or from a counted entry is a group link.
         let count_of = |id: &str| net.node(id).and_then(|n| n.opts.count);
-        match (count_of(&l.from), count_of(&l.to), l.group) {
+        // A refused `count` (0) or `group` was said already.
+        match (count_of(&l.from), count_of(&l.to), l.group_said) {
+            (Some(0), _, _) | (_, Some(0), _) => {}
             (Some(_), Some(_), _) => push(
                 span,
                 scan,
@@ -2042,7 +2082,7 @@ fn check_graph(net: &Network, scan: &Scan, out: &mut Vec<Diag>) {
                     out,
                 );
             }
-            (None, None, true) => push(
+            (None, None, true) if l.group => push(
                 span,
                 scan,
                 "group",

@@ -8,7 +8,8 @@ What each release speaks is in [docs/VERSIONS.md](docs/VERSIONS.md).
 - **Count and group** (decision 0031 step 2, SPEC 2.11, format minor 0.14): `"count": n` on a run, serve
   or http entry declares *n* neurons, `<id>-0` ... `<id>-<n-1>`, with `{i}` in the command or URL the
   copy's number; a link with `"group": true` that names the entry is one link per copy. `check` says a
-  counted entry's problem once; `describe_network` gives each copy with `copyOf`. 16 fixtures under
+  counted entry's problem once; `describe_network` gives each copy with `copyOf`. One file declares at most
+  100,000 copies. 19 fixtures under
   `spec/fixtures/count/`.
 - The schema's entry that names a neuron's file takes `gather` (and `within` with it), as the engine has
   since v0.13.0.

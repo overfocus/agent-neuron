@@ -95,7 +95,9 @@ fields in the network file (`gather`, `count`, `group` on a link end) and one ev
   group link names a counted entry, the other one neuron; two counted ends are refused, not decided. The
   file is checked as written and expanded where it is loaded (`net::load`), so `check` says an entry's
   problem once ("for each of its N copies") and nothing past loading knows of `count`. `describe` gives
-  each copy with `copyOf`; the trace header lists every copy, as before, with no new field.
+  each copy with `copyOf`; the trace header lists every copy, as before, with no new field. One file
+  declares at most 100,000 copies in all (the record's cap was per entry; ten entries of 100,000 took
+  1.4 GB to load). A peers file can already place one copy by its id; placing the entry is later.
 
 ### 4. A stream for watching: `--stream-every <ms>`
 

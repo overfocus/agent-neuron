@@ -1015,6 +1015,15 @@ fn check_takes_count_and_refuses_each_misuse_on_its_own_rule() {
         ("count/refuses-a-group-link-between-two-counted-entries", "not two counted entries"),
         ("count/refuses-a-group-that-is-not-true", "'group' is true"),
         ("count/refuses-an-id-that-is-also-a-copy", "is also a copy of the counted entry 'd'"),
+        ("count/refuses-a-copy-id-over-64-characters", "is not an id (at most 64 characters)"),
+        (
+            "count/refuses-a-deposit-by-that-names-a-counted-entry",
+            "ground.deposit.by names 'd', a counted entry",
+        ),
+        (
+            "count/refuses-more-than-100000-counted-neurons-in-one-file",
+            "declare 120000 neurons; at most 100000",
+        ),
     ] {
         let path = fixture_network(fixture);
         let diags = check::tree(path.to_string_lossy().as_ref());
@@ -1028,6 +1037,90 @@ fn check_takes_count_and_refuses_each_misuse_on_its_own_rule() {
     assert_eq!(errs.len(), 2, "{}", errs.join("\n"));
     assert!(errs[0].contains("count needs version \"0.14\""), "{}", errs[0]);
     assert!(errs[1].contains("group needs version \"0.14\""), "{}", errs[1]);
+}
+
+/// A refused `count` or `group` is one error whatever the link around it
+/// says (2.11): the entry stays counted and the link a group link to the
+/// rules that follow.
+#[test]
+fn check_says_a_refused_count_or_group_once() {
+    let one = |name: &str, neurons: &str, link: &str, files: &[(&str, &str)], want: &str| {
+        let dir = std::env::temp_dir().join(format!("count-once-{}-{}", name, std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for (f, text) in files {
+            std::fs::write(dir.join(f), text).unwrap();
+        }
+        let file = dir.join("network.json");
+        std::fs::write(
+            &file,
+            format!(
+                r#"{{"version": 0, "name": "once", "description": "one error",
+  "neurons": [{{"id": "s", "source": true}}, {{"id": "w", "run": ["true"]}}, {neurons}],
+  "links": [{{"from": "s", "to": "w"}}, {link}]}}"#
+            ),
+        )
+        .unwrap();
+        let errs = err_lines(&check::tree(file.to_string_lossy().as_ref()));
+        assert_eq!(errs.len(), 1, "{name}: {}", errs.join("\n"));
+        assert!(errs[0].contains(want), "{name}: {}", errs[0]);
+        std::fs::remove_dir_all(&dir).ok();
+    };
+    let a = r#"{"id": "a", "run": ["true"]}"#;
+    one(
+        "group-false",
+        a,
+        r#"{"from": "w", "to": "a", "group": false}"#,
+        &[],
+        "'group' is true",
+    );
+    let human = r#"{"id": "e", "human": true, "count": 3}"#;
+    one(
+        "human-plain",
+        human,
+        r#"{"from": "w", "to": "e"}"#,
+        &[],
+        "option 'count' is not allowed here",
+    );
+    one(
+        "human-group",
+        human,
+        r#"{"from": "w", "to": "e", "group": true}"#,
+        &[],
+        "option 'count' is not allowed here",
+    );
+    let zero = r#"{"id": "e", "human": true, "count": 0}"#;
+    one(
+        "human-zero",
+        zero,
+        r#"{"from": "w", "to": "e"}"#,
+        &[],
+        "option 'count' is not allowed here",
+    );
+    let file = r#"{"id": "e", "neuron": "h.neuron.json", "count": 3}"#;
+    let h = [("h.neuron.json", r#"{"version": 0, "human": true}"#)];
+    one(
+        "human-file-group",
+        file,
+        r#"{"from": "w", "to": "e", "group": true}"#,
+        &h,
+        "not allowed here",
+    );
+    one("human-file-plain", file, r#"{"from": "w", "to": "e"}"#, &h, "not allowed here");
+    let bad_id = r#"{"id": "a", "run": ["true"]}, {"id": "9 x", "run": ["true"], "count": 3}"#;
+    one("bad-id", bad_id, r#"{"from": "w", "to": "a"}"#, &[], "id is missing or not an id");
+}
+
+/// A composed file's `exit` names one neuron, never a counted entry (2.11).
+#[test]
+fn check_refuses_an_exit_that_names_a_counted_entry() {
+    let text = r#"{"version": 0, "name": "inner", "description": "an exit that is counted",
+  "neurons": [{"id": "a", "run": ["true"]}, {"id": "d", "run": ["true"], "count": 2}],
+  "links": [{"from": "a", "to": "d", "group": true}],
+  "entry": "a", "exit": "d"}"#;
+    let mut diags = Vec::new();
+    rust_engine::net::check_text(text, None, true, &mut diags);
+    let errs: Vec<&str> = diags.iter().filter(|d| d.error).map(|d| d.message.as_str()).collect();
+    assert_eq!(errs, ["exit names 'd', a counted entry: it names one neuron (2.11)"]);
 }
 
 /// A counted entry's warning is said once, with its count (2.11): a thousand
@@ -1053,6 +1146,24 @@ fn check_says_a_counted_entrys_warning_once() {
     assert_eq!(warns.len(), 1, "{warns:?}");
     assert!(warns[0].contains("http://127.0.0.1:9/d/{i}"), "{}", warns[0]);
     assert!(warns[0].ends_with("(for each of its 1000 copies)"), "{}", warns[0]);
+    // `{i}` in a counted entry's executable is looked for as its first copy's.
+    std::fs::create_dir_all(dir.join("bin")).unwrap();
+    let tool = dir.join("bin/tool-0");
+    std::fs::write(&tool, "#!/bin/sh\necho 1\n").unwrap();
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    std::fs::write(
+        &file,
+        r#"{"version": 0, "name": "tools", "description": "a tool per copy",
+  "neurons": [{"id": "s", "source": true}, {"id": "d", "run": ["./bin/tool-{i}"], "count": 1}],
+  "links": [{"from": "s", "to": "d", "group": true}]}
+"#,
+    )
+    .unwrap();
+    let diags = check::tree(file.to_string_lossy().as_ref());
+    assert!(diags.is_empty(), "{:?}", diags.iter().map(|d| &d.message).collect::<Vec<_>>());
     assert!(err_lines(&diags).is_empty());
     std::fs::remove_dir_all(&dir).ok();
 }

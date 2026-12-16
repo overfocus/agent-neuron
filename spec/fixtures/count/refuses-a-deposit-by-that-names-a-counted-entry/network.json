@@ -1,0 +1,42 @@
+{
+  "version": 0,
+  "name": "refuses-a-deposit-by-that-names-a-counted-entry",
+  "description": "The ground's `deposit.by` names one neuron, never a counted entry (2.11).",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "w",
+      "run": [
+        "neuron-w"
+      ]
+    },
+    {
+      "id": "d",
+      "run": [
+        "neuron-d"
+      ],
+      "count": 3
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "w"
+    },
+    {
+      "from": "w",
+      "to": "d",
+      "group": true
+    }
+  ],
+  "ground": {
+    "deposit": {
+      "on": "place",
+      "add": "amount",
+      "by": "d"
+    }
+  }
+}

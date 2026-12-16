@@ -177,7 +177,18 @@ fn warnings(net: &crate::net::Network, scan: &Scan, file: &str, dir: &Path) -> V
                     _ => "serve",
                 };
                 // A refused neuron has no command: its error is said already.
-                if cmd.first().is_some_and(|exe| !findable(exe, n.opts.cwd.as_deref(), dir)) {
+                // A counted entry's `{i}` is looked for as its first copy's.
+                if cmd
+                    .first()
+                    .map(|exe| {
+                        if n.opts.count.is_some() {
+                            exe.replace("{i}", "0")
+                        } else {
+                            exe.clone()
+                        }
+                    })
+                    .is_some_and(|exe| !findable(&exe, n.opts.cwd.as_deref(), dir))
+                {
                     out.push(warn(
                         scan,
                         span,
@@ -233,9 +244,15 @@ fn warnings(net: &crate::net::Network, scan: &Scan, file: &str, dir: &Path) -> V
             }
         }
         // A counted entry's warnings are said once, with the count (2.11).
-        if let Some(c) = n.opts.count {
+        // (A refused count, 0, has its error; its warnings stand alone.)
+        let said = match n.opts.count {
+            Some(1) => Some(" (for its one copy)".to_string()),
+            Some(c) if c > 1 => Some(format!(" (for each of its {} copies)", c)),
+            _ => None,
+        };
+        if let Some(said) = said {
             for d in &mut out[from..] {
-                d.message.push_str(&format!(" (for each of its {} copies)", c));
+                d.message.push_str(&said);
             }
         }
     }
