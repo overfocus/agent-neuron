@@ -4257,7 +4257,7 @@ fn a_peer_without_a_cap_has_every_call_open_at_once() {
   "name": "uncapped",
   "neurons": [
     {"id": "src", "description": "in", "source": true},
-    {"id": "d", "description": "echo", "run": ["/bin/sh", "-c", "cat; sleep 1"], "count": 200, "timeout": 2500}
+    {"id": "d", "description": "echo", "run": ["/bin/sh", "-c", "cat; sleep 1.5"], "count": 250, "timeout": 4500}
   ],
   "links": [{"from": "src", "to": "d", "group": true}]
 }
@@ -4267,7 +4267,7 @@ fn a_peer_without_a_cap_has_every_call_open_at_once() {
     let port = free_port();
     let _peer = start_worker(port, TOKEN, "b", &[], &[]);
     let tap = tap(port);
-    let placed: Vec<String> = (0..200).map(|i| format!("\"d-{i}\": \"b\"")).collect();
+    let placed: Vec<String> = (0..250).map(|i| format!("\"d-{i}\": \"b\"")).collect();
     let peers = temp.write("peers.json", &peers_text(tap.port, TOKEN, &format!("{{{}}}", placed.join(", "))));
     let out = run(
         &temp,
@@ -4278,6 +4278,14 @@ fn a_peer_without_a_cap_has_every_call_open_at_once() {
         &[],
     );
     assert!(out.status.success(), "the run failed: {}", stderr(&out));
-    assert_eq!(count(&stdout(&out), "\"n\":1"), 200, "two hundred answers: {}", stdout(&out));
+    assert_eq!(count(&stdout(&out), "\"n\":1"), 250, "answers: {}", {
+        let t = std::fs::read_to_string(temp.path("t.json")).unwrap_or_default();
+        t.lines()
+            .filter(|l| l.contains("\"type\":\"error\""))
+            .take(2)
+            .map(|l| l.chars().take(300).collect::<String>())
+            .collect::<Vec<_>>()
+            .join(" | ")
+    });
     assert_eq!((tap.of("calls"), tap.of("call")), (1, 0), "one line for the forward");
 }
