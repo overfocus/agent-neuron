@@ -125,6 +125,11 @@ fn paged(fx: &fixture::Fixture, raw: &Value, dir: &Path) -> Result<Vec<Value>, S
             return Err("never settled".into());
         }
     }
+    // A record let go too early would have been written to.
+    let stats = eng.page_stats();
+    if stats.get("ghostWrites").and_then(Value::as_u64) != Some(0) {
+        return Err(format!("a let-go work record was written to: {}", json::write(&stats)));
+    }
     let events = seen.lock().unwrap().clone();
     Ok(events)
 }
@@ -200,4 +205,76 @@ fn the_page_host_runs_every_fixture_it_can_host_as_the_scripted_host_does() {
     assert!(differ.is_empty(), "{} same, and these differ:\n{}", same, differ.join("\n"));
     assert!(same >= 100, "only {same} fixtures ran on the page host ({refused} refused)");
     eprintln!("{same} fixtures ran the same on the page host; {refused} it refuses");
+}
+
+/// Answers every call of the long run: a worker answers at once with a place
+/// to lay on (the ground draws its way), a side lays on its own place. The
+/// calls are quick enough that nothing queues: every tick's trace finishes.
+struct Busy;
+
+impl Programs for Busy {
+    fn start(&mut self, _: &str, _: usize) -> Value {
+        Value::Obj(Vec::new())
+    }
+    fn call(&mut self, prog: &str, _: &Value, t: i64) -> Value {
+        let after = if prog == "worker" { 5 } else { 2 + t % 3 };
+        json::parse(&format!(
+            r#"{{"after": {after}, "reply": {{"answer": {{"place": "{prog}", "add": 1}}}}}}"#
+        ))
+        .unwrap()
+    }
+}
+
+/// Decision 0033: a page runs until it is closed, so the page host keeps what
+/// its open traces need and lets the rest go. A page that makes twenty thousand
+/// calls holds a few dozen work records at the end, as it did after the first
+/// hundred, and no record it let go is ever named again.
+#[test]
+fn a_page_that_runs_for_ever_holds_only_what_its_open_traces_need() {
+    let text = r#"{
+      "version": "0.14", "name": "long-page",
+      "ground": {"deposit": {"on": "place", "add": "add"}, "evaporate": 0.5, "select": true, "base": 1, "power": 1, "seed": 3},
+      "neurons": [
+        {"id": "clock", "source": true},
+        {"id": "w", "serve": ["worker"], "count": 8},
+        {"id": "left", "run": ["left"]},
+        {"id": "right", "run": ["right"]}
+      ],
+      "links": [
+        {"from": "clock", "to": "w", "group": true},
+        {"from": "w", "to": "left", "group": true},
+        {"from": "w", "to": "right", "group": true}
+      ]
+    }"#;
+    let mut diags = Vec::new();
+    let net = rust_engine::net::check_text(text, None, false, &mut diags);
+    assert!(
+        diags.iter().all(|d| !d.error),
+        "{:?}",
+        diags.iter().map(|d| &d.message).collect::<Vec<_>>()
+    );
+    let net = rust_engine::net::expand(net);
+    let mut eng = Engine::paged(Box::new(Busy), 3_600_000);
+    eng.plant(&net, &Default::default(), None).unwrap();
+    assert!(eng.refusal().is_none() && eng.start_serves_err().is_none());
+    let held = |eng: &Engine, k: &str| eng.page_stats().get(k).and_then(Value::as_u64).unwrap();
+    let mut early = 0;
+    for tick in 0..2500u64 {
+        eng.advance(tick * 50);
+        eng.page_inject(json::parse(&format!(r#"{{"source": "clock", "payload": {{"tick": {tick}}}}}"#)).unwrap())
+            .unwrap();
+        if tick == 100 {
+            early = held(&eng, "held");
+        }
+    }
+    eng.advance(2500 * 50 + 1000);
+    let (made, kept) = (held(&eng, "works"), held(&eng, "held"));
+    assert!(made >= 20_000, "only {made} calls were made");
+    assert!(
+        kept <= early.max(64),
+        "{kept} work records held after {made} calls ({early} after 100 ticks): {}",
+        json::write(&eng.page_stats())
+    );
+    assert_eq!(held(&eng, "ghostWrites"), 0);
+    assert!(held(&eng, "signals") <= 64, "{}", json::write(&eng.page_stats()));
 }

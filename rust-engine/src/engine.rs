@@ -211,11 +211,129 @@ struct Work {
 }
 
 impl Work {
+    /// What a let-go record reads as: done, its trace forgotten, emptied.
+    fn ghost() -> Work {
+        Work {
+            node: usize::MAX,
+            sig: u64::MAX,
+            trace: u64::MAX,
+            kind: WKind::Run,
+            st: WSt::Running,
+            done: true,
+            cut: false,
+            inputs: Vec::new(),
+            re: 0,
+            l0: None,
+            entry: None,
+            stale_marked: false,
+            reported: true,
+            pool: None,
+            reserved: false,
+            committed: true,
+            reserve_at: 0,
+            queued_at: 0,
+            inner_root: None,
+            fail_inner: false,
+            exit_replied: true,
+            effect_started: false,
+            attempt: 1,
+            http: None,
+            desk: None,
+        }
+    }
     fn running(&self) -> bool {
         self.st == WSt::Running && !self.done
     }
     fn open(&self) -> bool {
         !self.done
+    }
+}
+
+/// The work records, named by their place in the list (a late wake-up, a held
+/// list or another record may name one long after it is done). On the page
+/// host (decision 0033), which runs until the page closes, the front of the
+/// list is let go once it is done and its traces forgotten (`drop_front`):
+/// a dropped record reads as what it was by then, done and emptied, and a
+/// write to one changes nothing (`ghost_writes` counts them; tests assert
+/// none). Elsewhere every record stays, as decision 0020 describes.
+struct Works {
+    base: usize,
+    list: std::collections::VecDeque<Work>,
+    ghost: Work,
+    ghost_writes: u64,
+}
+
+impl Works {
+    fn new() -> Works {
+        Works {
+            base: 0,
+            list: std::collections::VecDeque::new(),
+            ghost: Work::ghost(),
+            ghost_writes: 0,
+        }
+    }
+    /// Every record ever made, dropped ones included: the next record's place.
+    fn len(&self) -> usize {
+        self.base + self.list.len()
+    }
+    fn push(&mut self, w: Work) {
+        self.list.push_back(w);
+    }
+    fn get(&self, ix: usize) -> Option<&Work> {
+        if ix < self.base {
+            Some(&self.ghost)
+        } else {
+            self.list.get(ix - self.base)
+        }
+    }
+    /// The records from `from` on, with their places.
+    fn from(&self, from: usize) -> impl Iterator<Item = &Work> {
+        self.list.iter().skip(from.saturating_sub(self.base))
+    }
+    fn iter(&self) -> impl Iterator<Item = &Work> {
+        std::iter::repeat_n(&self.ghost, self.base).chain(self.list.iter())
+    }
+    /// Let the front go up to `upto`, while `keep` says nothing still needs it.
+    fn drop_front(&mut self, upto: usize, keep: impl Fn(&Work) -> bool) {
+        while self.base < upto {
+            match self.list.front() {
+                Some(w) if w.done && !keep(w) => {
+                    self.list.pop_front();
+                    self.base += 1;
+                }
+                _ => break,
+            }
+        }
+        if self.list.capacity() > 64 && self.list.len() * 4 < self.list.capacity() {
+            self.list.shrink_to(self.list.len() * 2);
+        }
+    }
+    /// Records held now, not yet let go.
+    fn held(&self) -> usize {
+        self.list.len()
+    }
+}
+
+impl std::ops::Index<usize> for Works {
+    type Output = Work;
+    fn index(&self, ix: usize) -> &Work {
+        if ix < self.base {
+            &self.ghost
+        } else {
+            &self.list[ix - self.base]
+        }
+    }
+}
+
+impl std::ops::IndexMut<usize> for Works {
+    fn index_mut(&mut self, ix: usize) -> &mut Work {
+        if ix < self.base {
+            self.ghost_writes += 1;
+            self.ghost = Work::ghost();
+            &mut self.ghost
+        } else {
+            &mut self.list[ix - self.base]
+        }
     }
 }
 
@@ -736,7 +854,7 @@ pub struct Engine {
     next_id: u64,
     events: Vec<Value>,
     sigs: HashMap<u64, SigRec>,
-    works: Vec<Work>,
+    works: Works,
     groups: BTreeMap<(usize, u64), Vec<usize>>, // (node, trace) -> held works, arrival order
     /// Gather (SPEC 5.5): the open gathers, by emission (the answer whose
     /// forwards they wait on).
@@ -913,7 +1031,7 @@ impl Engine {
             next_id: 1,
             events: Vec::new(),
             sigs: HashMap::new(),
-            works: Vec::new(),
+            works: Works::new(),
             groups: BTreeMap::new(),
             gathers: HashMap::new(),
             gather_of: HashMap::new(),
@@ -989,7 +1107,7 @@ impl Engine {
     /// held (6.2 rule 6 without its injections, which a page may always make).
     pub fn page_settled(&self) -> bool {
         self.obs_pending == 0
-            && self.works[self.low..].iter().all(|w| w.done)
+            && self.works.from(self.low).all(|w| w.done)
             && self.groups.values().all(|list| list.is_empty())
             && !self.serves.values().any(|s| !s.graces.is_empty())
     }
@@ -1039,7 +1157,26 @@ impl Engine {
         self.inject(src, inp);
         self.place_drain();
         self.gather_drain();
+        // The page keeps no list of what it injected: a run that never ends
+        // would grow it forever (its traces are on the stream).
+        self.injected_roots.clear();
         Ok(())
+    }
+
+    /// What the page host holds now, to show it stays bounded however long the
+    /// page runs: the work records made and still held, the writes to a
+    /// let-go record (none, or the dropping is wrong), and what decision 0020
+    /// keeps for open traces.
+    pub fn page_stats(&self) -> Value {
+        crate::json::Obj::new()
+            .int("works", self.works.len() as i64)
+            .int("held", self.works.held() as i64)
+            .int("ghostWrites", self.works.ghost_writes as i64)
+            .int("signals", self.sigs.len() as i64)
+            .int("traces", self.traces.len() as i64)
+            .int("traceWorks", self.trace_works.len() as i64)
+            .int("pending", self.forget_later.len() as i64)
+            .build()
     }
 
     /// The real host: `run`'s engine. The clock is real time; the inputs are
@@ -1960,7 +2097,7 @@ impl Engine {
         !self.live_inputs
             && self.injections == 0
             && self.obs_pending == 0
-            && self.works[self.low..].iter().all(|w| w.done)
+            && self.works.from(self.low).all(|w| w.done)
             && self.groups.values().all(|list| list.is_empty())
             && !self.serves.values().any(|s| !s.graces.is_empty())
     }
@@ -2754,6 +2891,7 @@ impl Engine {
             self.low += 1;
         }
         if self.forget_later.is_empty() {
+            self.drop_done_works();
             return;
         }
         let waiting = std::mem::take(&mut self.forget_later);
@@ -2763,6 +2901,16 @@ impl Engine {
             } else {
                 self.forget_later.push(trace);
             }
+        }
+        self.drop_done_works();
+    }
+
+    /// The page host (decision 0033) never ends, so the records of forgotten
+    /// traces go: the front of the list that is done and whose trace is gone.
+    fn drop_done_works(&mut self) {
+        if self.programs.is_some() {
+            let traces = &self.trace_works;
+            self.works.drop_front(self.low, |w| traces.contains_key(&w.trace));
         }
     }
 
@@ -3143,7 +3291,7 @@ impl Engine {
         if !self.inner_effects {
             return held;
         }
-        for w in &self.works[self.low..] {
+        for w in self.works.from(self.low) {
             if w.done || w.cut || w.st != WSt::Running || !self.nodes[w.node].effect || self.nodes[w.node].inst == 0 {
                 continue;
             }
@@ -5910,7 +6058,7 @@ impl Engine {
             return;
         }
         let starting = self.is_real() && !self.reporting;
-        let other_open = self.works[self.low..].iter().any(|w| w.open())
+        let other_open = self.works.from(self.low).any(|w| w.open())
             || self.groups.values().any(|l| !l.is_empty())
             || self.injections > 0
             || self.obs_pending > 0

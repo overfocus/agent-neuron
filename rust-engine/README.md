@@ -558,7 +558,10 @@ It runs `source`, `run` and `serve` neurons, counted entries and the ground; it 
 (`npm run engine:page`, after `rustup target add wasm32-unknown-unknown`), with no dependency and no
 bindings, and `web/page.mjs` drives it from a page or Node (`npm run demo:page`). Off unix the library
 leaves out what only processes need. `tests/page.rs` runs every fixture the page host can host on
-both hosts and requires the same events.
+both hosts and requires the same events. Because a page is never over, the page host also lets go of
+the work records of forgotten traces (the `Works` list's front, read as done once let go), so its
+memory holds what the open traces need however long the page runs; `page_stats` (`stats()` in
+`page.mjs`) shows it.
 
 ## A live run — `run --inputs -` (decision 0020, S4a and S4b)
 

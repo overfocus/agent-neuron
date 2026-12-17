@@ -171,3 +171,17 @@ pub extern "C" fn an_now() -> f64 {
 pub extern "C" fn an_next() -> f64 {
     with(|eng| eng.page_next().map(|t| t as f64).unwrap_or(-1.0)).unwrap_or(-1.0)
 }
+
+/// What the engine holds now (`Engine::page_stats`), as JSON in the out buffer;
+/// its length, or 0 when no network is open.
+#[no_mangle]
+pub extern "C" fn an_stats() -> usize {
+    match with(|eng| json::write(&eng.page_stats())) {
+        Some(s) => {
+            let n = s.len();
+            say(s);
+            n
+        }
+        None => 0,
+    }
+}
