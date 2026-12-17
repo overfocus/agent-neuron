@@ -1,0 +1,16 @@
+{
+  "version": 0,
+  "name": "l1-protocol-to-names-an-unlinked-counted-entry",
+  "description": "A to that names a counted entry none of whose copies is an outgoing link is a protocol error (2.11, 3.2).",
+  "neurons": [
+    {"id": "s", "source": true},
+    {"id": "a", "serve": ["neuron-a"]},
+    {"id": "b", "run": ["neuron-b"]},
+    {"id": "d", "run": ["neuron-d"], "count": 2}
+  ],
+  "links": [
+    {"from": "s", "to": "a"},
+    {"from": "a", "to": "b"},
+    {"from": "b", "to": "d", "group": true}
+  ]
+}

@@ -3,6 +3,17 @@
 One section per release (a tag `v0.N.P` on `main`, [decision 0029](docs/decisions/0029-release-identity.md)).
 What each release speaks is in [docs/VERSIONS.md](docs/VERSIONS.md).
 
+## Unreleased
+
+- **A reply's `to` may name a counted entry** (SPEC 2.11 and 3.2; no format minor, it is not a file field):
+  every copy of it the neuron links to, in link order, each once, with any other ids the `to` names. A nest
+  answers `to: ["ants"]` instead of listing every copy; a counted entry none of whose copies is linked is the
+  same `protocol` error as a neuron that is not. 2 fixtures.
+- **`describe_network` gives the file's `ground`** (SPEC 4.5), every default filled in, so a client ages a
+  place's value as the engine does.
+- **A program's output is never lost to a late reader** (issue #100): stream readers take what the pipe holds
+  when the settle ends, and the outcome (or a serve's down) waits for them; its moment is unchanged.
+
 ## v0.16.0 (2026-12-17)
 
 Format minor 0.15 (`share`); peer wire 2. 449 fixtures (18 new under `spec/fixtures/share/`).

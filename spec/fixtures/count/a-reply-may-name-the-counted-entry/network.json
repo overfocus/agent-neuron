@@ -1,0 +1,55 @@
+{
+  "version": 0,
+  "name": "a-reply-may-name-the-counted-entry",
+  "description": "A reply's `to` may name a counted entry: every copy of it the neuron links to, in link order (2.11, 3.2).",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "w",
+      "serve": [
+        "neuron-w"
+      ]
+    },
+    {
+      "id": "x",
+      "run": [
+        "neuron-x"
+      ]
+    },
+    {
+      "id": "d",
+      "run": [
+        "neuron-d"
+      ],
+      "count": 3
+    },
+    {
+      "id": "y",
+      "run": [
+        "neuron-y"
+      ]
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "w"
+    },
+    {
+      "from": "w",
+      "to": "x"
+    },
+    {
+      "from": "w",
+      "to": "d",
+      "group": true
+    },
+    {
+      "from": "w",
+      "to": "y"
+    }
+  ]
+}
