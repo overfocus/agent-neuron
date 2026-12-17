@@ -189,17 +189,43 @@ fn warnings(net: &crate::net::Network, scan: &Scan, file: &str, dir: &Path) -> V
                     })
                     .is_some_and(|exe| !findable(&exe, n.opts.cwd.as_deref(), dir))
                 {
-                    out.push(warn(
-                        scan,
-                        span,
-                        key,
-                        file,
-                        &format!(
-                            "the executable '{}' of '{}' is not findable on PATH",
-                            cmd.first().map(|s| s.as_str()).unwrap_or(""),
-                            n.id
-                        ),
-                    ));
+                    // The entries of one shared process (2.10) are one program:
+                    // said once, at the first, naming the others.
+                    let mates: Vec<&str> = match &n.share {
+                        Some(s) => net
+                            .nodes
+                            .iter()
+                            .enumerate()
+                            .filter(|(_, m)| m.share.as_ref().is_some_and(|t| t.file == s.file))
+                            .map(|(j, m)| (j, m.id.as_str()))
+                            .map(|(j, id)| if j < i { "" } else { id })
+                            .collect(),
+                        None => Vec::new(),
+                    };
+                    let said_before = mates.iter().any(|id| id.is_empty());
+                    if !said_before {
+                        let also: Vec<&str> = mates.iter().copied().filter(|id| *id != n.id).collect();
+                        let tail = if also.is_empty() {
+                            String::new()
+                        } else {
+                            format!(
+                                " (also the program of {})",
+                                also.iter().map(|id| format!("'{}'", id)).collect::<Vec<_>>().join(", ")
+                            )
+                        };
+                        out.push(warn(
+                            scan,
+                            span,
+                            key,
+                            file,
+                            &format!(
+                                "the executable '{}' of '{}' is not findable on PATH{}",
+                                cmd.first().map(|s| s.as_str()).unwrap_or(""),
+                                n.id,
+                                tail
+                            ),
+                        ));
+                    }
                 }
             }
             _ => {}

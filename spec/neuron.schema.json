@@ -127,7 +127,11 @@
           "type": "string"
         },
         "version": {
-          "const": 0
+          "description": "The format version (SPEC 2.10, decision 0029), as the network file's: 0, or \"0.N\" with N at least 6, the minor the neuron file arrived at.",
+          "oneOf": [
+            { "const": 0 },
+            { "type": "string", "pattern": "^0\\.([6-9]|[1-9][0-9]+)$" }
+          ]
         },
         "description": {
           "type": "string"
@@ -171,7 +175,11 @@
           "type": "string"
         },
         "version": {
-          "const": 0
+          "description": "The format version (SPEC 2.10, decision 0029), as the network file's: 0, or \"0.N\" with N at least 6, the minor the neuron file arrived at.",
+          "oneOf": [
+            { "const": 0 },
+            { "type": "string", "pattern": "^0\\.([6-9]|[1-9][0-9]+)$" }
+          ]
         },
         "description": {
           "type": "string"

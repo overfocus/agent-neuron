@@ -5,7 +5,7 @@ What each release speaks is in [docs/VERSIONS.md](docs/VERSIONS.md).
 
 ## Unreleased
 
-Format minor 0.15. 444 fixtures (13 new under `spec/fixtures/share/`).
+Format minor 0.15. 449 fixtures (18 new under `spec/fixtures/share/`).
 
 - **Share** (decision 0030 step 3, SPEC 2.10 and 3.2, format minor 0.15): a `serve` neuron's file may say
   `"share": true`. Every entry of one network that names that file, and every copy of a counted entry that

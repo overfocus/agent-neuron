@@ -1,0 +1,32 @@
+{
+  "version": 0,
+  "description": "A composed file with two entries of one shared file.",
+  "neurons": [
+    {
+      "id": "e",
+      "neuron": "w.neuron.json"
+    },
+    {
+      "id": "f",
+      "neuron": "w.neuron.json"
+    },
+    {
+      "id": "x",
+      "run": [
+        "neuron-x"
+      ]
+    }
+  ],
+  "links": [
+    {
+      "from": "e",
+      "to": "f"
+    },
+    {
+      "from": "f",
+      "to": "x"
+    }
+  ],
+  "entry": "e",
+  "exit": "x"
+}

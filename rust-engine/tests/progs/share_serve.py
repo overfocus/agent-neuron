@@ -22,5 +22,5 @@ for line in sys.stdin:
     elif msg["type"] == "signal":
         who = msg.get("as")
         state[who] = state.get(who, 0) + 1
-        answer = {"pid": os.getpid(), "as": who, "args": msg.get("args"), "calls": state[who]}
+        answer = {"pid": os.getpid(), "as": who, "args": msg.get("args"), "calls": state[who], "argv": sys.argv[1:]}
         print(json.dumps({"type": "answer", "re": msg["re"], "payload": answer}), flush=True)

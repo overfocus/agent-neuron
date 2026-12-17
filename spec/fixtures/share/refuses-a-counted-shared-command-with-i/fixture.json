@@ -1,0 +1,13 @@
+{
+  "fixture": 0,
+  "description": "share: the copies of a counted entry on a shared file are one process, so the file's command may not have `{i}`, which would make it many (2.10, 2.11).",
+  "refuses": true,
+  "inputs": [
+    {
+      "at": 0,
+      "source": "s",
+      "payload": 1
+    }
+  ],
+  "expect": []
+}

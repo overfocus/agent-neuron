@@ -1,0 +1,33 @@
+{
+  "version": 0,
+  "name": "cancelling-one-entrys-call-leaves-the-others-alone",
+  "description": "share: a call cut as stale is cancelled alone (3.2): a newer input for the same key cuts `a`'s running call, and the call of `b`, on the same process, runs on.",
+  "neurons": [
+    {
+      "id": "s1",
+      "source": true
+    },
+    {
+      "id": "s2",
+      "source": true
+    },
+    {
+      "id": "a",
+      "neuron": "w.neuron.json"
+    },
+    {
+      "id": "b",
+      "neuron": "w.neuron.json"
+    }
+  ],
+  "links": [
+    {
+      "from": "s1",
+      "to": "a"
+    },
+    {
+      "from": "s2",
+      "to": "b"
+    }
+  ]
+}

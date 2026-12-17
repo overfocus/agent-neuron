@@ -689,7 +689,7 @@ network that names the file is one process.
   a `server`, is untouched. A signal line adds `as` and `args` for a node with `INode.share`.
 - **The scripted host** reads the process's script under the first entry; a call entry's `as` and `args`
   (CONFORMANCE 5.1) match on the line.
-- Covered by `spec/fixtures/share/` (13), two tests in `tests/check.rs`, one in `tests/peers.rs` (placed
+- Covered by `spec/fixtures/share/` (18), three tests in `tests/check.rs`, one in `tests/peers.rs` (placed
   apart), two in `tests/real.rs` (a real program counting its `hello`s and seeing one pid, also for the
   copies of a counted entry). Not built: the peer wire's multicast (0030 step 4).
 

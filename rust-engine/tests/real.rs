@@ -2191,6 +2191,11 @@ fn share_runs_the_entries_of_one_file_in_one_process() {
     // A state for each entry: each one's second call is its second.
     assert_eq!(count(&said, "\"as\":\"a\",\"args\":[\"--for\",\"a\"],\"calls\":2"), 1, "{said}");
     assert_eq!(count(&said, "\"as\":\"b\",\"args\":null,\"calls\":2"), 1, "{said}");
+    // The entry's args are on its lines and in no command: the one process was
+    // started with the file's command alone (the log path).
+    let argv = format!("\"argv\":[\"{}\"]", log.to_string_lossy());
+    assert_eq!(count(&said, &argv), 4, "{said}");
+    assert!(!has(&said, "--for\",\"a\"]}"), "{said}");
     // One process: a single pid in all four answers, and one `hello`.
     let pids: std::collections::BTreeSet<&str> = said
         .split("\"pid\":")

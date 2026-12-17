@@ -1300,6 +1300,10 @@ fn neuron_of_file(
                 push(span, scan, "neuron", &format!("the neuron file '{}': {}", rel, why), out);
             }
             for k in of.keys() {
+                // A `share` that is wrong in kind or value is said once, for that.
+                if k == "share" && !shared {
+                    continue;
+                }
                 if let Some(why) = declared.refuses(k, crate::format::neuron_file_member(k)) {
                     push(span, scan, "neuron", &format!("the neuron file '{}': {}", rel, why), out);
                 }

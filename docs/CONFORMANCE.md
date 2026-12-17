@@ -169,7 +169,8 @@ Both are optional. `starts` is for `serve` neurons only.
 process, so there is one script for them: the first of the entries' (in the order of the network
 file, a counted entry's copies in copy order), whose id is the `neuron` of the one `hello`. Its `starts` are
 the one process's starts, and its `calls` are the calls of all the entries, told apart by `as` and
-`args` (5.1). A script under any other of the entries is never read.
+`args` (5.1). A script under any other of the entries is never read. Inside a composed instance the
+script's key is the qualified path of the first entry (`c1/p`, 5), while `as` is the entry's bare id (`p`).
 
 ### 5.1 Calls
 

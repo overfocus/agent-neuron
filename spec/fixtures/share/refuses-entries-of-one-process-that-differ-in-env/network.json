@@ -1,0 +1,32 @@
+{
+  "version": 0,
+  "name": "refuses-entries-of-one-process-that-differ-in-env",
+  "description": "share: entries of one shared process agree on `env`, which is the one process's environment (2.10): `check` refuses the entry that differs and names the first.",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "a",
+      "neuron": "w.neuron.json",
+      "env": [
+        "A"
+      ]
+    },
+    {
+      "id": "b",
+      "neuron": "w.neuron.json"
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "a"
+    },
+    {
+      "from": "s",
+      "to": "b"
+    }
+  ]
+}

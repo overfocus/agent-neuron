@@ -1176,6 +1176,9 @@ fn check_takes_share_and_refuses_each_misuse_on_its_own_rule() {
         "share/two-entries-are-one-process-each-with-its-own-as",
         "share/args-ride-on-each-entrys-lines",
         "share/a-counted-entry-on-a-shared-file",
+        "share/a-replys-to-is-checked-against-the-entry-the-call-was-for",
+        "share/cancelling-one-entrys-call-leaves-the-others-alone",
+        "share/two-instances-of-one-composed-file-are-two-processes",
         "share/without-share-each-entry-is-its-own-process",
     ] {
         let path = fixture_network(fixture);
@@ -1205,6 +1208,14 @@ fn check_takes_share_and_refuses_each_misuse_on_its_own_rule() {
             "neurons[2] (b): shares one process with 'a', and the two differ in timeout",
         ),
         (
+            "share/refuses-entries-of-one-process-that-differ-in-env",
+            "and the two differ in env",
+        ),
+        (
+            "share/refuses-a-counted-shared-command-with-i",
+            "a {i} in the file's command would make them many",
+        ),
+        (
             "share/refuses-entries-of-one-process-that-differ-in-may",
             "neurons[2] (b): shares one process with 'a', and the two differ in may",
         ),
@@ -1214,6 +1225,52 @@ fn check_takes_share_and_refuses_each_misuse_on_its_own_rule() {
         assert_eq!(errs.len(), 1, "{}: {}", fixture, errs.join("\n"));
         assert!(errs[0].contains(want), "{}: {}", fixture, errs[0]);
     }
+}
+
+/// A `share` that is wrong in kind or value is one error, not that and the
+/// version's too; a right one in a file of 0.14 is the version's alone. The
+/// PATH warning of a shared process is said once, naming the other entries.
+#[test]
+fn check_says_a_share_refusal_once_and_a_shared_warning_once() {
+    let dir = std::env::temp_dir().join(format!("share-once-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let errs_of = |file: &str| {
+        std::fs::write(dir.join("w.neuron.json"), file).unwrap();
+        std::fs::write(
+            dir.join("network.json"),
+            r#"{"version": 0, "name": "n", "description": "d", "neurons": [{"id": "s", "source": true}, {"id": "a", "neuron": "w.neuron.json"}, {"id": "b", "neuron": "w.neuron.json"}], "links": []}"#,
+        )
+        .unwrap();
+        check::tree(dir.join("network.json").to_string_lossy().as_ref())
+    };
+    let diags = errs_of(r#"{"version": "0.14", "run": ["neuron-w"], "share": true}"#);
+    let errs = err_lines(&diags);
+    assert_eq!(errs.len(), 2, "one for each entry that names the file: {errs:?}");
+    assert!(
+        errs.iter().all(|e| e.contains("kind is run") && !e.contains("needs version")),
+        "{errs:?}"
+    );
+    let errs = err_lines(&errs_of(r#"{"version": "0.14", "serve": ["neuron-w"], "share": false}"#));
+    assert_eq!(errs.len(), 2, "{errs:?}");
+    assert!(
+        errs.iter()
+            .all(|e| e.contains("share must be true") && !e.contains("needs version")),
+        "{errs:?}"
+    );
+    let diags = errs_of(r#"{"version": "0.14", "serve": ["neuron-w"], "share": true}"#);
+    let errs = err_lines(&diags);
+    assert_eq!(errs.len(), 2, "{errs:?}");
+    assert!(errs.iter().all(|e| e.contains("share needs version \"0.15\"")), "{errs:?}");
+    let diags = errs_of(r#"{"version": "0.15", "serve": ["neuron-w"], "share": true}"#);
+    assert!(err_lines(&diags).is_empty());
+    let warns = warn_lines(&diags);
+    assert_eq!(warns.len(), 1, "{warns:?}");
+    assert!(
+        warns[0].contains("of 'a' is not findable on PATH (also the program of 'b')"),
+        "{}",
+        warns[0]
+    );
+    std::fs::remove_dir_all(&dir).ok();
 }
 
 /// Entries that disagree in `env`, and copies whose shared command has `{i}`,

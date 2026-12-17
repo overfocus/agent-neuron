@@ -498,7 +498,7 @@ that is also a copy's, a composed file's `entry` or `exit` or the ground's `depo
 counted entries declaring more than 100000 neurons in one file (2.11) (errors); each refusal of `count` or `group` is
 said once: a refused one still marks its entry counted, or its link a group link, to the rules after it; a settings file of a neuron that lists `env` names that cannot be read, or with a line that is not
 `NAME=value` (2.4) (error, naming the file, and the line or the reason, never the text); `args` on an entry whose file is an `http` or `human` neuron (error; on a neuron written
-inline `args` is an unknown field, and a string of it that is not a literal is a schema violation, 2); `share` that is not `true`, one in a neuron's file that is not a `serve` neuron, one in a file that names a minor below 0.15, one on an entry or on a neuron written inline (2.10) (errors); entries of one shared process (2.10) that differ in `timeout`, `env` or `may`, and a counted entry on a shared file whose command has `{i}` (2.10, 2.11) (errors, one for each entry that differs from the first entry of its file, naming both). That they are placed on the same peer is the peers file's, and the engine refuses a run that places them apart before anything starts.
+inline `args` is an unknown field, and a string of it that is not a literal is a schema violation, 2); `share` that is not `true`, one in a neuron's file that is not a `serve` neuron, one in a file that names a minor below 0.15, one on an entry or on a neuron written inline (2.10) (errors); entries of one shared process (2.10) that differ in `timeout`, `env` or `may`, and a counted entry on a shared file whose command has `{i}` (2.10, 2.11) (errors: one for each entry that differs from the first entry that names the file, each naming that first entry and itself). That they are placed on the same peer is the peers file's, and the engine refuses a run that places them apart before anything starts.
 
 ### 2.8 Field budget (informative)
 
@@ -667,7 +667,9 @@ events and its place in the trace. What the program is told changes in two ways 
   entry has `args`, `"args"`, the entry's `args` as written (with `{i}` replaced for a copy). The entry's
   `args` are **not** added to the command: the one command is the file's own. The program keeps its
   state for each `as`.
-- `maxInflight` in the program's `ready` counts the calls of all the entries together, and what ends the
+- `maxInflight` in the program's `ready` counts the calls of all the entries together: a `serve` neuron
+  has no `maxInflight` of its own (2.4), its limit is only what its `ready` says, so a shared process has
+  one limit for all its entries. What ends the
   process (a crash, a hang, an unanswered `ping`, an over-long line) fails every open call of every
   entry, each as its own `error` event with the usual code (3.2, 6.1). The `hello`'s `neuron` is the id of
   the first of the entries, and the notes about the process itself (`restart`, `term`, `kill`, `junk`)
@@ -777,7 +779,8 @@ there is one `hello`, one `ready` and one `maxInflight`, which counts the calls 
 `signal` says which entry it is for in `as`, and the entry's `args` in `args`; the program keeps a state
 for each `as`. A reply is routed by `re` as always, and its `to` names links of the entry the call was
 for. What ends the process fails every open call of every entry sharing it (the first entry's id is in
-the `hello`).
+the `hello`). Junk (below) with exactly one call running counts the whole process's calls, so it can fail
+the call of one entry while the note names the first.
 
 **`re`** is a counter the engine keeps per process (1, 2, ...), not the signal
 id: ids never reach programs. At most `maxInflight` calls are running at once;
@@ -1392,7 +1395,7 @@ that names a neuron's file, and each refusal), and `count` (`count/`: an entry a
 each way with gather, `count` on an entry that names a neuron's file, a reply naming one copy, and the refusals a
 network file can show alone; `exit` naming a counted entry, which needs a composed file, is the engine's own test),
 and `share` (`share/`: two entries that are one process and each see their own `as`, `args` on each entry's lines,
-`maxInflight` across the entries, a crash that fails the open calls of both, a counted entry on a shared file, a
+`maxInflight` across the entries, a crash that fails the open calls of both, a reply `to` read against the entry the call was for, one entry cancelled alone, two instances of a composed file, a counted entry on a shared file, a
 file without `share` as before, and each refusal a network file can show; entries placed apart need a peers file,
 which is the engine's own test).
 
