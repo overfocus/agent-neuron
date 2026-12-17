@@ -3,9 +3,9 @@
 One section per release (a tag `v0.N.P` on `main`, [decision 0029](docs/decisions/0029-release-identity.md)).
 What each release speaks is in [docs/VERSIONS.md](docs/VERSIONS.md).
 
-## Unreleased
+## v0.16.0 (2026-12-17)
 
-Format minor 0.15. 449 fixtures (18 new under `spec/fixtures/share/`).
+Format minor 0.15 (`share`); peer wire 2. 449 fixtures (18 new under `spec/fixtures/share/`).
 
 - **Share** (decision 0030 step 3, SPEC 2.10 and 3.2, format minor 0.15): a `serve` neuron's file may say
   `"share": true`. Every entry of one network that names that file, and every copy of a counted entry that
