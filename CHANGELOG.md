@@ -16,6 +16,14 @@ Format minor 0.15. 449 fixtures (18 new under `spec/fixtures/share/`).
   Entries sharing a process must agree on `timeout`, `env` and `may` (`check` refuses the one that
   differs) and be placed together (the engine refuses a run that places them apart). Without `share`
   nothing changes. Fixtures may say `as` and `args` on a scripted call (CONFORMANCE 5.1).
+- **Copies across peers** (decision 0032; no format minor, no fixture): the peers file's `placement` takes a
+  counted entry's id (`"d": "b"`, all its copies) and a range of copies (`"d-0..d-249": "b"`, inclusive), as well
+  as one copy or a node path. The most specific key wins (copy, range, entry); two ranges that share a copy, a
+  reversed range, one that spans two entries, one out of the count and one over an entry that is not counted
+  are refused with a message that says which. A shared `serve` file's entries placed apart are now one process
+  for each place (each peer, and this machine if any are here), each carrying only its place's entries, with its
+  own `maxInflight`, restart and crash; the refusal is gone. A thousand copies over four peers are four keys
+  and four connections.
 - **The peer wire carries many calls** (decision 0030 step 4, wire version 2; no format minor, no fixture): the
   driver offers `v` 2 and holds one connection to a peer for all its calls, answered in any order, `cancel` by
   id, never more open than the worker's `maxInflight` (its `--at-once`; a worker without it states none and the driver sends everything). A forward to many neurons on

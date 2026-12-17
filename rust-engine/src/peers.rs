@@ -75,6 +75,24 @@ pub struct Peer {
     pub token: String,
 }
 
+/// One range key of the placement: copies `from` to `to` of the counted entry
+/// at path `stem`, on peer `peer`.
+pub struct PlaceRange {
+    pub stem: String,
+    pub from: u64,
+    pub to: u64,
+    pub peer: usize,
+}
+
+/// `d-12` as (`d`, 12): a copy's path as its entry's path and number.
+fn split_copy(path: &str) -> Option<(&str, u64)> {
+    let (stem, n) = path.rsplit_once('-')?;
+    if n.is_empty() || !n.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    Some((stem, n.parse().ok()?))
+}
+
 /// The peers file, loaded: the machines, who runs which neuron, and this run's
 /// own name on the wire. `live` is the driver side's table of calls in flight,
 /// by the engine's level 0 index, so a cut can reach them.
@@ -82,8 +100,11 @@ pub struct Peers {
     /// This run's own name on the wire (`self` in the file, default `driver`).
     pub local: String,
     pub list: Vec<Peer>,
-    /// Neuron id -> index into `list`.
+    /// Node path (or counted entry's path) -> index into `list`.
     pub placement: HashMap<String, usize>,
+    /// Range keys (`d-0..d-249`, inclusive): the counted entry's path, the
+    /// first and last copy, and the peer.
+    pub ranges: Vec<PlaceRange>,
     live: HashMap<usize, Call>,
     /// The run's hosted serves, by the engine's (node, process generation):
     /// one connection per generation (decision 0013, P1). Nothing of the
@@ -433,6 +454,18 @@ impl Hosted {
 }
 
 impl Peers {
+    /// Where the node at `path` runs, `None` for here. The most specific key
+    /// wins: the copy's own, then the range holding it, then its entry's
+    /// (`copy`: the node is a copy of a counted entry, 2.11).
+    pub fn place(&self, path: &str, copy: bool) -> Option<usize> {
+        if let Some(&p) = self.placement.get(path) {
+            return Some(p);
+        }
+        let (stem, i) = split_copy(path).filter(|_| copy)?;
+        let ranged = self.ranges.iter().find(|r| r.stem == stem && (r.from..=r.to).contains(&i));
+        ranged.map(|r| r.peer).or_else(|| self.placement.get(stem).copied())
+    }
+
     /// Load and validate a peers file: `{version: 0, self?, peers: [{name,
     /// address, token}], placement: {neuron id: peer name}}`, closed. Errors
     /// name the file, as `run` reports them.
@@ -506,6 +539,7 @@ impl Peers {
             });
         }
         let mut placement: HashMap<String, usize> = HashMap::new();
+        let mut ranges: Vec<PlaceRange> = Vec::new();
         let Some(table) = v.get("placement") else {
             return Err(bad("has no `placement`".into()));
         };
@@ -519,12 +553,45 @@ impl Peers {
             let Some(idx) = peers.iter().position(|p| p.name == who) else {
                 return Err(bad(format!("placement.'{}' names '{}', which is not a peer", node, who)));
             };
-            placement.insert(node.to_string(), idx);
+            let Some((a, b)) = node.split_once("..") else {
+                placement.insert(node.to_string(), idx);
+                continue;
+            };
+            // A range key `<entry>-<i>..<entry>-<j>` (inclusive, both ends
+            // copies of one entry); its entry is checked at the plant.
+            let ends = split_copy(a).zip(split_copy(b));
+            let Some(((stem, from), (stem_b, to))) = ends else {
+                return Err(bad(format!(
+                    "placement.'{}' is not a range of copies (`<entry>-<i>..<entry>-<j>`)",
+                    node
+                )));
+            };
+            if stem != stem_b {
+                return Err(bad(format!("placement.'{}' spans two entries, '{}' and '{}'", node, stem, stem_b)));
+            }
+            if from > to {
+                return Err(bad(format!("placement.'{}' is reversed (copy {} comes after {})", node, from, to)));
+            }
+            // Ranges that meet are ambiguous, and refused; a copy key or the
+            // entry's key beside a range is not (the most specific wins).
+            if let Some(r) = ranges.iter().find(|r| r.stem == stem && from <= r.to && r.from <= to) {
+                return Err(bad(format!(
+                    "placement.'{}' overlaps the range '{}-{}..{}-{}'",
+                    node, stem, r.from, stem, r.to
+                )));
+            }
+            ranges.push(PlaceRange {
+                stem: stem.to_string(),
+                from,
+                to,
+                peer: idx,
+            });
         }
         Ok(Peers {
             local,
             list: peers,
             placement,
+            ranges,
             live: HashMap::new(),
             serves: HashMap::new(),
             links: HashMap::new(),

@@ -96,8 +96,8 @@ so the mesh sidecar carries one stream per pair of machines whatever the swarm's
   ride on its signal lines in `args`, with `{i}` replaced for a copy. (2) `as` is the entry's id, a copy's
   own id; the `hello`'s `neuron` and the notes about the process (`restart`, `term`, `kill`, `junk`) name the
   first entry. (3) Entries must agree on `timeout`, `env` (as a set) and `may`, as laid over the file; `check`
-  refuses the entry that differs from the first, naming both. Entries must also be placed together, which
-  only the engine sees (the peers file is not `check`'s): it refuses the run when it plants the network.
+  refuses the entry that differs from the first, naming both. Entries had to be placed together (a refusal at the plant);
+  decision 0032 replaced that with one process for each place.
   The rest an entry may narrow (`retry`) or sets for itself (`threshold`, `within`, `gather`, `cost`,
   `maxHops`) is per call, so entries may differ. (4) A counted entry's file command with `{i}` is refused:
   the copies would be many processes. (5) Sharing is within one instance of a network: two instances of one
