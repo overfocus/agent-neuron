@@ -28,9 +28,10 @@
 // time, and the wire is for a network the deployer already trusts (docs/P2P.md,
 // security posture; a MAC per line is P1). A peer executes exactly what its
 // driver's call names — that is what being a worker means — so the token gates
-// a trusted network, not untrusted code. Cancellation is the socket's shutdown,
-// as the http client's is; a peer that stops answering fails its call at the
-// call's timeout, never retried.
+// a trusted network, not untrusted code. Cancellation is a `cancel` message
+// naming the call (version 2, on the shared connection) or the socket's shutdown
+// (version 1, as the http client's is); a peer that stops answering fails its
+// call at the call's timeout, never retried.
 use crate::engine::{Engine, GraphOut, HostedCall, HostedReq};
 use crate::host::{self, L0Out};
 use crate::json::{self, Obj, Value};
@@ -60,11 +61,8 @@ const CANCEL_WRITE_MS: u64 = 500;
 /// the call, and a worker that kept a program alive past it would leave work
 /// nobody can report. P1's `cancel` makes this backstop rarely reached.
 const BACKSTOP_MS: u64 = 5_000;
-/// The calls a worker states it takes at once (its hello's `maxInflight`) when
-/// it was not given `--at-once`: a worker runs one thread per call, and this is
-/// a burst of more starves the settle of level 0 (100 ms, decision 0001), and the rest wait at the driver.
-const DEFAULT_MAX_INFLIGHT: u64 = 64;
-/// The most targets one `calls` line carries.
+/// The most targets one `calls` (or `signals`) line carries; a forward to more
+/// neurons on one peer crosses as several lines.
 const MULTICAST_MAX: usize = 1024;
 
 /// One peer: a name the peers file uses, where it listens, and the run's shared
@@ -605,8 +603,11 @@ impl Peers {
     /// The kill grace's end: the socket is gone and the entry dropped. `true`
     /// when the call had not reported, so a `kill` note is owed (6.3).
     pub fn abort(&mut self, l0: usize) -> bool {
-        self.flush();
         let Some(call) = self.live.remove(&l0) else { return false };
+        // Still held here: it was never sent, and is not.
+        if let Some(held) = self.pending.get_mut(&call.peer) {
+            held.retain(|c| c.l0 != l0);
+        }
         call.cancelled.store(true, Ordering::SeqCst);
         if let Some(link) = self.links.get(&call.peer) {
             let _ = link.send(LinkMsg::Abort(l0));
@@ -630,6 +631,7 @@ impl Peers {
     /// not); every hosted serve's connection dies with it, and the peer
     /// stops the process stdin-first (3.2).
     pub fn abort_all(&mut self) {
+        self.pending.clear();
         let all: Vec<usize> = self.live.keys().copied().collect();
         for l0 in all {
             self.abort(l0);
@@ -1025,13 +1027,19 @@ fn spawn_link(p: Peer, local: String) -> Sender<LinkMsg> {
 
 impl Link {
     fn run(&mut self, rx: Receiver<LinkMsg>) {
-        while let Ok(msg) = rx.recv() {
-            match msg {
-                LinkMsg::Calls(calls) => self.waiting.extend(calls),
-                LinkMsg::Cancel { l0, sock } => self.cancel(l0, sock),
-                LinkMsg::Abort(l0) => self.forget(l0),
-                LinkMsg::Wire(gen, got) => self.heard(gen, got),
-                LinkMsg::End => break,
+        // Everything that is already in is taken before anything is sent, so
+        // the places several answers free go to one line, not one each.
+        'run: while let Ok(first) = rx.recv() {
+            let mut msg = Some(first);
+            while let Some(m) = msg {
+                match m {
+                    LinkMsg::Calls(calls) => self.waiting.extend(calls),
+                    LinkMsg::Cancel { l0, sock } => self.cancel(l0, sock),
+                    LinkMsg::Abort(l0) => self.forget(l0),
+                    LinkMsg::Wire(gen, got) => self.heard(gen, got),
+                    LinkMsg::End => break 'run,
+                }
+                msg = rx.try_recv().ok();
             }
             self.pump();
         }
@@ -1093,7 +1101,12 @@ impl Link {
         match open_conn(&self.p, &self.local, 2, CONNECT_MS, true, |_| true) {
             Ok(o) => {
                 if o.reply.get("v").and_then(Value::as_u64) == Some(2) {
-                    let max = o.reply.get("maxInflight").and_then(Value::as_u64).unwrap_or(1).max(1) as usize;
+                    // A worker with no cap states none: nothing waits at the driver.
+                    let max = o
+                        .reply
+                        .get("maxInflight")
+                        .and_then(Value::as_u64)
+                        .map_or(usize::MAX, |m| m.max(1) as usize);
                     let mode = o.reply.get("mode").and_then(Value::as_str).unwrap_or("program").to_string();
                     let Ok(stream) = o.stream.try_clone() else {
                         self.fail_waiting("cannot use the connection".into());
@@ -1700,7 +1713,7 @@ pub fn main(args: &[String]) {
                 let token = token.clone();
                 let name = name.clone();
                 let graph = graph.clone();
-                let max = at_once.unwrap_or(DEFAULT_MAX_INFLIGHT);
+                let max = at_once;
                 host::spawn_thread("peer-conn", move || {
                     if mode == "serve" {
                         serve_host_conn(s, &token, &name);
@@ -1774,9 +1787,9 @@ fn handshake(stream: TcpStream, token: &str, name: &str, mode: &str, max: Option
 /// One connection: the handshake, then calls until the driver closes it. A
 /// version 1 driver's connection has one call at a time; a version 2 driver's
 /// has as many as `max` (`serve_mux`).
-fn serve(stream: TcpStream, token: &str, name: &str, graph: Option<Hosted>, max: u64) {
+fn serve(stream: TcpStream, token: &str, name: &str, graph: Option<Hosted>, max: Option<u64>) {
     let mode = if graph.is_some() { "graph" } else { "program" };
-    let Some((reader, mut writer, v)) = handshake(stream, token, name, mode, Some(max)) else {
+    let Some((reader, mut writer, v)) = handshake(stream, token, name, mode, max) else {
         return;
     };
     if v == 2 {
@@ -1904,6 +1917,9 @@ fn serve_mux(mut reader: BufReader<TcpStream>, writer: TcpStream, name: &str, gr
     let writer = Arc::new(Mutex::new(writer));
     let cancels = Arc::new(Mutex::new(HashSet::new()));
     let dead = Arc::new(AtomicBool::new(false));
+    // The ids of calls taken and not finished: a cancel of any other id is for
+    // a call that is over, and is not kept.
+    let open = Arc::new(Mutex::new(HashSet::<i64>::new()));
     let nudge = |graph: &Option<Hosted>| {
         if let Some(g) = graph {
             g.nudge();
@@ -1911,12 +1927,19 @@ fn serve_mux(mut reader: BufReader<TcpStream>, writer: TcpStream, name: &str, gr
     };
     let run = |call: Value| {
         let (writer, cancels, dead, graph, name) = (writer.clone(), cancels.clone(), dead.clone(), graph.clone(), name.to_string());
+        let id = wire_call_id(&call);
+        if let Ok(mut ids) = open.lock() {
+            ids.insert(id);
+        }
+        let open = open.clone();
         host::spawn_thread("peer-call-run", move || {
-            let id = wire_call_id(&call);
             let done = match &graph {
                 Some(hosted) => execute_graph(hosted, &call, &name, &cancels, &dead),
                 None => execute_program(&call, &name, &cancels, &dead),
             };
+            if let Ok(mut ids) = open.lock() {
+                ids.remove(&id);
+            }
             if let Ok(mut ids) = cancels.lock() {
                 ids.remove(&id);
             }
@@ -1940,10 +1963,21 @@ fn serve_mux(mut reader: BufReader<TcpStream>, writer: TcpStream, name: &str, gr
                 }
             }
             Some("cancel") => {
-                if let Ok(mut ids) = cancels.lock() {
-                    ids.insert(wire_call_id(&msg));
+                let id = wire_call_id(&msg);
+                // The check and the insert share the open set's lock, so a call
+                // that finishes between them cannot leave its id behind.
+                let kept = open.lock().is_ok_and(|o| {
+                    let live = o.contains(&id);
+                    if live {
+                        if let Ok(mut ids) = cancels.lock() {
+                            ids.insert(id);
+                        }
+                    }
+                    live
+                });
+                if kept {
+                    nudge(&graph);
                 }
-                nudge(&graph);
             }
             Some("inject") if graph.is_some() => {
                 let fields = match msg {

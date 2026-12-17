@@ -130,13 +130,13 @@ so the mesh sidecar carries one stream per pair of machines whatever the swarm's
   before the engine waits, and before a cancel or an abort, so the calls of one forward leave together and a
   cancel never overtakes its call). Calls past `maxInflight` wait in the link in arrival order; a cut call
   waiting there never ran (the worker's own answer for a call cut before it ran), and its timeout runs while it
-  waits, as at a worker's `--at-once` gate today. (3) A worker's `maxInflight` is `--at-once`, else 64. It was 1,024 at first: 1,000 programs started at once on a loaded machine sometimes read as `quiet` (the 100 ms settle of decision 0001 ran out before a starved reader thread had read the output; 1 to 5 of 1,000, never with the old one-connection-a-call driver, which staggered them). 64 at once and the rest waiting at the driver lost none in 12 loaded runs; the settle is left as it is. (4) A
+  waits, as at a worker's `--at-once` gate today. (3) A worker states `maxInflight` only with `--at-once N` (then N); without it the hello states none and the driver sends everything, as before step 4. (A default of 64 was tried and dropped: a call waiting in the driver's queue spends its timeout, so 200 slow neurons timed out that main answered. 1,000 programs started at once on a loaded machine can read as `quiet` through the 100 ms settle of decision 0001; that is issue #100 and the settle is left alone.) (4) A
   dead connection fails its open calls (`exit 127`, `unknown` for an effect that began) and the next call
   reconnects; calls still waiting go on the new connection. (5) The kill grace's abort of a call forgets it on
   the driver; it does not close the shared connection (that would fail the others), so a worker that never
-  answered a cancel keeps the program until its own backstop (timeout plus 5 s). (6) **Multicast** is grouping
+  answered a cancel keeps the program until its own backstop (timeout plus 5 s); the driver's count of open calls then undercounts that program, which matters only under `--at-once`, where the worker's own gate holds. (6) **Multicast** is grouping
   at the flush: consecutive calls to one peer with the same `input` cross as one `calls` line (up to 1,024
-  targets); a forward to run neurons that take the same payload is the case. For a shared serve on a peer
+  targets per line, so 1,000 neurons are one line and 2,500 are three). With a stated `maxInflight` the link sends when places are free and takes every message already in first, so the places several answers free together go out as one line; the bound is the places free at that moment, not the whole forward, and a lone freed place sends a lone `call`; a forward to run neurons that take the same payload is the case. For a shared serve on a peer
   (version 2 on the serve connection too) the signals of one forward that share their fields cross as one
   `signals` line, as many as the process's `maxInflight` lets out at once; the worker writes each program its
   own ordinary signal line. Each delivery is its own call, id, outcome and trace events. (7) A shared serve was

@@ -46,9 +46,11 @@ fn version_contract_names_the_contract_the_binary_embeds() {
     assert_eq!(s("engine").as_deref(), Some("neuron-engine"));
     assert_eq!(s("version").as_deref(), Some(env!("CARGO_PKG_VERSION")));
     assert_eq!(s("format"), Some(format!("0.{}", rust_engine::format::HIGHEST)));
-    for k in ["trace", "level1", "wire"] {
+    for k in ["trace", "level1"] {
         assert_eq!(v.get(k).and_then(|x| x.as_i64()), Some(1), "{k}");
     }
+    // The highest wire version the engine speaks; it still drives and serves 1.
+    assert_eq!(v.get("wire").and_then(|x| x.as_i64()), Some(2), "wire");
     assert_eq!(s("contract"), Some(rust_engine::contract::digest()));
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
     let files = v.get("files").expect("files");

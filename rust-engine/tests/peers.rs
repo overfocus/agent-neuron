@@ -3640,6 +3640,18 @@ impl Tap {
     }
 }
 
+impl Tap {
+    /// The targets the driver's `call` and `calls` lines named, in all.
+    fn targets(&self) -> usize {
+        let lines = self.lines.lock().expect("lines");
+        lines
+            .iter()
+            .filter(|l| l.contains("\"type\":\"call")) // call, calls
+            .map(|l| l.matches("\"node\":").count())
+            .sum()
+    }
+}
+
 /// A forwarder in front of a worker that counts connections and keeps the
 /// driver's lines.
 fn tap(to: u16) -> Tap {
@@ -3665,8 +3677,7 @@ fn tap(to: u16) -> Tap {
                     if out.write_all(text.as_bytes()).is_err() {
                         break;
                     }
-                    let kept: String = text.chars().take(300).collect();
-                    l3.lock().expect("lines").push(kept);
+                    l3.lock().expect("lines").push(text.clone());
                     text.clear();
                 }
                 let _ = out.shutdown(std::net::Shutdown::Both);
@@ -4127,7 +4138,9 @@ fn a_forward_to_many_neurons_on_a_peer_crosses_once() {
     }
 }
 
-/// A thousand counted neurons placed on one peer use one connection.
+/// A thousand counted neurons placed on one peer use one connection. (Each
+/// lingers 0.3 s after it answers: a thousand programs ending in one instant
+/// can outrun the 100 ms settle's reader on a loaded machine, issue #100.)
 #[test]
 fn a_thousand_counted_neurons_on_a_peer_use_one_connection() {
     let temp = Temp::new("v2-thousand");
@@ -4138,7 +4151,7 @@ fn a_thousand_counted_neurons_on_a_peer_use_one_connection() {
   "name": "thousand",
   "neurons": [
     {"id": "src", "description": "in", "source": true},
-    {"id": "d", "description": "echo", "run": ["/bin/cat"], "count": 1000, "timeout": 60000}
+    {"id": "d", "description": "echo", "run": ["/bin/sh", "-c", "cat; sleep 0.3"], "count": 1000, "timeout": 60000}
   ],
   "links": [{"from": "src", "to": "d", "group": true}]
 }
@@ -4173,4 +4186,98 @@ fn a_thousand_counted_neurons_on_a_peer_use_one_connection() {
     );
     assert_eq!(tap.conns.load(Ordering::SeqCst), 1, "one connection for a thousand neurons");
     assert_eq!(tap.of("calls"), 1, "one line for the forward");
+    assert_eq!(tap.of("call"), 0, "no call crossed alone");
+}
+
+/// A worker that states `maxInflight` 4 gets twelve neurons' calls four at a
+/// time: the first line carries four targets, never more than four are open,
+/// and the places that free together go out together, so there are fewer lines
+/// than calls. The bound is what is waiting and free when the link sends, not
+/// the whole forward.
+#[test]
+fn a_capped_peers_calls_cross_as_the_places_free() {
+    let temp = Temp::new("v2-capped");
+    let net = temp.write(
+        "net.json",
+        r#"{
+  "version": 0,
+  "name": "capped",
+  "neurons": [
+    {"id": "src", "description": "in", "source": true},
+    {"id": "d", "description": "echo", "run": ["/bin/sh", "-c", "cat; sleep 0.3"], "count": 12, "timeout": 20000}
+  ],
+  "links": [{"from": "src", "to": "d", "group": true}]
+}
+"#,
+    );
+    let inputs = temp.write("inputs.jsonl", INPUTS);
+    let port = free_port();
+    let _peer = start_worker(port, TOKEN, "b", &[], &["--at-once", "4"]);
+    let tap = tap(port);
+    let placed: Vec<String> = (0..12).map(|i| format!("\"d-{i}\": \"b\"")).collect();
+    let peers = temp.write("peers.json", &peers_text(tap.port, TOKEN, &format!("{{{}}}", placed.join(", "))));
+    let out = run(
+        &temp,
+        &net,
+        &inputs,
+        &temp.path("t.json"),
+        &["--peers", peers.to_str().expect("a path")],
+        &[],
+    );
+    assert!(out.status.success(), "the run failed: {}", stderr(&out));
+    assert_eq!(count(&stdout(&out), "\"n\":1"), 12, "twelve answers: {}", stdout(&out));
+    assert_eq!(tap.conns.load(Ordering::SeqCst), 1, "one connection");
+    assert_eq!(tap.targets(), 12, "every call crossed once");
+    let lines = tap.of("call") + tap.of("calls");
+    assert!(
+        lines < 12,
+        "places that freed together went out together: {lines} lines for 12 calls"
+    );
+    let first = tap
+        .lines
+        .lock()
+        .expect("lines")
+        .iter()
+        .find(|l| l.contains("\"type\":\"calls\""))
+        .cloned()
+        .expect("a calls line");
+    assert_eq!(first.matches("\"node\":").count(), 4, "the first line fills the four places");
+}
+
+/// A worker that states no `maxInflight` has no driver queue in front of it: a
+/// hundred slow calls are all open at once, none spends its timeout waiting,
+/// and the forward is one line.
+#[test]
+fn a_peer_without_a_cap_has_every_call_open_at_once() {
+    let temp = Temp::new("v2-uncapped");
+    let net = temp.write(
+        "net.json",
+        r#"{
+  "version": 0,
+  "name": "uncapped",
+  "neurons": [
+    {"id": "src", "description": "in", "source": true},
+    {"id": "d", "description": "echo", "run": ["/bin/sh", "-c", "cat; sleep 1"], "count": 200, "timeout": 2500}
+  ],
+  "links": [{"from": "src", "to": "d", "group": true}]
+}
+"#,
+    );
+    let inputs = temp.write("inputs.jsonl", INPUTS);
+    let port = free_port();
+    let _peer = start_worker(port, TOKEN, "b", &[], &[]);
+    let tap = tap(port);
+    let placed: Vec<String> = (0..200).map(|i| format!("\"d-{i}\": \"b\"")).collect();
+    let peers = temp.write("peers.json", &peers_text(tap.port, TOKEN, &format!("{{{}}}", placed.join(", "))));
+    let out = run(
+        &temp,
+        &net,
+        &inputs,
+        &temp.path("t.json"),
+        &["--peers", peers.to_str().expect("a path")],
+        &[],
+    );
+    assert!(out.status.success(), "the run failed: {}", stderr(&out));
+    assert_eq!(count(&stdout(&out), "\"n\":1"), 200, "two hundred answers: {}", stdout(&out));
+    assert_eq!((tap.of("calls"), tap.of("call")), (1, 0), "one line for the forward");
 }

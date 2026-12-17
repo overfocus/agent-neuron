@@ -13,7 +13,9 @@ with the SHA-256 of each contract text it embeds; the MCP handshake carries them
 | v0.12.0 | `0` and `"0.0"` to `"0.12"` | 1 | 1 | 1 | `sha256:d6efc9c63aad6e2da8bc19114069806d7f12cf62594873ebba6a724dd7f72f29` |
 
 A file that names a minor runs on every release whose format reaches it; a file that says `0` runs on a
-release that knows every field it uses. The trace, level 1 and wire versions are each `1` and gain a minor
-only when one of them gains a field.
+release that knows every field it uses. The trace and level 1 versions are each `1` and gain a minor
+only when one of them gains a field. The wire version is `2` since decision 0030 step 4 (many calls on one
+connection): `--version --contract` reports the highest the engine speaks, and it still drives and serves
+version 1. (The table's rows are the releases up to v0.15.0, whose wire was `1`.)
 
 The minor of each network field is the table in [SPEC 2.1.1](SPEC.md#211-the-formats-minor-version-normative).

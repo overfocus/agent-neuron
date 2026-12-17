@@ -25,7 +25,8 @@ pub const FILES: [(&str, &str); 5] = [
 /// and the peer wire's (docs/P2P.md).
 pub const TRACE_VERSION: i64 = 1;
 pub const LEVEL1_VERSION: i64 = 1;
-pub const WIRE_VERSION: i64 = 1;
+/// The highest wire version the engine speaks; it still drives and serves 1.
+pub const WIRE_VERSION: i64 = 2;
 
 /// One digest for the whole contract: SHA-256 over each file's path, a NUL,
 /// its byte length in decimal, a NUL and its bytes, in `FILES` order. The
