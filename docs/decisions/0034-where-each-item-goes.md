@@ -65,6 +65,20 @@ routing must change without touching programs, or must serve level 0 programs.
 Both together are allowed (B's `to` for an item, then A's filter on each link it names), but neither needs
 the other.
 
+## What life adds (agent-neuron-life, 2026-12-17)
+
+- Life prefers B too. Its biggest win: `goods` links to `ledger` and `home`, and every item calls both, though
+  only a `used` item with `for: burn` matters to `home`. That is about 270–390 calls to `home` per 6 ticks in
+  one city profile, and B removes them.
+- Life's stand-in neuron (life decision 0007) answers one plan per hour with a `to` naming the consumers.
+  With B it could route each act to the one neuron it is for: simpler, but about the same number of calls.
+- **What neither option solves:** an answer of a neuron with no outgoing links is cut to a 2,000-character
+  preview on the stream (TRACE.md). Life keeps record neurons (`doors`, `ledger`, `town-k`, `register`)
+  after its `each` neurons only so that each item is written whole as a forward of its own. That costs one
+  call per item (about 48 a tick for `doors` alone). Two possible fixes, for a later decision: an `each`
+  neuron's items written as events of their own even with no links, or a per-run setting for the preview
+  limit.
+
 ## Acceptance (for whichever is chosen)
 
 - **For A, fixtures under `spec/fixtures/routing/`:**
