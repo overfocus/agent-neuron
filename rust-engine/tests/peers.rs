@@ -575,6 +575,44 @@ fn a_placement_of_an_unknown_neuron_refuses_the_run() {
     );
 }
 
+/// Entries that share one process (SPEC 2.10) are all on the same peer or all
+/// here: `check` cannot see the peers file, so the plant refuses the run.
+#[test]
+fn entries_that_share_a_process_are_not_placed_apart() {
+    let temp = Temp::new("share-apart");
+    temp.write("w.neuron.json", r#"{"version": 0, "serve": ["/bin/cat"], "share": true}"#);
+    let net = temp.write(
+        "net.json",
+        r#"{
+  "version": 0,
+  "name": "share-apart",
+  "neurons": [
+    {"id": "src", "description": "in", "source": true},
+    {"id": "a", "neuron": "w.neuron.json"},
+    {"id": "b", "neuron": "w.neuron.json"}
+  ],
+  "links": [{"from": "src", "to": "a"}, {"from": "src", "to": "b"}]
+}
+"#,
+    );
+    let inputs = temp.write("inputs.jsonl", INPUTS);
+    let peers = temp.write("peers.json", &peers_text(free_port(), TOKEN, "{\"a\": \"b\"}"));
+    let out = run(
+        &temp,
+        &net,
+        &inputs,
+        &temp.path("trace.json"),
+        &["--peers", peers.to_str().expect("a path")],
+        &[],
+    );
+    assert!(!out.status.success(), "entries of one process placed apart must refuse the run");
+    assert!(
+        stderr(&out).contains("'a' and 'b' share one process and are placed apart: 'a' on peer b, 'b' on this machine"),
+        "the refusal reads: {}",
+        stderr(&out)
+    );
+}
+
 #[test]
 fn a_wrong_token_fails_the_call() {
     let temp = Temp::new("token");

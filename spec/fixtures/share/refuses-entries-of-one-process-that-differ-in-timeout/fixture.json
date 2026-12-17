@@ -1,0 +1,13 @@
+{
+  "fixture": 0,
+  "description": "share: entries of one shared process agree on what shapes the process, here `timeout` (2.10): `check` refuses the entry that differs and names the first.",
+  "refuses": true,
+  "inputs": [
+    {
+      "at": 0,
+      "source": "s",
+      "payload": 1
+    }
+  ],
+  "expect": []
+}

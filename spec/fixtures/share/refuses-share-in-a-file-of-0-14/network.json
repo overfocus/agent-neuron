@@ -1,0 +1,21 @@
+{
+  "version": 0,
+  "name": "refuses-share-in-a-file-of-0-14",
+  "description": "share arrived at minor 0.15 (2.1.1): a neuron file that names 0.14 and says it is refused.",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "a",
+      "neuron": "w.neuron.json"
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "a"
+    }
+  ]
+}

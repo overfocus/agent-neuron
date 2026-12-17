@@ -2,8 +2,8 @@
 
 **Status: decided** (Kevin, 2026-12-16: "yes to both", accepting this record and the start of step 1).
 Step 1 is built (v0.13.0). Step 2, `count` and `group`, is built (v0.14.0; Kevin, 2026-12-16: "build count and
-group"). Step 4, tallies, is built (Kevin, 2026-12-16: "yes build step 4"), ahead of step 3. Steps 3 and 5
-wait for Kevin's go. Kevin, after the drone swarm reached 1,233 drones: "i think we should look at this
+group"). Step 4, tallies, is built (Kevin, 2026-12-16: "yes build step 4"), ahead of step 3. Step 5's first half, `share` (0030 step 3), is built (Kevin, 2026-12-16, authorized the
+build); step 3 and the multicast half of step 5 (0030 step 4) wait for Kevin's go. Kevin, after the drone swarm reached 1,233 drones: "i think we should look at this
 as a structural problem since we will want the engine to be able to support large swarms like this".
 [Decision 0030](0030-many-calls-few-connections.md) made one call cheap (kept connections, step 1, in
 v0.12.0). This record is about what is still paid *per drone*: in the network file, in the hub, in the
@@ -120,6 +120,7 @@ fields in the network file (`gather`, `count`, `group` on a link end) and one ev
 
 ### 5. One request for many entries (0030 steps 3 and 4, unchanged)
 
+- *As built:* `share` is built, SPEC 2.10 and 3.2, format minor 0.15; its record is 0030 step 3.
 - `share` for one process holding many entries, and multicast per peer: the world's view to 1,233
   drones on one host or one peer crosses once. Gather (step 1) is their return path: many answers back
   as one input.

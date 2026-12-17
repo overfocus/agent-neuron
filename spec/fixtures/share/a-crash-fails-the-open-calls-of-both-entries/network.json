@@ -1,0 +1,29 @@
+{
+  "version": 0,
+  "name": "a-crash-fails-the-open-calls-of-both-entries",
+  "description": "share: the process ends, so every open call of every entry sharing it fails with code `crash` (3.2); each is its own error event.",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "a",
+      "neuron": "w.neuron.json"
+    },
+    {
+      "id": "b",
+      "neuron": "w.neuron.json"
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "a"
+    },
+    {
+      "from": "s",
+      "to": "b"
+    }
+  ]
+}

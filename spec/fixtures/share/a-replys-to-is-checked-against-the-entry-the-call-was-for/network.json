@@ -1,0 +1,49 @@
+{
+  "version": 0,
+  "name": "a-replys-to-is-checked-against-the-entry-the-call-was-for",
+  "description": "share: a reply's `to` names links of the entry the call was for (3.2), not of the first entry that shares the process: `b` replies to `y`, its own link, which `a` does not have.",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "a",
+      "neuron": "w.neuron.json"
+    },
+    {
+      "id": "b",
+      "neuron": "w.neuron.json"
+    },
+    {
+      "id": "x",
+      "run": [
+        "neuron-x"
+      ]
+    },
+    {
+      "id": "y",
+      "run": [
+        "neuron-y"
+      ]
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "a"
+    },
+    {
+      "from": "s",
+      "to": "b"
+    },
+    {
+      "from": "a",
+      "to": "x"
+    },
+    {
+      "from": "b",
+      "to": "y"
+    }
+  ]
+}

@@ -19,6 +19,10 @@ pub struct Input {
 #[derive(Debug, Clone)]
 pub struct CallEntry {
     pub when: Option<Value>,
+    /// `as` and `args`: a call of a shared process (SPEC 2.10) matches only
+    /// when its signal line says the same (CONFORMANCE 5.1).
+    pub as_name: Option<String>,
+    pub args: Option<Vec<String>>,
     pub after: u64,
     pub reply: Value,
     pub ignore_term: bool,
@@ -321,6 +325,8 @@ fn call_entry(cv: &Value, path: &str, i: usize, errs: &mut Vec<String>) -> CallE
         errs.push(format!("script['{}'].calls[{}] is not an object", path, i));
         return CallEntry {
             when: None,
+            as_name: None,
+            args: None,
             after: 0,
             reply: Value::Null,
             ignore_term: false,
@@ -329,11 +335,29 @@ fn call_entry(cv: &Value, path: &str, i: usize, errs: &mut Vec<String>) -> CallE
         };
     }
     for k in cv.keys() {
-        if !matches!(k, "when" | "after" | "reply" | "ignoreTerm" | "leaves" | "onCancel") {
+        if !matches!(k, "when" | "as" | "args" | "after" | "reply" | "ignoreTerm" | "leaves" | "onCancel") {
             errs.push(format!("script['{}'].calls[{}]: unknown field '{}'", path, i, k));
         }
     }
     let when = cv.get("when").cloned();
+    let as_name = match cv.get("as") {
+        None => None,
+        Some(Value::Str(s)) => Some(s.clone()),
+        Some(_) => {
+            errs.push(format!("script['{}'].calls[{}]: 'as' is a string", path, i));
+            None
+        }
+    };
+    let args = match cv.get("args") {
+        None => None,
+        Some(Value::Arr(items)) if items.iter().all(|x| x.as_str().is_some()) => {
+            Some(items.iter().filter_map(|x| x.as_str().map(str::to_string)).collect())
+        }
+        Some(_) => {
+            errs.push(format!("script['{}'].calls[{}]: 'args' is an array of strings", path, i));
+            None
+        }
+    };
     let after = match cv.get("after") {
         Some(x) => match x.as_u64() {
             Some(n) => n,
@@ -366,6 +390,8 @@ fn call_entry(cv: &Value, path: &str, i: usize, errs: &mut Vec<String>) -> CallE
     };
     CallEntry {
         when,
+        as_name,
+        args,
         after,
         reply,
         ignore_term,

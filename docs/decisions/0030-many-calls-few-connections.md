@@ -1,6 +1,7 @@
 # Decision record 0030: many calls, few connections (2026-12-16)
 
-**Status: decided (Kevin, 2026-12-16: "yes" to accepting it and starting step 1). Step 1 built; steps 2 to 4
+**Status: decided (Kevin, 2026-12-16: "yes" to accepting it and starting step 1). Step 1 built; step 3
+built (`share`, 2026-12-16, with 0031 step 5's first half, Kevin having authorized the build); steps 2 and 4
 not yet.** Kevin asked what a network of a thousand drones flying
 programmed formations would need, then for a prototype (agent-neuron-demos `swarm`), then for solutions that
 also serve the mesh sidecar (`agent-neuron-mesh/DESIGN.md`, local), with efficiency, manageability and scale
@@ -80,6 +81,33 @@ so the mesh sidecar carries one stream per pair of machines whatever the swarm's
   are per program, not per drone: one thing to watch.
 - A fixture pins it: two entries on one shared file see one process (the program counts its `hello`s) and
   their own `as`.
+- *As built, changed from the proposal:* SPEC 2.10 and 3.2, format minor 0.15 (the record said 0.13, which
+  `gather` and `count` have taken since). It is the fifteenth option, so the budget of 14 becomes 15; it sits
+  in the neuron's file only, never on an entry. **Where it is resolved: in the engine, not at load.** `count`
+  is a macro (its copies differ only in a name and a number, so `net::load` writes them out and nothing after
+  knows), but a shared process is a runtime fact (its slots, its restart, its crash belong to every entry
+  and to none), and each entry must stay a neuron of its own in the events, the trace and its thresholds. So
+  `load` only records on each entry the file's resolved path and its `args` (`Node.share`), `check` judges
+  the entries as written, and `Engine::plant_net` gives each entry the node that runs its calls
+  (`INode.serve`: itself, or the first entry of its instance that names the same file). Everything the
+  engine keeps for a process (`serves`, slots, queue, ping, restart, graces) is keyed by that node, so the
+  one process has one of each.
+- *As built, what the record did not say:* (1) an entry's `args` are not appended to the one command; they
+  ride on its signal lines in `args`, with `{i}` replaced for a copy. (2) `as` is the entry's id, a copy's
+  own id; the `hello`'s `neuron` and the notes about the process (`restart`, `term`, `kill`, `junk`) name the
+  first entry. (3) Entries must agree on `timeout`, `env` (as a set) and `may`, as laid over the file; `check`
+  refuses the entry that differs from the first, naming both. Entries must also be placed together, which
+  only the engine sees (the peers file is not `check`'s): it refuses the run when it plants the network.
+  The rest an entry may narrow (`retry`) or sets for itself (`threshold`, `within`, `gather`, `cost`,
+  `maxHops`) is per call, so entries may differ. (4) A counted entry's file command with `{i}` is refused:
+  the copies would be many processes. (5) Sharing is within one instance of a network: two instances of one
+  composed file share nothing. (6) A reply's `to` names links of the entry the call was for, not of the
+  first. (7) Fixtures: a call entry may say `as` and `args` (CONFORMANCE 5.1), and a shared process's script
+  is under its first entry (CONFORMANCE 5), since a scripted program cannot count its `hello`s; "one process" is pinned
+  instead by what only one process shows: one script serves both entries, a crash fails both calls, and
+  `maxInflight` holds across them. The real-process tests count the program's `hello`s and its pid. (8)
+  Not built: the peer wire's multicast and multiplexed calls (step 4), so a shared process on a peer is
+  one `serve_start` on the wire and its calls cross as the neuron's calls do now.
 
 ### 4. The peer wire carries many calls (P1)
 

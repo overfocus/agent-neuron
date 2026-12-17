@@ -165,6 +165,13 @@ every program. Each value is an object:
 
 Both are optional. `starts` is for `serve` neurons only.
 
+**A shared process** (SPEC 2.10). The entries that name one `serve` file that says `share` are one
+process, so there is one script for them: the first of the entries' (in the order of the network
+file, a counted entry's copies in copy order), whose id is the `neuron` of the one `hello`. Its `starts` are
+the one process's starts, and its `calls` are the calls of all the entries, told apart by `as` and
+`args` (5.1). A script under any other of the entries is never read. Inside a composed instance the
+script's key is the qualified path of the first entry (`c1/p`, 5), while `as` is the entry's bare id (`p`).
+
 ### 5.1 Calls
 
 A **call** entry answers one call of the program:
@@ -172,6 +179,8 @@ A **call** entry answers one call of the program:
 | Field | Meaning |
 |---|---|
 | `when` | A JSON value. The entry matches a call whose input value (SPEC 3.1: the bare payload, or `{"payload", "inputs"}` for a threshold above 1) is deeply equal to it. No `when`: matches any input. |
+| `as` | A string. For a shared process (SPEC 2.10): the entry matches a call whose signal line carries this `as`, the id of the entry the call is for. A call of a neuron that is not shared has no `as`, and an entry with one never matches it. |
+| `args` | An array of strings. For a shared process: the entry matches a call whose line carries this `args`, a line with none counting as `[]`. As `as`, it never matches a call of a neuron that is not shared. |
 | `after` | Latency in ms from the start of the call (level 0: when the process starts; level 1: when the `signal` line is written). Default 0. |
 | `reply` | The outcome (5.2). |
 | `ignoreTerm` | Level 0 and 1: the program survives SIGTERM until it ends or is killed with SIGKILL (default: SIGTERM ends it at once). |

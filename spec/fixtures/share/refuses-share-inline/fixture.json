@@ -1,0 +1,13 @@
+{
+  "fixture": 0,
+  "description": "share is a neuron file's own: written on a neuron inline in a network file it is refused (2.10).",
+  "refuses": true,
+  "inputs": [
+    {
+      "at": 0,
+      "source": "s",
+      "payload": 1
+    }
+  ],
+  "expect": []
+}

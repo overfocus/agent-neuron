@@ -1,0 +1,8 @@
+{
+  "version": 0,
+  "description": "A worker that keeps a state for each entry that names it.",
+  "serve": [
+    "neuron-w"
+  ],
+  "share": true
+}

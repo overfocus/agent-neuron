@@ -1,0 +1,29 @@
+{
+  "version": 0,
+  "name": "two-instances-of-one-composed-file-are-two-processes",
+  "description": "share: the entries of one instance share a process, and two instances of one composed file share nothing (2.10, 2.6): `c1/e` and `c2/e` are two scripts, each serving its instance's `e` and `f` (which `as` names bare), and the crash of the first fails only `c1`.",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "c1",
+      "network": "inner.network.json"
+    },
+    {
+      "id": "c2",
+      "network": "inner.network.json"
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "c1"
+    },
+    {
+      "from": "s",
+      "to": "c2"
+    }
+  ]
+}

@@ -151,6 +151,20 @@ pub struct Node {
     /// The counted entry this neuron is a copy of (2.11), once `load` has
     /// expanded it; `None` for a neuron the file writes out.
     pub copy_of: Option<String>,
+    /// The neuron file that says `share` (SPEC 2.10, decision 0030 step 3)
+    /// and this entry's `args`, which a shared process cannot have in its
+    /// command: they ride on each signal line. `None` for an entry that does
+    /// not share.
+    pub share: Option<Share>,
+}
+
+/// What an entry of a shared neuron file keeps for the engine.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Share {
+    /// The file, resolved: entries naming the same one are one process.
+    pub file: String,
+    /// The entry's `args` (2.10), sent on its signal lines in `args`.
+    pub args: Vec<String>,
 }
 
 /// The ground (SPEC 4.5, decision 0012): the link layer's strength — a value
@@ -611,6 +625,9 @@ pub fn expand(net: Network) -> Network {
                 Kind::Http(url) => Kind::Http(sub(url)),
                 other => other.clone(),
             };
+            if let Some(share) = c.share.as_mut() {
+                share.args = share.args.iter().map(sub).collect();
+            }
             c.id = copy_id(&n.id, i);
             c.opts.count = None;
             c.copy_of = Some(n.id.clone());
@@ -867,6 +884,7 @@ fn from_json(v: &Value, dir: Option<&Path>, scan: &Scan, out: &mut Vec<Diag>) ->
     let known: HashSet<&str> = nodes.iter().map(|n| n.id.as_str()).collect();
     let ground = v.get("ground").and_then(|gv| ground(gv, &known, scan, out));
     counted_rules(&nodes, &entry, &exit, &ground, &neuron_spans, scan, out);
+    share_rules(&nodes, &neuron_spans, scan, out);
     Network {
         name,
         description,
@@ -1117,7 +1135,14 @@ fn link(lv: &Value, i: usize, scan: &Scan, span: Span, out: &mut Vec<Diag>) -> L
 /// `timeout`, `env`, `may` and `maxInflight` only to narrow them. Its `args` (decision 0022)
 /// are appended to the file's command, after its own arguments, and are gone
 /// from the neuron returned: nothing after this knows of them.
-fn neuron_of_file(nv: &Value, i: usize, dir: Option<&Path>, scan: &Scan, span: Span, out: &mut Vec<Diag>) -> Option<(Value, bool)> {
+fn neuron_of_file(
+    nv: &Value,
+    i: usize,
+    dir: Option<&Path>,
+    scan: &Scan,
+    span: Span,
+    out: &mut Vec<Diag>,
+) -> Option<(Value, bool, Option<Share>)> {
     let before = out.len();
     let id = nv.get("id").and_then(|v| v.as_str()).unwrap_or("");
     let what = format!("neurons[{}] ({})", i, id);
@@ -1201,8 +1226,29 @@ fn neuron_of_file(nv: &Value, i: usize, dir: Option<&Path>, scan: &Scan, span: S
     // The file's own fields as an inline neuron has them, to be checked below.
     let mut alone: Vec<(String, Value)> = vec![("id".to_string(), Value::Str("a".to_string()))];
     let Value::Obj(entries) = &of else { return None };
+    let mut shared = false;
     for (k, v) in entries {
         let k = k.as_str();
+        // `share` (2.10, decision 0030): a serve neuron's own, and `true`.
+        if k == "share" {
+            if kinds[0] != "serve" {
+                push(
+                    span,
+                    scan,
+                    "neuron",
+                    &format!(
+                        "the neuron file '{}': 'share' is for a serve neuron, and this one's kind is {} (2.10)",
+                        rel, kinds[0]
+                    ),
+                    out,
+                );
+            } else if v.as_bool() != Some(true) {
+                push(span, scan, "neuron", &format!("the neuron file '{}': share must be true", rel), out);
+            } else {
+                shared = true;
+            }
+            continue;
+        }
         let own = matches!(k, "$schema" | "version" | "description" | "timeout" | "effect")
             || k == kinds[0]
             || (program && matches!(k, "env" | "cwd" | "may"))
@@ -1254,6 +1300,10 @@ fn neuron_of_file(nv: &Value, i: usize, dir: Option<&Path>, scan: &Scan, span: S
                 push(span, scan, "neuron", &format!("the neuron file '{}': {}", rel, why), out);
             }
             for k in of.keys() {
+                // A `share` that is wrong in kind or value is said once, for that.
+                if k == "share" && !shared {
+                    continue;
+                }
                 if let Some(why) = declared.refuses(k, crate::format::neuron_file_member(k)) {
                     push(span, scan, "neuron", &format!("the neuron file '{}': {}", rel, why), out);
                 }
@@ -1433,7 +1483,19 @@ fn neuron_of_file(nv: &Value, i: usize, dir: Option<&Path>, scan: &Scan, span: S
             }
         }
     }
-    if !args.is_empty() {
+    let mut share = None;
+    if shared {
+        // One process has one command: the entry's `args` ride on its signal
+        // lines instead (3.2). `merged` has no `share`: the file's value is
+        // taken out above, and the neuron it describes is a plain serve.
+        merged.retain(|(k, _)| k != "share");
+        let file = std::fs::canonicalize(&path).unwrap_or_else(|_| std::path::absolute(&path).unwrap_or(path.clone()));
+        let args = args.iter().filter_map(|a| a.as_str().map(str::to_string)).collect();
+        share = Some(Share {
+            file: file.to_string_lossy().to_string(),
+            args,
+        });
+    } else if !args.is_empty() {
         // Appended, after the file's own arguments.
         if let Some((_, Value::Arr(command))) = merged.iter_mut().find(|(k, _)| k == kinds[0]) {
             command.extend(args);
@@ -1449,7 +1511,7 @@ fn neuron_of_file(nv: &Value, i: usize, dir: Option<&Path>, scan: &Scan, span: S
         merged.retain(|(k, _)| k != "cwd");
         merged.push(("cwd".to_string(), Value::Str(whole)));
     }
-    Some((Value::Obj(merged), absolute))
+    Some((Value::Obj(merged), absolute, share))
 }
 
 fn neuron(nv: &Value, i: usize, dir: Option<&Path>, scan: &Scan, span: Span, out: &mut Vec<Diag>) -> Node {
@@ -1467,7 +1529,7 @@ fn neuron(nv: &Value, i: usize, dir: Option<&Path>, scan: &Scan, span: Span, out
             std::path::absolute(&parent).unwrap_or(parent)
         });
         return match neuron_of_file(nv, i, dir, scan, span, out) {
-            Some((inline, absolute)) => {
+            Some((inline, absolute, share)) => {
                 // The inline form is checked against its own file's settings,
                 // not the network's: the network's directory is not offered.
                 let mut node = neuron(&inline, i, None, scan, span, out);
@@ -1476,6 +1538,7 @@ fn neuron(nv: &Value, i: usize, dir: Option<&Path>, scan: &Scan, span: Span, out
                 }
                 node.settings_dir = own_dir;
                 node.cwd_absolute = absolute;
+                node.share = share;
                 node
             }
             // Refused, and why is said. What the entry states of the graph is
@@ -1569,6 +1632,7 @@ fn neuron(nv: &Value, i: usize, dir: Option<&Path>, scan: &Scan, span: Span, out
             settings_dir: None,
             cwd_absolute: false,
             copy_of: None,
+            share: None,
         };
     }
     let is_network = matches!(kind, Kind::Network(_));
@@ -1591,7 +1655,18 @@ fn neuron(nv: &Value, i: usize, dir: Option<&Path>, scan: &Scan, span: Span, out
             "gather" | "count" => matches!(kind, Kind::Run(_) | Kind::Serve(_) | Kind::Http(_)),
             _ => false,
         };
-        if !allowed {
+        if k == "share" {
+            push(
+                span,
+                scan,
+                k,
+                &format!(
+                    "{}: 'share' is written in a serve neuron's own file, not on a neuron of the network file (2.10)",
+                    what
+                ),
+                out,
+            );
+        } else if !allowed {
             push(span, scan, k, &format!("{}: option '{}' is not allowed here", what, k), out);
         }
     }
@@ -1784,6 +1859,7 @@ fn neuron(nv: &Value, i: usize, dir: Option<&Path>, scan: &Scan, span: Span, out
         opts,
         settings_dir: None,
         copy_of: None,
+        share: None,
     };
     if let Some(d) = dir {
         settings_checked(d, &node, scan, span, out);
@@ -1893,6 +1969,7 @@ fn empty_node(kind: Kind) -> Node {
         settings_dir: None,
         cwd_absolute: false,
         copy_of: None,
+        share: None,
     }
 }
 
@@ -1928,6 +2005,51 @@ fn kind_value(nv: &Value, field: &str, scan: &Scan, span: Span, what: &str, out:
                 Kind::Source
             }
         }
+    }
+}
+
+/// The rules of entries that share a process (2.10, decision 0030 step 3): what
+/// shapes the one process is the file's, or an entry's narrowing of it, and
+/// the entries must say the same, so no entry's word is silently the first's.
+/// Placement on a peer is the peers file's and is judged when the engine
+/// plants the network. The refusal names the entries, once for each entry
+/// that differs from the first of its file.
+fn share_rules(nodes: &[Node], spans: &[Span], scan: &Scan, out: &mut Vec<Diag>) {
+    let mut firsts: HashMap<&str, usize> = HashMap::new();
+    for (i, n) in nodes.iter().enumerate() {
+        let Some(share) = &n.share else { continue };
+        let span = spans.get(i).copied().unwrap_or(NONE_SPAN);
+        // The copies of a counted entry are one process: one command.
+        if n.opts.count.is_some() && matches!(&n.kind, Kind::Serve(cmd) if cmd.iter().any(|c| c.contains("{i}"))) {
+            let why = "its copies share one process, and a {i} in the file's command would make them many (2.10, 2.11)";
+            push(span, scan, "count", &format!("neurons[{}] ({}): {}", i, n.id, why), out);
+        }
+        let Some(&first) = firsts.get(share.file.as_str()) else {
+            firsts.insert(share.file.as_str(), i);
+            continue;
+        };
+        let a = &nodes[first];
+        let timeout = |n: &Node| n.opts.timeout.unwrap_or(30_000);
+        let env = |n: &Node| {
+            let mut e = n.opts.env.clone();
+            e.sort();
+            e
+        };
+        let may = |n: &Node| n.opts.may.clone().unwrap_or_default();
+        let differs = if timeout(a) != timeout(n) {
+            "timeout"
+        } else if env(a) != env(n) {
+            "env"
+        } else if may(a) != may(n) {
+            "may"
+        } else {
+            continue;
+        };
+        let why = format!(
+            "shares one process with '{}', and the two differ in {}: entries of one shared process must agree (2.10)",
+            a.id, differs
+        );
+        push(span, scan, "neuron", &format!("neurons[{}] ({}): {}", i, n.id, why), out);
     }
 }
 

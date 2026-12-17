@@ -2151,3 +2151,100 @@ fn tally_refuses_what_would_lose_events_or_overflow() {
         stderr(&out)
     );
 }
+
+// -- Share (SPEC 2.10, decision 0030 step 3) ---------------------------------
+
+/// Two entries naming one shared serve file are one process: one `hello`, one
+/// process id in every answer, a state for each `as`, and each entry's `args`
+/// on its own lines and in no command.
+#[test]
+fn share_runs_the_entries_of_one_file_in_one_process() {
+    let temp = Temp::new("share");
+    let log = temp.path("hellos.log");
+    temp.write(
+        "w.neuron.json",
+        &format!(
+            "{{\"version\": \"0.15\", \"description\": \"keeps a state for each entry\", \"share\": true, \"serve\": [\"python3\", \"{}\", \"{}\"]}}",
+            progs("share_serve.py"),
+            log.to_string_lossy()
+        ),
+    );
+    let net = temp.write(
+        "network.json",
+        r#"{
+  "version": "0.15", "name": "share", "description": "two entries, one process",
+  "neurons": [
+    {"id": "src", "source": true},
+    {"id": "a", "neuron": "w.neuron.json", "args": ["--for", "a"]},
+    {"id": "b", "neuron": "w.neuron.json"}
+  ],
+  "links": [{"from": "src", "to": "a"}, {"from": "src", "to": "b"}]
+}
+"#,
+    );
+    let inputs = inputs_file(&temp, &[("0", "src", "1"), ("300", "src", "2")]);
+    let out = run_cli(&temp, &net, &inputs, &[]);
+    assert!(out.status.success(), "stderr: {}", stderr(&out));
+    let said = stdout(&out);
+    assert_eq!(count(&said, "\"as\":\"a\""), 2, "{said}");
+    assert_eq!(count(&said, "\"as\":\"b\""), 2, "{said}");
+    // A state for each entry: each one's second call is its second.
+    assert_eq!(count(&said, "\"as\":\"a\",\"args\":[\"--for\",\"a\"],\"calls\":2"), 1, "{said}");
+    assert_eq!(count(&said, "\"as\":\"b\",\"args\":null,\"calls\":2"), 1, "{said}");
+    // The entry's args are on its lines and in no command: the one process was
+    // started with the file's command alone (the log path).
+    let argv = format!("\"argv\":[\"{}\"]", log.to_string_lossy());
+    assert_eq!(count(&said, &argv), 4, "{said}");
+    assert!(!has(&said, "--for\",\"a\"]}"), "{said}");
+    // One process: a single pid in all four answers, and one `hello`.
+    let pids: std::collections::BTreeSet<&str> = said
+        .split("\"pid\":")
+        .skip(1)
+        .map(|rest| rest.split(',').next().unwrap_or(""))
+        .collect();
+    assert_eq!(pids.len(), 1, "one process id: {said}");
+    assert_eq!(std::fs::read_to_string(&log).unwrap_or_default(), "hello\n");
+}
+
+/// The copies of a counted entry on a shared file are one process too, each
+/// with its own `{i}` in the `args` its lines carry.
+#[test]
+fn share_runs_the_copies_of_a_counted_entry_in_one_process() {
+    let temp = Temp::new("share-count");
+    let log = temp.path("hellos.log");
+    temp.write(
+        "w.neuron.json",
+        &format!(
+            "{{\"version\": 0, \"description\": \"keeps a state for each entry\", \"share\": true, \"serve\": [\"python3\", \"{}\", \"{}\"]}}",
+            progs("share_serve.py"),
+            log.to_string_lossy()
+        ),
+    );
+    let net = temp.write(
+        "network.json",
+        r#"{
+  "version": 0, "name": "share-count", "description": "three copies, one process",
+  "neurons": [
+    {"id": "src", "source": true},
+    {"id": "d", "neuron": "w.neuron.json", "count": 3, "args": ["--n", "{i}"]}
+  ],
+  "links": [{"from": "src", "to": "d", "group": true}]
+}
+"#,
+    );
+    let inputs = inputs_file(&temp, &[("0", "src", "1")]);
+    let out = run_cli(&temp, &net, &inputs, &[]);
+    assert!(out.status.success(), "stderr: {}", stderr(&out));
+    let said = stdout(&out);
+    for i in 0..3 {
+        let line = format!("\"as\":\"d-{i}\",\"args\":[\"--n\",\"{i}\"],\"calls\":1");
+        assert_eq!(count(&said, &line), 1, "{said}");
+    }
+    let pids: std::collections::BTreeSet<&str> = said
+        .split("\"pid\":")
+        .skip(1)
+        .map(|rest| rest.split(',').next().unwrap_or(""))
+        .collect();
+    assert_eq!(pids.len(), 1, "one process id: {said}");
+    assert_eq!(std::fs::read_to_string(&log).unwrap_or_default(), "hello\n");
+}

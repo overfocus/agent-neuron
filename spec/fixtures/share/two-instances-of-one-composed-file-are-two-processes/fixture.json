@@ -1,0 +1,67 @@
+{
+  "fixture": 0,
+  "description": "share: the entries of one instance share a process, and two instances of one composed file share nothing (2.10, 2.6): `c1/e` and `c2/e` are two scripts, each serving its instance's `e` and `f` (which `as` names bare), and the crash of the first fails only `c1`.",
+  "inputs": [
+    {
+      "at": 0,
+      "source": "s",
+      "payload": 1
+    }
+  ],
+  "script": {
+    "c1/e": {
+      "starts": [
+        {
+          "maxInflight": 2
+        }
+      ],
+      "calls": [
+        {
+          "as": "e",
+          "after": 10,
+          "reply": {
+            "crash": true
+          }
+        }
+      ]
+    },
+    "c2/e": {
+      "starts": [
+        {
+          "maxInflight": 2
+        }
+      ],
+      "calls": [
+        {
+          "as": "f",
+          "after": 5,
+          "reply": {
+            "answer": "f"
+          }
+        },
+        {
+          "as": "e",
+          "after": 20,
+          "reply": {
+            "answer": "e"
+          }
+        }
+      ]
+    },
+    "c2/x": {
+      "calls": [
+        {
+          "after": 0,
+          "reply": {
+            "answer": "c2 done"
+          }
+        }
+      ]
+    }
+  },
+  "expect": [
+    {"type":"signal","t":0,"id":"#1","from":"s","to":["c1","c2"],"trace":"#1","hops":0,"payload":{"type":"json","data":1}},
+    {"type":"error","t":10,"id":"#1","from":"s","to":["c1","c2"],"trace":"#1","hops":0,"neuron":"c1","message":"no answer: an inner neuron failed","code":"inner","payload":{"type":"json","data":1}},
+    {"type":"answer","t":25,"id":"#2","from":"c2","to":["s"],"trace":"#1","replyTo":"#1","hops":1,"payload":{"type":"text","text":"c2 done"}}
+  ]
+}
