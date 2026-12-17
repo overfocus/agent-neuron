@@ -3621,3 +3621,545 @@ fn a_placed_neurons_limit_is_held_by_its_driver() {
         .collect();
     assert_eq!(lines, ["begin", "end", "begin", "end", "begin", "end"], "one program at a time");
 }
+
+// -- Decision 0030, step 4: the wire carries many calls ---------------------
+
+/// What the driver wrote on the wire, line by line, and how many connections
+/// it opened.
+struct Tap {
+    port: u16,
+    lines: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+    conns: std::sync::Arc<AtomicUsize>,
+}
+
+impl Tap {
+    /// How many of the driver's lines were of this `type`.
+    fn of(&self, kind: &str) -> usize {
+        let want = format!("\"type\":\"{kind}\"");
+        self.lines.lock().expect("lines").iter().filter(|l| l.contains(&want)).count()
+    }
+}
+
+/// A forwarder in front of a worker that counts connections and keeps the
+/// driver's lines.
+fn tap(to: u16) -> Tap {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("the tap listens");
+    let port = listener.local_addr().expect("its address").port();
+    let lines = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let conns = std::sync::Arc::new(AtomicUsize::new(0));
+    let (l2, c2) = (lines.clone(), conns.clone());
+    std::thread::spawn(move || {
+        for a in listener.incoming().map_while(Result::ok) {
+            let Ok(b) = TcpStream::connect(("127.0.0.1", to)) else { continue };
+            c2.fetch_add(1, Ordering::SeqCst);
+            let (mut back_from, mut back_to) = (b.try_clone().expect("clone"), a.try_clone().expect("clone"));
+            std::thread::spawn(move || {
+                let _ = std::io::copy(&mut back_from, &mut back_to);
+                let _ = back_to.shutdown(std::net::Shutdown::Both);
+            });
+            let (l3, mut out) = (l2.clone(), b);
+            std::thread::spawn(move || {
+                let mut r = BufReader::new(a);
+                let mut text = String::new();
+                while matches!(r.read_line(&mut text), Ok(n) if n > 0) {
+                    if out.write_all(text.as_bytes()).is_err() {
+                        break;
+                    }
+                    let kept: String = text.chars().take(300).collect();
+                    l3.lock().expect("lines").push(kept);
+                    text.clear();
+                }
+                let _ = out.shutdown(std::net::Shutdown::Both);
+            });
+        }
+    });
+    Tap { port, lines, conns }
+}
+
+/// A peer written by hand that speaks version 2: it states `max`, holds calls
+/// until `batch` are open (or the line goes quiet), answers them in reverse,
+/// and reports the most it ever had open and the order of the answers.
+fn fake_v2(max: u64, batch: usize) -> (u16, std::thread::JoinHandle<(usize, Vec<i64>, usize)>) {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a listener");
+    let port = listener.local_addr().expect("its address").port();
+    let h = std::thread::spawn(move || {
+        let (mut sock, _) = listener.accept().expect("the driver connects");
+        sock.set_read_timeout(Some(std::time::Duration::from_millis(400))).expect("timeout");
+        let mut reader = BufReader::new(sock.try_clone().expect("a clone"));
+        let mut hello = String::new();
+        reader.read_line(&mut hello).expect("a hello");
+        line(
+            &mut sock,
+            &format!(r#"{{"type":"hello","v":2,"peer":"b","mode":"program","ok":true,"maxInflight":{max}}}"#),
+        );
+        let (mut held, mut most, mut order, mut calls) = (Vec::<i64>::new(), 0usize, Vec::new(), 0usize);
+        let mut text = String::new();
+        loop {
+            let mut quiet = false;
+            match reader.read_line(&mut text) {
+                Ok(0) => break,
+                Ok(_) => {
+                    let v = json::parse(text.trim()).expect("json");
+                    text.clear();
+                    if v.get("type").and_then(Value::as_str) == Some("call") {
+                        held.push(v.get("id").and_then(Value::as_i64).expect("id"));
+                        calls += 1;
+                        most = most.max(held.len());
+                    }
+                }
+                Err(_) => quiet = true,
+            }
+            if held.len() >= batch || (quiet && !held.is_empty()) {
+                while let Some(id) = held.pop() {
+                    order.push(id);
+                    line(
+                        &mut sock,
+                        &format!(r#"{{"type":"done","id":{id},"out":{{"kind":"answer","payload":{{"k":{id}}}}},"started":true}}"#),
+                    );
+                }
+            }
+        }
+        (most, order, calls)
+    });
+    (port, h)
+}
+
+const MANY_INPUTS: &str = "{\"at\": 0, \"source\": \"src\", \"payload\": {\"n\": 1}}\n\
+{\"at\": 0, \"source\": \"src\", \"payload\": {\"n\": 2}}\n\
+{\"at\": 0, \"source\": \"src\", \"payload\": {\"n\": 3}}\n\
+{\"at\": 0, \"source\": \"src\", \"payload\": {\"n\": 4}}\n\
+{\"at\": 0, \"source\": \"src\", \"payload\": {\"n\": 5}}\n";
+
+/// Five calls to one neuron on a peer that states `maxInflight` 2: never more
+/// than two open, none lost, each answered in the order the peer chose.
+#[test]
+fn a_v2_peer_gets_calls_at_once_up_to_its_max_inflight() {
+    let temp = Temp::new("v2-max");
+    let net = temp.write("net.json", NET);
+    let inputs = temp.write("inputs.jsonl", MANY_INPUTS);
+    let (port, peer) = fake_v2(2, 2);
+    let peers = temp.write("peers.json", &peers_text(port, TOKEN, "{\"worker\": \"b\"}"));
+    let out = run(
+        &temp,
+        &net,
+        &inputs,
+        &temp.path("t.json"),
+        &["--peers", peers.to_str().expect("a path")],
+        &[],
+    );
+    assert!(out.status.success(), "the run failed: {}", stderr(&out));
+    assert_eq!(count(&stdout(&out), "\"k\""), 5, "five answers: {}", stdout(&out));
+    let (most, order, calls) = peer.join().expect("the peer");
+    assert_eq!(calls, 5, "every call arrived, once");
+    assert_eq!(most, 2, "two open at once, never more");
+    assert_eq!(order.len(), 5);
+    assert!(order.windows(2).any(|w| w[0] > w[1]), "answered out of order: {order:?}");
+    let text = std::fs::read_to_string(temp.path("t.json")).expect("the trace");
+    assert_eq!(count(&text, "\"type\":\"error\""), 0, "no call failed for waiting: {text}");
+}
+
+const SLOW: &str = r#"{
+  "version": 0,
+  "name": "slow",
+  "neurons": [
+    {"id": "src", "description": "in", "source": true},
+    {"id": "worker", "description": "slow", "run": ["/bin/sh", "-c", "read line; sleep 0.8; printf '{\"did\":%s}' \"$line\""], "timeout": 10000}
+  ],
+  "links": [{"from": "src", "to": "worker"}]
+}
+"#;
+
+/// A call cut while others are open on the connection ends alone: the others
+/// answer, over the same one connection.
+#[test]
+fn a_cancel_on_the_shared_connection_leaves_the_other_calls() {
+    let temp = Temp::new("v2-cancel");
+    let net = temp.write("net.json", SLOW);
+    let inputs = temp.write(
+        "inputs.jsonl",
+        "{\"at\": 0, \"source\": \"src\", \"payload\": {\"n\": 1}, \"replaces\": \"a\"}\n\
+         {\"at\": 0, \"source\": \"src\", \"payload\": {\"n\": 2}, \"replaces\": \"b\"}\n\
+         {\"at\": 300, \"source\": \"src\", \"payload\": {\"n\": 3}, \"replaces\": \"a\"}\n",
+    );
+    let port = free_port();
+    let _peer = start_worker(port, TOKEN, "b", &[], &[]);
+    let tap = tap(port);
+    let peers = temp.write("peers.json", &peers_text(tap.port, TOKEN, "{\"worker\": \"b\"}"));
+    let out = run(
+        &temp,
+        &net,
+        &inputs,
+        &temp.path("t.json"),
+        &["--peers", peers.to_str().expect("a path")],
+        &[],
+    );
+    assert!(out.status.success(), "the run failed: {}", stderr(&out));
+    let answers = stdout(&out);
+    assert!(answers.contains("{\"did\":{\"n\":2}}"), "the other call answered: {answers}");
+    assert!(answers.contains("{\"did\":{\"n\":3}}"), "the newer call answered: {answers}");
+    assert!(!answers.contains("{\"did\":{\"n\":1}}"), "the cut call did not: {answers}");
+    assert_eq!(tap.conns.load(Ordering::SeqCst), 1, "one connection");
+    assert_eq!(tap.of("cancel"), 1, "one cancel crossed");
+}
+
+/// A v2 worker states its limit in the hello, and still takes a v1 driver as
+/// before; a v1 hello is answered in version 1.
+#[test]
+fn a_v2_worker_answers_each_version_in_its_own() {
+    let port = free_port();
+    let _peer = start_worker(port, TOKEN, "b", &[], &["--at-once", "3"]);
+    for (v, max) in [(1, false), (2, true)] {
+        let mut sock = TcpStream::connect(("127.0.0.1", port)).expect("the peer accepts");
+        let mut reader = BufReader::new(sock.try_clone().expect("a clone"));
+        let hello = Obj::new()
+            .str("type", "hello")
+            .int("v", v)
+            .str("peer", "t")
+            .str("token", TOKEN)
+            .build();
+        line(&mut sock, &json::write(&hello));
+        let mut reply = String::new();
+        reader.read_line(&mut reply).expect("a reply");
+        let reply = json::parse(reply.trim()).expect("JSON");
+        assert_eq!(reply.get("v").and_then(Value::as_i64), Some(v), "{}", json::write(&reply));
+        assert_eq!(reply.get("maxInflight").and_then(Value::as_i64), max.then_some(3));
+    }
+}
+
+/// A peer that refuses version 2 by its version is driven the old way: one
+/// connection for each call.
+#[test]
+fn a_v1_peer_is_driven_one_call_to_a_connection() {
+    let temp = Temp::new("v1-peer");
+    let net = temp.write("net.json", NET);
+    let inputs = temp.write(
+        "inputs.jsonl",
+        "{\"at\": 0, \"source\": \"src\", \"payload\": {\"n\": 1}}\n{\"at\": 300, \"source\": \"src\", \"payload\": {\"n\": 2}}\n",
+    );
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a listener");
+    let port = listener.local_addr().expect("its address").port();
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let seen2 = seen.clone();
+    std::thread::spawn(move || {
+        for s in listener.incoming().map_while(Result::ok) {
+            let seen = seen2.clone();
+            std::thread::spawn(move || {
+                let mut sock = s;
+                let mut reader = BufReader::new(sock.try_clone().expect("a clone"));
+                let mut hello = String::new();
+                if reader.read_line(&mut hello).unwrap_or(0) == 0 {
+                    return;
+                }
+                if hello.contains("\"v\":2") {
+                    seen.lock().expect("seen").push("v2".into());
+                    line(
+                        &mut sock,
+                        r#"{"type":"hello","v":1,"ok":false,"error":"this peer speaks wire version 1"}"#,
+                    );
+                    return;
+                }
+                seen.lock().expect("seen").push("v1".into());
+                line(&mut sock, r#"{"type":"hello","v":1,"peer":"b","mode":"program","ok":true}"#);
+                let mut call = String::new();
+                reader.read_line(&mut call).expect("a call");
+                let v = json::parse(call.trim()).expect("JSON");
+                let input = v.get("input").and_then(Value::as_str).unwrap_or("null").to_string();
+                let payload = json::parse(&input).expect("input");
+                let done = Obj::new()
+                    .str("type", "done")
+                    .int("id", 1)
+                    .set("out", Obj::new().str("kind", "answer").set("payload", payload).build())
+                    .set("started", Value::Bool(true))
+                    .build();
+                line(&mut sock, &json::write(&done));
+            });
+        }
+    });
+    let peers = temp.write("peers.json", &peers_text(port, TOKEN, "{\"worker\": \"b\"}"));
+    let out = run(
+        &temp,
+        &net,
+        &inputs,
+        &temp.path("t.json"),
+        &["--peers", peers.to_str().expect("a path")],
+        &[],
+    );
+    assert!(out.status.success(), "the run failed: {}", stderr(&out));
+    assert!(
+        stdout(&out).contains("\"n\":1") && stdout(&out).contains("\"n\":2"),
+        "{}",
+        stdout(&out)
+    );
+    let seen = seen.lock().expect("seen").clone();
+    assert_eq!(
+        seen.iter().filter(|s| *s == "v2").count(),
+        1,
+        "version 2 was offered once: {seen:?}"
+    );
+    assert_eq!(
+        seen.iter().filter(|s| *s == "v1").count(),
+        2,
+        "a connection for each call: {seen:?}"
+    );
+}
+
+/// A connection that dies with calls open: each is the dead wire's outcome
+/// (`unknown` for an effect), and the next call opens a new connection.
+#[test]
+fn a_connection_that_dies_with_calls_open_fails_them_and_is_reopened() {
+    let temp = Temp::new("v2-dies");
+    let net = temp.write(
+        "net.json",
+        r#"{
+  "version": 0,
+  "name": "dies",
+  "neurons": [
+    {"id": "src", "description": "in", "source": true},
+    {"id": "worker", "description": "echo", "run": ["/bin/cat"]},
+    {"id": "charge", "description": "an effect", "run": ["/bin/cat"], "effect": true}
+  ],
+  "links": [{"from": "src", "to": "worker"}, {"from": "src", "to": "charge"}]
+}
+"#,
+    );
+    let inputs = temp.write(
+        "inputs.jsonl",
+        "{\"at\": 0, \"source\": \"src\", \"payload\": {\"n\": 1}}\n{\"at\": 1500, \"source\": \"src\", \"payload\": {\"n\": 2}}\n",
+    );
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a listener");
+    let port = listener.local_addr().expect("its address").port();
+    let conns = std::sync::Arc::new(AtomicUsize::new(0));
+    let conns2 = conns.clone();
+    std::thread::spawn(move || {
+        for s in listener.incoming().map_while(Result::ok) {
+            let first = conns2.fetch_add(1, Ordering::SeqCst) == 0;
+            let mut sock = s;
+            let mut reader = BufReader::new(sock.try_clone().expect("a clone"));
+            let mut text = String::new();
+            let _ = reader.read_line(&mut text);
+            line(
+                &mut sock,
+                r#"{"type":"hello","v":2,"peer":"b","mode":"program","ok":true,"maxInflight":8}"#,
+            );
+            if first {
+                // Both calls arrive, as one line, and the connection ends
+                // without a word.
+                text.clear();
+                let _ = reader.read_line(&mut text);
+                let _ = sock.shutdown(std::net::Shutdown::Both);
+            } else {
+                // The new connection answers what it is asked, as the
+                // program would (the payload, whole).
+                std::thread::spawn(move || loop {
+                    let mut text = String::new();
+                    if reader.read_line(&mut text).unwrap_or(0) == 0 {
+                        return;
+                    }
+                    let v = json::parse(text.trim()).expect("JSON");
+                    let ids: Vec<i64> = match v.get("targets").and_then(Value::as_arr) {
+                        Some(t) => t.iter().filter_map(|t| t.get("id").and_then(Value::as_i64)).collect(),
+                        None => vec![v.get("id").and_then(Value::as_i64).unwrap_or(0)],
+                    };
+                    let input = v.get("input").and_then(Value::as_str).unwrap_or("null").to_string();
+                    for id in ids {
+                        let done = Obj::new()
+                            .str("type", "done")
+                            .int("id", id)
+                            .set(
+                                "out",
+                                Obj::new()
+                                    .str("kind", "answer")
+                                    .set("payload", json::parse(&input).expect("input"))
+                                    .build(),
+                            )
+                            .set("started", Value::Bool(true))
+                            .build();
+                        line(&mut sock, &json::write(&done));
+                    }
+                });
+            }
+        }
+    });
+    let peers = temp.write("peers.json", &peers_text(port, TOKEN, "{\"worker\": \"b\", \"charge\": \"b\"}"));
+    let out = run(
+        &temp,
+        &net,
+        &inputs,
+        &temp.path("t.json"),
+        &["--peers", peers.to_str().expect("a path")],
+        &[],
+    );
+    assert!(out.status.success(), "the run failed: {}", stderr(&out));
+    let text = std::fs::read_to_string(temp.path("t.json")).expect("the trace");
+    assert_eq!(count(&text, "\"type\":\"unknown\""), 1, "the effect call is unknown: {text}");
+    assert_eq!(count(&text, "\"type\":\"error\""), 1, "the plain call is an error: {text}");
+    assert_eq!(
+        count(&stdout(&out), "\"n\":2"),
+        2,
+        "both calls of the second input answered: {}",
+        stdout(&out)
+    );
+    assert_eq!(conns.load(Ordering::SeqCst), 2, "one connection, then one more");
+}
+
+/// A shared serve (2.10) placed on a peer is one process there and one
+/// connection to it, whatever the number of entries; the signals of one
+/// forward, which share a payload, cross as one `signals` line.
+#[test]
+fn a_shared_serve_on_a_peer_is_one_process_and_one_connection() {
+    let temp = Temp::new("v2-shared");
+    let log = temp.path("hellos.log");
+    temp.write(
+        "w.neuron.json",
+        &format!(
+            "{{\"version\": 0, \"description\": \"keeps a state for each entry\", \"share\": true, \"serve\": [\"python3\", \"{}\", \"{}\"]}}",
+            progs("share_serve.py"),
+            log.to_string_lossy()
+        ),
+    );
+    let net = temp.write(
+        "network.json",
+        r#"{
+  "version": 0, "name": "share-peer", "description": "three copies, one process",
+  "neurons": [
+    {"id": "src", "source": true},
+    {"id": "d", "neuron": "w.neuron.json", "count": 3, "args": ["--n", "{i}"]}
+  ],
+  "links": [{"from": "src", "to": "d", "group": true}]
+}
+"#,
+    );
+    let inputs = temp.write("inputs.jsonl", INPUTS);
+    let port = free_port();
+    let _peer = start_worker(port, TOKEN, "b", &[], &["--serve"]);
+    let tap = tap(port);
+    let peers = temp.write(
+        "peers.json",
+        &peers_text(tap.port, TOKEN, "{\"d-0\": \"b\", \"d-1\": \"b\", \"d-2\": \"b\"}"),
+    );
+    let out = run(
+        &temp,
+        &net,
+        &inputs,
+        &temp.path("t.json"),
+        &["--peers", peers.to_str().expect("a path")],
+        &[],
+    );
+    assert!(out.status.success(), "the run failed: {}", stderr(&out));
+    let said = stdout(&out);
+    for i in 0..3 {
+        let l = format!("\"as\":\"d-{i}\",\"args\":[\"--n\",\"{i}\"],\"calls\":1");
+        assert_eq!(count(&said, &l), 1, "{said}");
+    }
+    let pids: std::collections::BTreeSet<&str> = said
+        .split("\"pid\":")
+        .skip(1)
+        .map(|rest| rest.split(',').next().unwrap_or(""))
+        .collect();
+    assert_eq!(pids.len(), 1, "one process id: {said}");
+    assert_eq!(std::fs::read_to_string(&log).unwrap_or_default(), "hello\n");
+    assert_eq!(tap.conns.load(Ordering::SeqCst), 1, "one connection");
+    assert_eq!(tap.of("serve_start"), 1, "one process started");
+    assert_eq!(tap.of("signals"), 1, "the three signals crossed as one line");
+}
+
+/// Four neurons placed on one peer, fed by one forward: the call crosses the
+/// wire once, with its four targets, on one connection, and the trace is the
+/// local run's, event for event.
+#[test]
+fn a_forward_to_many_neurons_on_a_peer_crosses_once() {
+    let temp = Temp::new("v2-multicast");
+    let neuron = |id: &str, secs: &str| {
+        format!(
+            r#"{{"id": "{id}", "description": "echo", "run": ["/bin/sh", "-c", "read line; sleep {secs}; printf '{{\"who\":\"{id}\",\"got\":%s}}' \"$line\""]}}"#
+        )
+    };
+    let net = temp.write(
+        "net.json",
+        &format!(
+            r#"{{
+  "version": 0,
+  "name": "fan",
+  "neurons": [{{"id": "src", "description": "in", "source": true}}, {}, {}, {}, {}],
+  "links": [{{"from": "src", "to": "m1"}}, {{"from": "src", "to": "m2"}}, {{"from": "src", "to": "m3"}}, {{"from": "src", "to": "m4"}}]
+}}
+"#,
+            neuron("m1", "0.1"),
+            neuron("m2", "0.4"),
+            neuron("m3", "0.7"),
+            neuron("m4", "1.0")
+        ),
+    );
+    let inputs = temp.write("inputs.jsonl", INPUTS);
+    let local = run(&temp, &net, &inputs, &temp.path("local.json"), &[], &[]);
+    assert!(local.status.success(), "the local run failed: {}", stderr(&local));
+
+    let port = free_port();
+    let _peer = start_worker(port, TOKEN, "b", &[], &[]);
+    let tap = tap(port);
+    let peers = temp.write(
+        "peers.json",
+        &peers_text(tap.port, TOKEN, "{\"m1\": \"b\", \"m2\": \"b\", \"m3\": \"b\", \"m4\": \"b\"}"),
+    );
+    let remote = run(
+        &temp,
+        &net,
+        &inputs,
+        &temp.path("remote.json"),
+        &["--peers", peers.to_str().expect("a path")],
+        &[],
+    );
+    assert!(remote.status.success(), "the peer run failed: {}", stderr(&remote));
+    assert_eq!(stdout(&local), stdout(&remote), "the answers differ");
+    assert_eq!(count(&stdout(&remote), "\"who\""), 4, "{}", stdout(&remote));
+    assert_eq!(tap.conns.load(Ordering::SeqCst), 1, "one connection");
+    assert_eq!(tap.of("calls"), 1, "one line carried the forward");
+    assert_eq!(tap.of("call"), 0, "no call crossed alone");
+    let (a, b) = (events(&temp.path("local.json")), events(&temp.path("remote.json")));
+    assert_eq!(a.len(), b.len(), "the event counts differ");
+    for (i, (x, y)) in a.iter().zip(&b).enumerate() {
+        assert!(
+            x.deep_eq(y),
+            "event {i} differs:\n  local: {}\n  peer:  {}",
+            json::write(x),
+            json::write(y)
+        );
+    }
+}
+
+/// A thousand counted neurons placed on one peer use one connection.
+#[test]
+fn a_thousand_counted_neurons_on_a_peer_use_one_connection() {
+    let temp = Temp::new("v2-thousand");
+    let net = temp.write(
+        "net.json",
+        r#"{
+  "version": 0,
+  "name": "thousand",
+  "neurons": [
+    {"id": "src", "description": "in", "source": true},
+    {"id": "d", "description": "echo", "run": ["/bin/cat"], "count": 1000, "timeout": 60000}
+  ],
+  "links": [{"from": "src", "to": "d", "group": true}]
+}
+"#,
+    );
+    let inputs = temp.write("inputs.jsonl", INPUTS);
+    let port = free_port();
+    let _peer = start_worker(port, TOKEN, "b", &[], &[]);
+    let tap = tap(port);
+    let placed: Vec<String> = (0..1000).map(|i| format!("\"d-{i}\": \"b\"")).collect();
+    let peers = temp.write("peers.json", &peers_text(tap.port, TOKEN, &format!("{{{}}}", placed.join(", "))));
+    let out = run(
+        &temp,
+        &net,
+        &inputs,
+        &temp.path("t.json"),
+        &["--peers", peers.to_str().expect("a path")],
+        &[],
+    );
+    assert!(out.status.success(), "the run failed: {}", stderr(&out));
+    assert_eq!(count(&stdout(&out), "\"n\":1"), 1000, "a thousand answers");
+    assert_eq!(tap.conns.load(Ordering::SeqCst), 1, "one connection for a thousand neurons");
+    assert_eq!(tap.of("calls"), 1, "one line for the forward");
+}

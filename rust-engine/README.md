@@ -450,8 +450,12 @@ the machines that execute some of the network's neurons, and
   time at the handshake. Errors name the file. A placement that names a neuron
   the network does not declare, or one that is not `run`, `serve` or `network`,
   refuses the run at the plant.
-- **The wire** is newline-delimited JSON over TCP, `v` 1: a `hello`, then
-  `call` / `done` pairs, one call at a time per connection. The call carries
+- **The wire** is newline-delimited JSON over TCP: a `hello`, then
+  `call` / `done` pairs. Version 1 has one call at a time per connection. Version 2
+  (decision 0030, step 4) has many: calls tagged with an id and answered in any order,
+  `cancel` a message about an id, the worker's `maxInflight` in its hello answer (`--at-once`, else
+  1,024), and a forward to many neurons on one peer as one `calls` line (a hosted serve's signals of one
+  forward as one `signals` line). The driver offers 2 and speaks 1 to a peer that answers only 1. The call carries
   what the local host would give the program (argv, the `env` names, the one
   stdin value, the timeout), and where it starts (below); the peer executes it with the same
   `host` code (its own process group, the 1 MiB cap, the 100 ms settle) and

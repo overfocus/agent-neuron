@@ -1902,6 +1902,11 @@ impl Engine {
     /// armed), so the fallback keeps the run from hanging on a process the
     /// host can no longer report on.
     fn host_step(&mut self, cap: Option<u64>) -> bool {
+        // What the engine started for the peers since it last waited leaves
+        // together (decision 0030, step 4).
+        if let Some(peers) = self.peers.as_mut() {
+            peers.flush();
+        }
         let cap = cap.or_else(|| Some(self.now + 65_536));
         // At the run's own deadline nothing more is taken.
         let wait = self
@@ -4664,10 +4669,7 @@ impl Engine {
             // threshold's wrapper rides as its `payload` and `inputs` fields).
             let threshold = self.nodes[node].threshold;
             let input_value = self.input_value_of(work);
-            let mut fields: Vec<(String, Value)> = vec![
-                ("type".to_string(), Value::Str("signal".into())),
-                ("re".to_string(), Value::Int(re as i64)),
-            ];
+            let mut fields: Vec<(String, Value)> = Vec::new();
             match &input_value {
                 // A gathered call (5.5) has the same wrapper, with `from`.
                 Value::Obj(entries) if threshold > 1 || (self.nodes[node].gather && !self.works[work].inputs.is_empty()) => {
@@ -4677,14 +4679,48 @@ impl Engine {
             }
             // A shared process (2.10): which entry the call is for, and the
             // entry's own arguments.
+            let mut entry = None;
+            let mut args_value = None;
             if let Some(args) = &self.nodes[node].share {
-                fields.push(("as".to_string(), Value::Str(self.nodes[node].display.clone())));
+                entry = Some(self.nodes[node].display.clone());
                 if !args.is_empty() {
-                    fields.push(("args".to_string(), Value::Arr(args.iter().cloned().map(Value::Str).collect())));
+                    args_value = Some(Value::Arr(args.iter().cloned().map(Value::Str).collect()));
                 }
             }
             let gen = l1.1;
-            let line = json::write(&Value::Obj(fields));
+            // A process on a peer gets the signal in parts, so the signals of
+            // one forward cross the wire together (decision 0030, step 4).
+            let srv = self.srv(node);
+            if self.nodes[srv].peer.is_some() {
+                if let Some(peers) = self.peers.as_mut() {
+                    let common: std::sync::Arc<str> = json::write(&Value::Obj(fields)).into();
+                    peers.serve_signal(
+                        srv,
+                        gen,
+                        crate::peers::Sig {
+                            re,
+                            entry,
+                            args: args_value,
+                            common,
+                        },
+                    );
+                }
+                self.effect_begun(work);
+                self.arm(self.now + self.nodes[node].timeout, Wake::CallTimeout { work });
+                return;
+            }
+            let mut all: Vec<(String, Value)> = vec![
+                ("type".to_string(), Value::Str("signal".into())),
+                ("re".to_string(), Value::Int(re as i64)),
+            ];
+            all.extend(fields);
+            if let Some(entry) = entry {
+                all.push(("as".to_string(), Value::Str(entry)));
+            }
+            if let Some(args) = args_value {
+                all.push(("args".to_string(), args));
+            }
+            let line = json::write(&Value::Obj(all));
             self.l1_write(node, gen, line);
             self.effect_begun(work);
             self.arm(self.now + self.nodes[node].timeout, Wake::CallTimeout { work });
