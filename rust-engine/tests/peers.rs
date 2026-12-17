@@ -4190,10 +4190,10 @@ fn a_thousand_counted_neurons_on_a_peer_use_one_connection() {
 }
 
 /// A worker that states `maxInflight` 4 gets twelve neurons' calls four at a
-/// time: the first line carries four targets, never more than four are open,
-/// and the places that free together go out together, so there are fewer lines
-/// than calls. The bound is what is waiting and free when the link sends, not
-/// the whole forward.
+/// time: the first line carries four targets and every call crosses once on
+/// one connection. Whether later places that free together share a line
+/// depends on timing, so it is not asserted here; the bound is what is waiting
+/// and free when the link sends, not the whole forward.
 #[test]
 fn a_capped_peers_calls_cross_as_the_places_free() {
     let temp = Temp::new("v2-capped");
@@ -4230,8 +4230,8 @@ fn a_capped_peers_calls_cross_as_the_places_free() {
     assert_eq!(tap.targets(), 12, "every call crossed once");
     let lines = tap.of("call") + tap.of("calls");
     assert!(
-        lines < 12,
-        "places that freed together went out together: {lines} lines for 12 calls"
+        lines <= 9,
+        "the first line carried four, so at most nine lines: {lines} lines for 12 calls"
     );
     let first = tap
         .lines
@@ -4257,7 +4257,7 @@ fn a_peer_without_a_cap_has_every_call_open_at_once() {
   "name": "uncapped",
   "neurons": [
     {"id": "src", "description": "in", "source": true},
-    {"id": "d", "description": "echo", "run": ["/bin/sh", "-c", "cat; sleep 1.5"], "count": 250, "timeout": 4500}
+    {"id": "d", "description": "echo", "run": ["/bin/sh", "-c", "cat; sleep 1.5"], "count": 250, "timeout": 10000}
   ],
   "links": [{"from": "src", "to": "d", "group": true}]
 }

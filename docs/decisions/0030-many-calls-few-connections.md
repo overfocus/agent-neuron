@@ -136,7 +136,7 @@ so the mesh sidecar carries one stream per pair of machines whatever the swarm's
   the driver; it does not close the shared connection (that would fail the others), so a worker that never
   answered a cancel keeps the program until its own backstop (timeout plus 5 s); the driver's count of open calls then undercounts that program, which matters only under `--at-once`, where the worker's own gate holds. (6) **Multicast** is grouping
   at the flush: consecutive calls to one peer with the same `input` cross as one `calls` line (up to 1,024
-  targets per line, so 1,000 neurons are one line and 2,500 are three). With a stated `maxInflight` the link sends when places are free and takes every message already in first, so the places several answers free together go out as one line; the bound is the places free at that moment, not the whole forward, and a lone freed place sends a lone `call`; a forward to run neurons that take the same payload is the case. For a shared serve on a peer
+  targets per line, so 1,000 neurons are one line and 2,500 are three). With a stated `maxInflight` the link sends when places are free and takes every message already in first, so the places several answers free together go out as one line; the bound is the places free at that moment, not the whole forward, and a lone freed place sends a lone `call`. For a shared serve on a peer
   (version 2 on the serve connection too) the signals of one forward that share their fields cross as one
   `signals` line, as many as the process's `maxInflight` lets out at once; the worker writes each program its
   own ordinary signal line. Each delivery is its own call, id, outcome and trace events. (7) A shared serve was
