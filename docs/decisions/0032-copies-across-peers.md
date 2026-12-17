@@ -23,6 +23,7 @@ both.
 3. **A shared serve is one process for each place.** The entries (and copies) of one shared file that are
    placed on the same peer are one process there; those placed on this machine are one process here. Each
    process carries only its place's entries: its `maxInflight`, its restart and its crash are its own. The
+   `hello` and the process's notes (`restart`, `term`, `kill`) name the first entry at that place. The
    refusal is gone. A forward to the copies on one peer is still one `calls` or `signals` line (wire 2).
 
 ## Why
@@ -47,4 +48,5 @@ entry's state never leaves its place.
 entry split over two peers equals the local run event for event; a shared counted serve split over two peers,
 or between a peer and this machine, is one process for each place and one connection to each peer, and its
 trace equals the local shared run's; 1,000 counted neurons over four peers by four range keys use four
-connections and every call is answered.
+connections and every call is answered; a crash on one place of a split shared serve fails and restarts
+that place's process only.

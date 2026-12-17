@@ -157,4 +157,4 @@ At 1,233 drones, the same show, on the engine with steps 1 to 4:
 
 - Gathering across traces, or by a key instead of an emission.
 - A gather that delivers in batches before everything has come (streaming).
-- Placing copies of a counted entry on different peers.
+- Placing copies of a counted entry on different peers (built: [decision 0032](0032-copies-across-peers.md)).

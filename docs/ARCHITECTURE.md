@@ -96,7 +96,7 @@ WIRE (peers; newline JSON over TCP; token handshake)
     peer --serve                 hosts driver's serve programs, one per connection
     peer --network <f> [--peers] [--stream <p>] [--at-once n]
                                  hosts a file: one Engine on thread "hosted-graph"; file must be callable (entry+exit) or fed (a source) or both; ground refused; neither => exit 1
-  driver: peers file {version,self,peers[{name,address,token}],placement{node path: peer}}; a placed call is an L0Proc{remote:true}; driver timeout runs from send
+  driver: peers file {version,self,peers[{name,address,token}],placement{node path, counted entry, or copy range `d-0..d-9`: peer}}; a placed call is an L0Proc{remote:true}; driver timeout runs from send
   BACKSTOP_MS past a call's timeout the worker kills what nobody will report
 
 RUN MODES

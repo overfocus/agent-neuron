@@ -4337,6 +4337,8 @@ fn a_placement_of_copies_that_cannot_be_kept_is_refused() {
         (r#"{"d-0..d-2": "b", "d-2..d-3": "b"}"#, "overlaps the range 'd-0..d-2'"),
         (r#"{"d-0..e-3": "b"}"#, "spans two entries, 'd' and 'e'"),
         (r#"{"d-0..d-": "b"}"#, "is not a range of copies"),
+        (r#"{"d-00..d-01": "b"}"#, "is not a range of copies"),
+        (r#"{"d-0..d-3..d-5": "b"}"#, "is not a range of copies"),
         (r#"{"d-9": "b"}"#, "does not declare"),
     ];
     for (placement, says) in cases {
@@ -4533,4 +4535,59 @@ fn a_thousand_copies_over_four_peers_use_four_connections() {
         assert_eq!(t.conns.load(Ordering::SeqCst), 1, "one connection to each peer");
         assert_eq!(t.targets(), 250, "each peer was sent its span");
     }
+}
+
+/// The processes of a split shared serve are independent: a crash on one
+/// place fails its open call, restarts it there, and the entries of the other
+/// place go on answering; the restarted process answers its place's next call.
+#[test]
+fn a_crash_on_one_place_of_a_shared_serve_leaves_the_other_alone() {
+    let temp = Temp::new("shared-crash");
+    let log = temp.path("starts.log");
+    temp.write(
+        "w.neuron.json",
+        &format!(
+            "{{\"version\": 0, \"description\": \"crashes when asked for x\", \"share\": true, \"serve\": [\"python3\", \"{}\", \"{}\"]}}",
+            progs("share_crash.py"),
+            log.to_string_lossy()
+        ),
+    );
+    let net = temp.write(
+        "network.json",
+        r#"{
+  "version": 0, "name": "shared-crash", "description": "x and z on a peer, y here",
+  "neurons": [
+    {"id": "sx", "source": true}, {"id": "sy", "source": true}, {"id": "sz", "source": true},
+    {"id": "x", "neuron": "w.neuron.json"}, {"id": "y", "neuron": "w.neuron.json"}, {"id": "z", "neuron": "w.neuron.json"}
+  ],
+  "links": [{"from": "sx", "to": "x"}, {"from": "sy", "to": "y"}, {"from": "sz", "to": "z"}]
+}
+"#,
+    );
+    // z is asked well after the crash and the restart's backoff.
+    let inputs = temp.write(
+        "inputs.jsonl",
+        "{\"at\": 0, \"source\": \"sx\", \"payload\": 1}\n{\"at\": 0, \"source\": \"sy\", \"payload\": 1}\n{\"at\": 3000, \"source\": \"sz\", \"payload\": 1}\n",
+    );
+    let port = free_port();
+    let _peer = start_worker(port, TOKEN, "b", &[], &["--serve"]);
+    let peers = temp.write("peers.json", &peers_text(port, TOKEN, r#"{"x": "b", "z": "b"}"#));
+    let out = run(
+        &temp,
+        &net,
+        &inputs,
+        &temp.path("t.json"),
+        &["--peers", peers.to_str().expect("a path")],
+        &[],
+    );
+    assert!(out.status.success(), "the run failed: {}", stderr(&out));
+    let said = stdout(&out);
+    assert_eq!(count(&said, "\"as\":\"y\""), 1, "y answered: {said}");
+    assert_eq!(count(&said, "\"as\":\"z\""), 1, "z answered after the restart: {said}");
+    assert_eq!(count(&said, "\"as\":\"x\""), 0, "x never answered: {said}");
+    let trace = std::fs::read_to_string(temp.path("t.json")).expect("the trace");
+    assert_eq!(count(&trace, "\"code\":\"crash\""), 1, "one call crashed: {trace}");
+    assert_eq!(count(&trace, "\"what\":\"restart\""), 1, "one restart, on the peer: {trace}");
+    // Started once here, once on the peer, and once more on the peer.
+    assert_eq!(std::fs::read_to_string(&log).unwrap_or_default().lines().count(), 3);
 }

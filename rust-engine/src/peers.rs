@@ -87,7 +87,8 @@ pub struct PlaceRange {
 /// `d-12` as (`d`, 12): a copy's path as its entry's path and number.
 fn split_copy(path: &str) -> Option<(&str, u64)> {
     let (stem, n) = path.rsplit_once('-')?;
-    if n.is_empty() || !n.bytes().all(|b| b.is_ascii_digit()) {
+    // No leading zero: a copy's number is written as `copy_id` writes it.
+    if n.is_empty() || !n.bytes().all(|b| b.is_ascii_digit()) || (n.len() > 1 && n.starts_with('0')) {
         return None;
     }
     Some((stem, n.parse().ok()?))
@@ -559,10 +560,10 @@ impl Peers {
             };
             // A range key `<entry>-<i>..<entry>-<j>` (inclusive, both ends
             // copies of one entry); its entry is checked at the plant.
-            let ends = split_copy(a).zip(split_copy(b));
+            let ends = split_copy(a).zip(split_copy(b)).filter(|_| !b.contains(".."));
             let Some(((stem, from), (stem_b, to))) = ends else {
                 return Err(bad(format!(
-                    "placement.'{}' is not a range of copies (`<entry>-<i>..<entry>-<j>`)",
+                    "placement.'{}' is not a range of copies (`<entry>-<i>..<entry>-<j>`, numbers without leading zeros)",
                     node
                 )));
             };

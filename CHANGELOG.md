@@ -14,7 +14,7 @@ Format minor 0.15. 449 fixtures (18 new under `spec/fixtures/share/`).
   entry's `args` in `"args"` (they are not added to the command); the program keeps a state for each `as`.
   A crash fails every open call of every entry, each as its own error. 1,233 drones can be one process.
   Entries sharing a process must agree on `timeout`, `env` and `may` (`check` refuses the one that
-  differs) and be placed together (the engine refuses a run that places them apart). Without `share`
+  differs); where they run is the peers file's, one process for each place (decision 0032). Without `share`
   nothing changes. Fixtures may say `as` and `args` on a scripted call (CONFORMANCE 5.1).
 - **Copies across peers** (decision 0032; no format minor, no fixture): the peers file's `placement` takes a
   counted entry's id (`"d": "b"`, all its copies) and a range of copies (`"d-0..d-249": "b"`, inclusive), as well

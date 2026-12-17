@@ -662,7 +662,7 @@ same path once resolved), and every copy of a counted entry that does (2.11), is
 not one for each entry: one start, one `hello` and `ready`, one `ping`, one restart and one stderr. (One for
 each place: entries the peers file puts on different peers, or some on a peer and some here, are one process
 at each place, which carries only that place's entries, with its own `maxInflight`, restart and crash;
-decision 0032.) Each
+decision 0032; the `hello`, and the notes about the process (`restart`, `term`, `kill`), name the first entry at that place.) Each
 entry is still a neuron of its own in everything else: its calls, `threshold`, `cost`, `gather`, `at`, its
 events and its place in the trace. What the program is told changes in two ways (3.2):
 
