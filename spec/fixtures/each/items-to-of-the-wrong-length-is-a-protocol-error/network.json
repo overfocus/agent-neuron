@@ -1,0 +1,54 @@
+{
+  "version": 0,
+  "name": "items-to-of-the-wrong-length-is-a-protocol-error",
+  "description": "An `itemsTo` whose length is not the payload's is a protocol error (3.2, 6.1): nothing is forwarded.",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "a",
+      "serve": [
+        "neuron-a"
+      ],
+      "each": true
+    },
+    {
+      "id": "b",
+      "run": [
+        "neuron-b"
+      ]
+    },
+    {
+      "id": "c",
+      "run": [
+        "neuron-c"
+      ]
+    },
+    {
+      "id": "d",
+      "run": [
+        "neuron-d"
+      ]
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "a"
+    },
+    {
+      "from": "a",
+      "to": "b"
+    },
+    {
+      "from": "a",
+      "to": "c"
+    },
+    {
+      "from": "a",
+      "to": "d"
+    }
+  ]
+}

@@ -1,0 +1,44 @@
+{
+  "version": 0,
+  "name": "items-to-a-link-no-item-reaches-is-cut",
+  "description": "A key reaches every outgoing link (5.4) whatever `itemsTo` names: the second answer's one item goes to b only, and c's older call on the key is cut.",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "a",
+      "serve": [
+        "neuron-a"
+      ],
+      "each": true
+    },
+    {
+      "id": "b",
+      "run": [
+        "neuron-b"
+      ]
+    },
+    {
+      "id": "c",
+      "run": [
+        "neuron-c"
+      ]
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "a"
+    },
+    {
+      "from": "a",
+      "to": "b"
+    },
+    {
+      "from": "a",
+      "to": "c"
+    }
+  ]
+}

@@ -1,0 +1,54 @@
+{
+  "version": 0,
+  "name": "items-to-gives-each-item-its-own-links",
+  "description": "A level 1 reply of a neuron with `each` may give each item its own `to` in `itemsTo` (3.2, decision 0034): x goes to b and d in link order, y (null) to the reply's `to`, c, and z ([]) nowhere.",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "a",
+      "serve": [
+        "neuron-a"
+      ],
+      "each": true
+    },
+    {
+      "id": "b",
+      "run": [
+        "neuron-b"
+      ]
+    },
+    {
+      "id": "c",
+      "run": [
+        "neuron-c"
+      ]
+    },
+    {
+      "id": "d",
+      "run": [
+        "neuron-d"
+      ]
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "a"
+    },
+    {
+      "from": "a",
+      "to": "b"
+    },
+    {
+      "from": "a",
+      "to": "c"
+    },
+    {
+      "from": "a",
+      "to": "d"
+    }
+  ]
+}

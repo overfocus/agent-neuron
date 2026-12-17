@@ -3,6 +3,14 @@
 One section per release (a tag `v0.N.P` on `main`, [decision 0029](docs/decisions/0029-release-identity.md)).
 What each release speaks is in [docs/VERSIONS.md](docs/VERSIONS.md).
 
+## Unreleased
+
+- **`itemsTo`: a `to` for each item** (decision 0034, SPEC 3.2 and 4.4; no format minor, level 1 `v` stays 1): a
+  level 1 reply on a neuron with `each` may give `"itemsTo"`, one entry per item, each a `to` (counted entries
+  included) or `null` for the reply's own routing. A busy neuron sends each item only where it belongs. A
+  wrong length, `itemsTo` without `each`, or an entry naming a neuron that is not a link is a `protocol`
+  error; an older engine ignores the field. 4 fixtures.
+
 ## v0.18.0 (2026-12-17)
 
 Format minor 0.15, unchanged; level 1 protocol 1; peer wire 2. 451 fixtures.

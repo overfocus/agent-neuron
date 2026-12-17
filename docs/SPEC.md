@@ -768,7 +768,7 @@ Neuron to engine:
 | `type` | Fields | Meaning |
 |---|---|---|
 | `ready` | `v` (1), `maxInflight` optional integer at least 1, default 1 | MUST be the first line |
-| `answer` | `re`, `payload`; optional `replaces` (string, or `null` to clear), optional `to` (array of ids) | an answer |
+| `answer` | `re`, `payload`; optional `replaces` (string, or `null` to clear), optional `to` (array of ids), optional `itemsTo` (with `each`: an array of `to`s or `null`, one per item) | an answer |
 | `quiet` | `re` | quiet |
 | `error` | `re`, `message`; without `re`, the process itself failed | failure |
 | `pong` | `n` | reply to `ping` |
@@ -808,9 +808,17 @@ whatever the order given, each once.
 `to: []` forwards nothing but the answer is still reported. On a neuron with `each` (2.4) the `payload`
 MUST be a JSON array (else the call fails, code `output`, 6.1), and the reply's `to` and `replaces`
 hold for the forward of every item. With the network's
-`ground` (4.5), an omitted `to` is the draw: one outgoing link by weight. A reply's `replaces`
-longer than 256 bytes, or a `to` that names a non-linked neuron (or a counted entry no copy of which
-is linked), or an
+`ground` (4.5), an omitted `to` is the draw: one outgoing link by weight.
+
+**Reply `itemsTo`** ([decision 0034](decisions/0034-where-each-item-goes.md)). On a neuron with `each`, an
+answer may route each item on its own: `itemsTo` is an array as long as the `payload` array, and its entry
+*i* is item *i*'s `to` (an array of ids, read as `to` is) or `null`, which gives the item the reply's `to`,
+or with none every outgoing link (or the draw of 4.5). The reply's `replaces` holds for every item.
+
+A reply's `replaces`
+longer than 256 bytes, or a `to` (or an `itemsTo` entry) that names a non-linked neuron (or a counted
+entry no copy of which is linked), an `itemsTo` on a neuron without `each`, one that is not an array, whose
+length is not the payload's or that has an entry neither an array nor `null`, or an
 `answer` without `payload`, is an error (6.1, code `protocol`).
 
 **Shutdown.** The engine closes stdin; after 2 s it sends SIGTERM to the
@@ -918,7 +926,7 @@ links is the only way a neuron reaches another neuron.
 
 **With `each`** (2.4) the engine emits, in place of the one forward, one forward per item of the answer, in
 the array's order: each as above, with its own id and that item as its `payload`, and the same `cause`,
-`trace`, `hops`, `to` and `replaces`. Each is a signal like any forward: it is delivered (4.2), its calls
+`trace`, `hops`, `to` (or the item's own, `itemsTo` of 3.2) and `replaces`. Each is a signal like any forward: it is delivered (4.2), its calls
 reserve from the trace's pool (10.2), and `maxHops` (5.3) and staleness (5.4) apply to it. An empty array
 forwards nothing, and, like a `to` of `[]`, makes nothing stale. With the draw of 4.5 each item draws its
 own link. The trace is not finished (7.2) while an item is still to be forwarded.
