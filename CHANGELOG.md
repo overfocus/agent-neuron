@@ -3,8 +3,16 @@
 One section per release (a tag `v0.N.P` on `main`, [decision 0029](docs/decisions/0029-release-identity.md)).
 What each release speaks is in [docs/VERSIONS.md](docs/VERSIONS.md).
 
-## Unreleased
+## v0.18.0 (2026-12-17)
 
+Format minor 0.15, unchanged; level 1 protocol 1; peer wire 2. 451 fixtures.
+
+- **The page host** (decision 0033, SPEC Appendix C): the engine in a web page, built as WebAssembly
+  (`rust-engine/web/`, `npm run engine:page`; `web/page.mjs` drives it from a page or Node, `npm run
+  demo:page`). The page answers the calls of `run` and `serve` neurons; counted entries and the ground run as
+  they do anywhere. It refuses `http`, `human`, composed files and shared processes. `tests/page.rs` runs every
+  fixture it can host on both hosts and requires the same events. A page is never over, so it lets go of the
+  work records of forgotten traces; `page_stats` (`stats()` in page.mjs) shows what it holds.
 - **A live run lets go of finished work** (decision 0020, as the page host of decision 0033 does): the work
   records of forgotten traces go while the producer may still inject, so a long `run --inputs -` no longer
   grows by a record per call. A run whose inputs are all known keeps every record until it ends.
