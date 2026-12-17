@@ -111,8 +111,7 @@ TRACE.md's merged reading (parked with B: no engine holds nothing today), and a
   the run. The keystone under carry-over, async play and the ground's other half.
 - **Presence** (item 3): a page-pending event on the MCP job pattern; item 2's
   grants are built, the org directory is not.
-- `describe_network` does not carry `ground` (the demos' manifest patch
-  evaporates); the `http` failure row has no fixture; SPEC questions #24 (both
+- `describe_network` carries `ground` since 2026-12-17, defaults resolved; the `http` failure row has no fixture; SPEC questions #24 (both
   engines disagree on a composed exit at its timeout instant), #21, #20, #19.
 
 ### 9. The Node question (decided to freeze, not delete; decided otherwise 2026-11-12)

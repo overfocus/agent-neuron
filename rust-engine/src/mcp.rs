@@ -1119,7 +1119,9 @@ fn refused_body(reason: String) -> Value {
 /// caller or the declaring file wrote it, never a resolved path), the header
 /// fields the file sets, `neurons` in the trace's own shape (plus `effect:
 /// true` where the file declares it, and `copyOf` on a counted entry's
-/// copies, SPEC 2.11) and `links`. A
+/// copies, SPEC 2.11), `links`, and `ground` when the file declares one
+/// (SPEC 4.5), with every default resolved, so a client ages a place's value
+/// as the engine does. A
 /// composed neuron's inner file is resolved against its declaring file's
 /// directory, as the runner resolves it; a file already open further up the
 /// tree is not described again but marked `cycle`, so a tree that loops back
@@ -1175,7 +1177,37 @@ fn describe(path: &Path, file: &str, composed: bool, open: &mut Vec<PathBuf>) ->
         .set_if("budget", net.budget.as_ref().map(trace::units_value))
         .set("neurons", Value::Arr(neurons))
         .set("links", Value::Arr(net.links.iter().map(trace::link_value).collect()))
+        .set_if("ground", net.ground.as_ref().map(ground_value))
         .build())
+}
+
+/// A file's ground as `describe` gives it: every field, the SPEC's defaults
+/// filled in (4.5); `deposit` only when the file declares one.
+fn ground_value(g: &crate::net::Ground) -> Value {
+    let deposit = g.deposit.as_ref().map(|d| {
+        Obj::new()
+            .str("on", d.on.clone())
+            .str("add", d.add.clone())
+            .set_if("by", d.by.clone().map(Value::Str))
+            .build()
+    });
+    // The file's numbers are finite (check refuses others); a whole one is
+    // written as an integer, as the file most likely wrote it.
+    let num = |v: f64| {
+        if v.fract() == 0.0 && v.abs() < 9.0e15 {
+            Value::Int(v as i64)
+        } else {
+            Value::float(v).unwrap_or(Value::Null)
+        }
+    };
+    Obj::new()
+        .set_if("deposit", deposit)
+        .set("evaporate", num(g.evaporate))
+        .set("select", Value::Bool(g.select))
+        .set("base", num(g.base))
+        .set("power", num(g.power))
+        .set("seed", Value::Int(g.seed))
+        .build()
 }
 
 fn tool(name: &str, description: &str, schema: Value) -> Value {
