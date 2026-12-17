@@ -542,3 +542,44 @@ fn a_run_under_nohup_outlives_a_hangup() {
     let status = engine.wait().expect("the engine ends");
     assert!(status.success() && done.exists(), "{status}");
 }
+
+/// A live run lets go of the work records of its forgotten traces, as the
+/// page host does: what it holds stays bounded however long the producer
+/// injects, and nothing writes to a record let go.
+#[test]
+fn a_live_run_lets_go_of_the_work_records_of_forgotten_traces() {
+    use rust_engine::{engine::Engine, fixture::Input, host::Ev, json::Value};
+    let temp = Temp::new("let-go");
+    let file = temp.write("net.json", &network(r#""run": ["/bin/cat"]"#));
+    let (outer, files) = rust_engine::runner::load_network_tree(&file).expect("the network loads");
+    let mut eng = Engine::new_real(Vec::new(), 0);
+    eng.plant(&outer, &files, Some(&temp.dir)).expect("it plants");
+    eng.set_stream(Box::new(|_: Value| {}));
+    assert!(eng.start_serves_err().is_none());
+    let post = eng.go_live(Box::new(|_: &str| {}));
+    let n = 400;
+    let producer = std::thread::spawn(move || {
+        for i in 0..n {
+            let input = Input {
+                at: 0,
+                source: "src".into(),
+                payload: Value::Int(i),
+                replaces: None,
+                budget: None,
+            };
+            post.post(Ev::Inject(Box::new(input)));
+            std::thread::sleep(Duration::from_millis(3));
+        }
+        // The last calls end, and their traces are forgotten, while the run
+        // is still live.
+        std::thread::sleep(Duration::from_millis(1500));
+        post.post(Ev::InputsClosed);
+    });
+    let _ = eng.run();
+    producer.join().expect("the producer");
+    let stats = eng.page_stats();
+    let get = |k: &str| stats.get(k).and_then(Value::as_u64).unwrap_or(u64::MAX);
+    assert_eq!(get("works"), n as u64, "{}", rust_engine::json::write(&stats));
+    assert!(get("held") < 40, "most records let go: {}", rust_engine::json::write(&stats));
+    assert_eq!(get("ghostWrites"), 0, "{}", rust_engine::json::write(&stats));
+}
