@@ -153,7 +153,7 @@ of my own, written into a scratch directory outside the repository.
 ```sh
 cargo fmt --check                                   # max_width 140 (rustfmt.toml)
 cargo clippy --all-targets -- -D warnings           # zero
-cargo test                                          # 395: unit 49, args 4, check 37, composed_identity 7, confine 24, desk 17, format 2, http 26, layout 2, live 14, mcp 34, mcp_http 8, mounts 16, peers 70, real 70, result 5, settings 8, version 2
+cargo test                                          # 401: unit 49, args 4, check 37, composed_identity 7, confine 24, desk 17, format 2, http 26, layout 2, live 14, mcp 34, mcp_http 8, mounts 16, peers 76, real 70, result 5, settings 8, version 2
 cargo run --manifest-path rust-engine/Cargo.toml -- conform spec/fixtures   # 449, 0, 0
 cargo run --manifest-path rust-engine/Cargo.toml -- conform spec/probes     # 10, 0, 0
 target/debug/neuron-engine run spec/examples/alerts.network.json --inputs spec/examples/alerts.inputs.jsonl --trace alert.json
@@ -445,11 +445,15 @@ the machines that execute some of the network's neurons, and
 `neuron-engine peer --listen <addr> --token <hex> [--name <n>]` is the worker.
 
 - **The peers file** is a side file, as `--grants` is (decision 0010):
-  `{version: 0, self?, peers: [{name, address, token}], placement: {neuron id:
-  peer name}}`, closed, the token 16 to 128 hex characters compared in constant
+  `{version: 0, self?, peers: [{name, address, token}], placement: {key:
+  peer name}}`, closed, a key being a node path, a counted entry (`"d"`: all its copies), or a range of
+  its copies (`"d-0..d-249"`, inclusive); the most specific key wins (a copy, then a range, then the
+  entry), two ranges that share a copy are refused (decision 0032), the token 16 to 128 hex characters compared in constant
   time at the handshake. Errors name the file. A placement that names a neuron
   the network does not declare, or one that is not `run`, `serve` or `network`,
-  refuses the run at the plant.
+  or a range that is out of the entry's count or over an entry that is not counted,
+  refuses the run at the plant. The entries of a shared `serve` file (SPEC 2.10)
+  placed apart are one process for each place, not a refusal.
 - **The wire** is newline-delimited JSON over TCP: a `hello`, then
   `call` / `done` pairs. Version 1 has one call at a time per connection. Version 2
   (decision 0030, step 4) has many: calls tagged with an id and answered in any order,
@@ -685,7 +689,7 @@ network that names the file is one process.
   (`check`) refuses the entry whose `timeout`, `env` or `may` differs from the first of its file, and a
   counted entry whose command has `{i}`.
 - **The engine**: `INode.serve` is the node that runs the neuron's calls, itself or the first entry of the
-  instance that names the same file (`plant_net` also refuses entries placed on different peers). Every
+  instance that names the same file (entries placed on different places are one process each: `plant_net` keys them by file and place, decision 0032). Every
   map and function of a process (`serves`, slots, queue, ping, restart, graces) is keyed by that node, and
   `Engine::srv` turns a call's node into it: the helpers that take a node (`proc_of`, `free_slot_of`,
   `drain_serve`, `l1_write` and the rest) do it themselves, so the process-level code, which already took

@@ -428,6 +428,8 @@ struct Inst {
 
 struct INode {
     inst: u32,
+    /// A copy of a counted entry (2.11).
+    copied: bool,
     kind: Kind,
     display: String,
     threshold: u64,
@@ -1155,17 +1157,65 @@ impl Engine {
         // node's inside is not planted here, so a path into a placed one is a
         // mistake — that tree lives on the peer.
         if let Some(peers) = &self.peers {
+            // The copies of each counted entry (2.11), by the entry's path:
+            // a key may name the entry, or a range of its copies.
+            let mut copies: HashMap<&str, (u64, usize)> = HashMap::new();
+            for (i, n) in self.nodes.iter().enumerate() {
+                if n.copied {
+                    if let Some((stem, _)) = n.prog.rsplit_once('-') {
+                        let e = copies.entry(stem).or_insert((0, i));
+                        e.0 += 1;
+                    }
+                }
+            }
+            let carries = |n: &INode| matches!(n.kind, Kind::Run(_) | Kind::Serve(_) | Kind::Network(_));
+            let not_carried = |path: &str| {
+                format!(
+                    "the peers file places '{}', and this engine carries only `run` and `serve` neurons, and whole networks, to a peer",
+                    path
+                )
+            };
+            for r in peers.ranges.iter() {
+                let key = format!("{}-{}..{}-{}", r.stem, r.from, r.stem, r.to);
+                match copies.get(r.stem.as_str()) {
+                    None => {
+                        self.refused = Some(format!(
+                            "the peers file places '{}', and '{}' is not a counted entry of this network",
+                            key, r.stem
+                        ));
+                        return Ok(());
+                    }
+                    Some(&(count, _)) if r.to >= count => {
+                        self.refused = Some(format!(
+                            "the peers file places '{}', and '{}' has {} {} (0 to {})",
+                            key,
+                            r.stem,
+                            count,
+                            if count == 1 { "copy" } else { "copies" },
+                            count - 1
+                        ));
+                        return Ok(());
+                    }
+                    Some(&(_, first)) if !carries(&self.nodes[first]) => {
+                        self.refused = Some(not_carried(&key));
+                        return Ok(());
+                    }
+                    Some(_) => {}
+                }
+            }
             for path in peers.placement.keys() {
-                match self.nodes.iter().find(|n| n.prog == *path) {
+                let found = self
+                    .nodes
+                    .iter()
+                    .find(|n| n.prog == *path)
+                    .or_else(|| copies.get(path.as_str()).map(|&(_, i)| &self.nodes[i]));
+                match found {
                     None => {
                         self.refused = Some(format!("the peers file places '{}', which this network does not declare", path));
                         return Ok(());
                     }
-                    Some(n) if !matches!(n.kind, Kind::Run(_) | Kind::Serve(_) | Kind::Network(_)) => {
-                        self.refused = Some(format!(
-                            "the peers file places '{}', and this engine carries only `run` and `serve` neurons, and whole networks, to a peer",
-                            path
-                        ));
+                    Some(n) if !carries(n) => {
+                        self.refused = Some(not_carried(path));
                         return Ok(());
                     }
                     Some(_) => {}
@@ -1251,6 +1301,7 @@ impl Engine {
         let id = "__call".to_string();
         self.nodes.push(INode {
             inst,
+            copied: false,
             peer: None,
             serve: node,
             share: None,
@@ -1295,9 +1346,9 @@ impl Engine {
             budget: net.budget.clone(),
         });
         let mut local: HashMap<String, usize> = HashMap::new();
-        // The first entry of each shared neuron file: the others run in its
-        // process (2.10).
-        let mut shared: HashMap<&str, usize> = HashMap::new();
+        // The first entry of each shared neuron file at each place (this machine
+        // or a peer): the others there run in its process (2.10).
+        let mut shared: HashMap<(&str, Option<usize>), usize> = HashMap::new();
         if inst == 0 {
             // Only the outer network can carry a ground (4.5; 2.6 refuses a
             // composed one): its instance is 0 here, and the generator and
@@ -1311,7 +1362,7 @@ impl Engine {
             // in the tree (`audit`, `review/wrap`), so a composed node inside a
             // hosted graph can be placed too — nesting all the way down.
             let prog = format!("{}{}", prefix, n.id);
-            let peer = self.peers.as_ref().and_then(|p| p.placement.get(&prog).copied());
+            let peer = self.peers.as_ref().and_then(|p| p.place(&prog, n.copy_of.is_some()));
             let (cmd, env) = match &n.kind {
                 Kind::Run(cmd) | Kind::Serve(cmd) => (cmd.clone(), n.opts.env.clone()),
                 _ => (Vec::new(), Vec::new()),
@@ -1352,28 +1403,14 @@ impl Engine {
                 self.inner_effects = true;
             }
             let serve = match n.share.as_ref().filter(|_| matches!(n.kind, Kind::Serve(_))) {
-                Some(share) => *shared.entry(share.file.as_str()).or_insert(node),
+                Some(share) => *shared.entry((share.file.as_str(), peer)).or_insert(node),
                 None => node,
             };
-            if serve != node && self.nodes[serve].peer != peer {
-                let at = |p: Option<usize>| match (p, self.peers.as_ref()) {
-                    (Some(p), Some(peers)) => format!("peer {}", peers.name(p)),
-                    _ => "this machine".to_string(),
-                };
-                return Err(format!(
-                    "'{}' and '{}' share one process and are placed apart: '{}' on {}, '{}' on {}",
-                    self.nodes[serve].display,
-                    n.id,
-                    self.nodes[serve].display,
-                    at(self.nodes[serve].peer),
-                    n.id,
-                    at(peer)
-                ));
-            }
             self.nodes.push(INode {
                 serve,
                 share: n.share.as_ref().map(|s| s.args.clone()),
                 inst,
+                copied: n.copy_of.is_some(),
                 peer,
                 kind: n.kind.clone(),
                 display: n.id.clone(),

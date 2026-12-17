@@ -498,7 +498,7 @@ that is also a copy's, a composed file's `entry` or `exit` or the ground's `depo
 counted entries declaring more than 100000 neurons in one file (2.11) (errors); each refusal of `count` or `group` is
 said once: a refused one still marks its entry counted, or its link a group link, to the rules after it; a settings file of a neuron that lists `env` names that cannot be read, or with a line that is not
 `NAME=value` (2.4) (error, naming the file, and the line or the reason, never the text); `args` on an entry whose file is an `http` or `human` neuron (error; on a neuron written
-inline `args` is an unknown field, and a string of it that is not a literal is a schema violation, 2); `share` that is not `true`, one in a neuron's file that is not a `serve` neuron, one in a file that names a minor below 0.15, one on an entry or on a neuron written inline (2.10) (errors); entries of one shared process (2.10) that differ in `timeout`, `env` or `may`, and a counted entry on a shared file whose command has `{i}` (2.10, 2.11) (errors: one for each entry that differs from the first entry that names the file, each naming that first entry and itself). That they are placed on the same peer is the peers file's, and the engine refuses a run that places them apart before anything starts.
+inline `args` is an unknown field, and a string of it that is not a literal is a schema violation, 2); `share` that is not `true`, one in a neuron's file that is not a `serve` neuron, one in a file that names a minor below 0.15, one on an entry or on a neuron written inline (2.10) (errors); entries of one shared process (2.10) that differ in `timeout`, `env` or `may`, and a counted entry on a shared file whose command has `{i}` (2.10, 2.11) (errors: one for each entry that differs from the first entry that names the file, each naming that first entry and itself). Where they run is the peers file's: entries placed on one place are one process there, one process for each place (2.10).
 
 ### 2.8 Field budget (informative)
 
@@ -659,7 +659,10 @@ file that uses it: the fold forbids going below its inside.
 **`share`.** A `serve` neuron's file may say `"share": true` (format minor 0.15; [decision
 0030](decisions/0030-many-calls-few-connections.md)). Every entry of one network that names that file (the
 same path once resolved), and every copy of a counted entry that does (2.11), is then **one process**,
-not one for each entry: one start, one `hello` and `ready`, one `ping`, one restart and one stderr. Each
+not one for each entry: one start, one `hello` and `ready`, one `ping`, one restart and one stderr. (One for
+each place: entries the peers file puts on different peers, or some on a peer and some here, are one process
+at each place, which carries only that place's entries, with its own `maxInflight`, restart and crash;
+decision 0032; the `hello`, and the notes about the process (`restart`, `term`, `kill`), name the first entry at that place.) Each
 entry is still a neuron of its own in everything else: its calls, `threshold`, `cost`, `gather`, `at`, its
 events and its place in the trace. What the program is told changes in two ways (3.2):
 
@@ -677,8 +680,9 @@ events and its place in the trace. What the program is told changes in two ways 
 
 Entries sharing a process must **agree** on what shapes it: `timeout` (the start, the call and the ping
 all use it), `env` (as a set) and `may` (the confinement of the one process), each as the entries have it
-once laid over the file's; and they are placed together, all on one peer or all here (2.7: `check`
-refuses the first, the engine the second when it plants the network). A counted entry's copies agree
+once laid over the file's (2.7: `check` refuses the one that differs). Where they run does not have to
+agree: the entries placed on one peer are one process on it, those placed here one process here (decision
+0032). A counted entry's copies agree
 by being copies, and its file's command has no `{i}`, which would make them many. `share` is
 allowed only in a `serve` neuron's own file: on an entry, on a neuron written inline, or in a file of
 another kind it is an error (2.7). The entries of one *instance* of a network share a process; two
@@ -1799,11 +1803,9 @@ expressed, is in [decisions/0002](decisions/0002-alert-storm-mapping.md).
   answer's items; a bound on how many items one answer may forward. (The join for them is `gather`, 5.5.)
 - Gather, later ([decision 0031](decisions/0031-large-swarms.md)): a gather across traces or by a key; one
   that delivers in batches before it closes; `gather` in a neuron's own file (2.10).
-- Count, later ([decision 0031](decisions/0031-large-swarms.md)): placing a counted entry's copies on different
-  peers; a group link between two counted entries (one to one, or all to all); `count` on a `network`
-  neuron.
-- Share, later ([decision 0030](decisions/0030-many-calls-few-connections.md)): entries of one file on different
-  peers; entries that differ in `timeout` (a process-wide limit and a call's limit apart); `share` for a `run`
+- Count, later ([decision 0031](decisions/0031-large-swarms.md)): a group link between two counted entries (one
+  to one, or all to all); `count` on a `network` neuron.
+- Share, later ([decision 0030](decisions/0030-many-calls-few-connections.md)): entries that differ in `timeout` (a process-wide limit and a call's limit apart); `share` for a `run`
   neuron; `hello` naming every entry.
 - Retry, later ([decision 0022](decisions/0022-what-a-swarm-needs.md)): a wait that grows, a retry that
   depends on the failure's code, and a limit on retries across a trace.

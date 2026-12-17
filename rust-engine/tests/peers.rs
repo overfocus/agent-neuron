@@ -575,44 +575,6 @@ fn a_placement_of_an_unknown_neuron_refuses_the_run() {
     );
 }
 
-/// Entries that share one process (SPEC 2.10) are all on the same peer or all
-/// here: `check` cannot see the peers file, so the plant refuses the run.
-#[test]
-fn entries_that_share_a_process_are_not_placed_apart() {
-    let temp = Temp::new("share-apart");
-    temp.write("w.neuron.json", r#"{"version": 0, "serve": ["/bin/cat"], "share": true}"#);
-    let net = temp.write(
-        "net.json",
-        r#"{
-  "version": 0,
-  "name": "share-apart",
-  "neurons": [
-    {"id": "src", "description": "in", "source": true},
-    {"id": "a", "neuron": "w.neuron.json"},
-    {"id": "b", "neuron": "w.neuron.json"}
-  ],
-  "links": [{"from": "src", "to": "a"}, {"from": "src", "to": "b"}]
-}
-"#,
-    );
-    let inputs = temp.write("inputs.jsonl", INPUTS);
-    let peers = temp.write("peers.json", &peers_text(free_port(), TOKEN, "{\"a\": \"b\"}"));
-    let out = run(
-        &temp,
-        &net,
-        &inputs,
-        &temp.path("trace.json"),
-        &["--peers", peers.to_str().expect("a path")],
-        &[],
-    );
-    assert!(!out.status.success(), "entries of one process placed apart must refuse the run");
-    assert!(
-        stderr(&out).contains("'a' and 'b' share one process and are placed apart: 'a' on peer b, 'b' on this machine"),
-        "the refusal reads: {}",
-        stderr(&out)
-    );
-}
-
 #[test]
 fn a_wrong_token_fails_the_call() {
     let temp = Temp::new("token");
@@ -4288,4 +4250,344 @@ fn a_peer_without_a_cap_has_every_call_open_at_once() {
             .join(" | ")
     });
     assert_eq!((tap.of("calls"), tap.of("call")), (1, 0), "one line for the forward");
+}
+
+// -- Decision 0032: the copies of a counted entry across peers --------------
+
+/// Six copies that answer, placed by `placement` on peers `b` and `c` (a tap
+/// in front of each): how many calls each peer was sent, and the answers.
+fn placed_copies(placement: &str) -> (usize, usize, usize) {
+    let temp = Temp::new("copies");
+    let net = temp.write(
+        "net.json",
+        r#"{
+  "version": 0,
+  "name": "copies",
+  "neurons": [
+    {"id": "src", "description": "in", "source": true},
+    {"id": "d", "description": "echo", "run": ["/bin/cat"], "count": 6}
+  ],
+  "links": [{"from": "src", "to": "d", "group": true}]
+}
+"#,
+    );
+    let inputs = temp.write("inputs.jsonl", INPUTS);
+    let (pb, pc) = (free_port(), free_port());
+    let _b = start_worker(pb, TOKEN, "b", &[], &[]);
+    let _c = start_worker(pc, TOKEN, "c", &[], &[]);
+    let (tb, tc) = (tap(pb), tap(pc));
+    let peers = temp.write("peers.json", &peers_file("a", &[("b", tb.port), ("c", tc.port)], placement));
+    let out = run(
+        &temp,
+        &net,
+        &inputs,
+        &temp.path("t.json"),
+        &["--peers", peers.to_str().expect("a path")],
+        &[],
+    );
+    assert!(out.status.success(), "the run failed: {}", stderr(&out));
+    (tb.targets(), tc.targets(), count(&stdout(&out), "\"n\":1"))
+}
+
+/// A key naming a counted entry places all its copies; a range key places a
+/// span (inclusive); a key naming one copy still works. Where keys overlap the
+/// most specific wins: a copy over a range over the entry.
+#[test]
+fn copies_are_placed_by_entry_by_range_and_by_copy() {
+    assert_eq!(placed_copies(r#"{"d": "b"}"#), (6, 0, 6), "the entry");
+    assert_eq!(placed_copies(r#"{"d-0..d-3": "b", "d-4..d-5": "c"}"#), (4, 2, 6), "two ranges");
+    assert_eq!(
+        placed_copies(r#"{"d-0": "c", "d-1": "b", "d-2..d-2": "b"}"#),
+        (2, 1, 6),
+        "a copy, a one-copy range, the rest here"
+    );
+    // The entry for all, a range over it, one copy over the range.
+    assert_eq!(
+        placed_copies(r#"{"d": "b", "d-4..d-5": "c", "d-5": "b"}"#),
+        (5, 1, 6),
+        "a copy beats a range beats the entry"
+    );
+}
+
+/// What the engine says of a placement it cannot keep: the run is refused and
+/// nothing starts.
+#[test]
+fn a_placement_of_copies_that_cannot_be_kept_is_refused() {
+    let temp = Temp::new("copies-refused");
+    let net = temp.write(
+        "net.json",
+        r#"{
+  "version": 0,
+  "name": "refused",
+  "neurons": [
+    {"id": "src", "description": "in", "source": true},
+    {"id": "d", "description": "echo", "run": ["/bin/cat"], "count": 4},
+    {"id": "e", "description": "echo", "run": ["/bin/cat"], "count": 4},
+    {"id": "w", "description": "echo", "run": ["/bin/cat"]}
+  ],
+  "links": [{"from": "src", "to": "d", "group": true}]
+}
+"#,
+    );
+    let inputs = temp.write("inputs.jsonl", INPUTS);
+    let cases = [
+        (r#"{"d-0..d-4": "b"}"#, "'d' has 4 copies (0 to 3)"),
+        (r#"{"d-3..d-1": "b"}"#, "is reversed"),
+        (r#"{"w-0..w-1": "b"}"#, "'w' is not a counted entry"),
+        (r#"{"d-0..d-2": "b", "d-2..d-3": "b"}"#, "overlaps the range 'd-0..d-2'"),
+        (r#"{"d-0..e-3": "b"}"#, "spans two entries, 'd' and 'e'"),
+        (r#"{"d-0..d-": "b"}"#, "is not a range of copies"),
+        (r#"{"d-00..d-01": "b"}"#, "is not a range of copies"),
+        (r#"{"d-0..d-3..d-5": "b"}"#, "is not a range of copies"),
+        (r#"{"d-9": "b"}"#, "does not declare"),
+    ];
+    for (placement, says) in cases {
+        let peers = temp.write("peers.json", &peers_text(free_port(), TOKEN, placement));
+        let out = run(
+            &temp,
+            &net,
+            &inputs,
+            &temp.path("t.json"),
+            &["--peers", peers.to_str().expect("a path")],
+            &[],
+        );
+        assert!(!out.status.success(), "{placement} must refuse the run");
+        assert!(stderr(&out).contains(says), "{placement}: the refusal reads: {}", stderr(&out));
+    }
+}
+
+/// Compare two traces event for event (t zeroed, ids renormalised).
+fn same_trace(a: &Path, b: &Path) {
+    let (a, b) = (events(a), events(b));
+    assert_eq!(a.len(), b.len(), "the event counts differ: {:?} vs {:?}", a, b);
+    for (i, (x, y)) in a.iter().zip(&b).enumerate() {
+        assert!(
+            x.deep_eq(y),
+            "event {} differs:\n  local: {}\n  peers: {}",
+            i,
+            json::write(x),
+            json::write(y)
+        );
+    }
+}
+
+/// A counted entry split over two peers is the local run: the same answers and
+/// the same events. The copies wait 0.1 s times their number, so the answers
+/// come in one order wherever they run.
+#[test]
+fn a_counted_entry_split_over_two_peers_is_the_local_run() {
+    let temp = Temp::new("copies-split");
+    let net = temp.write(
+        "net.json",
+        r#"{
+  "version": 0,
+  "name": "split",
+  "neurons": [
+    {"id": "src", "description": "in", "source": true},
+    {"id": "d", "description": "echo", "run": ["/bin/sh", "-c", "read line; sleep 0.{i}; printf '{\"c\":{i},\"got\":%s}' \"$line\""], "count": 4, "timeout": 20000}
+  ],
+  "links": [{"from": "src", "to": "d", "group": true}]
+}
+"#,
+    );
+    let inputs = temp.write("inputs.jsonl", INPUTS);
+    let local = run(&temp, &net, &inputs, &temp.path("local.json"), &[], &[]);
+    assert!(local.status.success(), "the local run failed: {}", stderr(&local));
+    let (pb, pc) = (free_port(), free_port());
+    let _b = start_worker(pb, TOKEN, "b", &[], &[]);
+    let _c = start_worker(pc, TOKEN, "c", &[], &[]);
+    let peers = temp.write(
+        "peers.json",
+        &peers_file("a", &[("b", pb), ("c", pc)], r#"{"d-0..d-1": "b", "d-2..d-3": "c"}"#),
+    );
+    let split = run(
+        &temp,
+        &net,
+        &inputs,
+        &temp.path("split.json"),
+        &["--peers", peers.to_str().expect("a path")],
+        &[],
+    );
+    assert!(split.status.success(), "the split run failed: {}", stderr(&split));
+    assert_eq!(count(&stdout(&split), "\"got\""), 4, "{}", stdout(&split));
+    assert_eq!(stdout(&local), stdout(&split));
+    same_trace(&temp.path("local.json"), &temp.path("split.json"));
+}
+
+/// A shared serve (2.10) whose copies are placed apart is one process for
+/// each place, one connection to each peer, and the local shared run's trace.
+/// `placement` is for four copies; `peers` how many places are peers, and
+/// `here` whether any place is this machine.
+fn shared_split(placement: &str, peers: usize, here: bool) {
+    let temp = Temp::new("shared-split");
+    let log = temp.path("starts.log");
+    temp.write(
+        "w.neuron.json",
+        &format!(
+            "{{\"version\": 0, \"description\": \"keeps a state for each entry\", \"share\": true, \"serve\": [\"python3\", \"{}\", \"{}\"]}}",
+            progs("share_echo.py"),
+            log.to_string_lossy()
+        ),
+    );
+    let net = temp.write(
+        "network.json",
+        r#"{
+  "version": 0, "name": "shared-split", "description": "four copies, one process a place",
+  "neurons": [
+    {"id": "src", "source": true},
+    {"id": "d", "neuron": "w.neuron.json", "count": 4, "args": ["--n", "{i}"]}
+  ],
+  "links": [{"from": "src", "to": "d", "group": true}]
+}
+"#,
+    );
+    let inputs = temp.write("inputs.jsonl", INPUTS);
+    let local = run(&temp, &net, &inputs, &temp.path("local.json"), &[], &[]);
+    assert!(local.status.success(), "the local run failed: {}", stderr(&local));
+    assert_eq!(std::fs::read_to_string(&log).unwrap_or_default(), "start\n", "one process locally");
+    std::fs::remove_file(&log).expect("the log");
+
+    let (pb, pc) = (free_port(), free_port());
+    let _b = start_worker(pb, TOKEN, "b", &[], &["--serve"]);
+    let _c = start_worker(pc, TOKEN, "c", &[], &["--serve"]);
+    let (tb, tc) = (tap(pb), tap(pc));
+    let file = temp.write("peers.json", &peers_file("a", &[("b", tb.port), ("c", tc.port)], placement));
+    let split = run(
+        &temp,
+        &net,
+        &inputs,
+        &temp.path("split.json"),
+        &["--peers", file.to_str().expect("a path")],
+        &[],
+    );
+    assert!(split.status.success(), "the split run failed: {}", stderr(&split));
+    assert_eq!(count(&stdout(&split), "\"calls\":1"), 4, "{}", stdout(&split));
+    let places = peers + here as usize;
+    let started = std::fs::read_to_string(&log).unwrap_or_default();
+    assert_eq!(started.lines().count(), places, "one process a place: {started:?}");
+    let taps = [&tb, &tc];
+    for (i, t) in taps.iter().enumerate() {
+        let used = i < peers;
+        assert_eq!(
+            t.conns.load(Ordering::SeqCst),
+            used as usize,
+            "one connection to a peer that has copies"
+        );
+        assert_eq!(t.of("serve_start"), used as usize, "one process on it");
+    }
+    same_trace(&temp.path("local.json"), &temp.path("split.json"));
+}
+
+#[test]
+fn a_shared_serve_split_over_two_peers_is_two_processes() {
+    shared_split(r#"{"d-0..d-1": "b", "d-2..d-3": "c"}"#, 2, false);
+    // The entry's key, and a range taking part of it elsewhere.
+    shared_split(r#"{"d": "b", "d-2..d-3": "c"}"#, 2, false);
+}
+
+#[test]
+fn a_shared_serve_split_between_a_peer_and_this_machine_is_two_processes() {
+    shared_split(r#"{"d-0..d-1": "b"}"#, 1, true);
+}
+
+/// A thousand counted neurons over four peers by four range keys: one
+/// connection to each, and every call answered.
+#[test]
+fn a_thousand_copies_over_four_peers_use_four_connections() {
+    let temp = Temp::new("copies-thousand");
+    let net = temp.write(
+        "net.json",
+        r#"{
+  "version": 0,
+  "name": "thousand",
+  "neurons": [
+    {"id": "src", "description": "in", "source": true},
+    {"id": "d", "description": "echo", "run": ["/bin/sh", "-c", "cat; sleep 0.3"], "count": 1000, "timeout": 60000}
+  ],
+  "links": [{"from": "src", "to": "d", "group": true}]
+}
+"#,
+    );
+    let inputs = temp.write("inputs.jsonl", INPUTS);
+    let names = ["p", "q", "r", "s"];
+    let workers: Vec<(Worker, u16)> = names
+        .iter()
+        .map(|n| {
+            let port = free_port();
+            (start_worker(port, TOKEN, n, &[], &[]), port)
+        })
+        .collect();
+    let taps: Vec<Tap> = workers.iter().map(|(_, port)| tap(*port)).collect();
+    let list: Vec<(&str, u16)> = names.iter().zip(&taps).map(|(n, t)| (*n, t.port)).collect();
+    let placement = r#"{"d-0..d-249": "p", "d-250..d-499": "q", "d-500..d-749": "r", "d-750..d-999": "s"}"#;
+    let peers = temp.write("peers.json", &peers_file("a", &list, placement));
+    let out = run(
+        &temp,
+        &net,
+        &inputs,
+        &temp.path("t.json"),
+        &["--peers", peers.to_str().expect("a path")],
+        &[],
+    );
+    assert!(out.status.success(), "the run failed: {}", stderr(&out));
+    assert_eq!(count(&stdout(&out), "\"n\":1"), 1000, "a thousand answers");
+    for t in &taps {
+        assert_eq!(t.conns.load(Ordering::SeqCst), 1, "one connection to each peer");
+        assert_eq!(t.targets(), 250, "each peer was sent its span");
+    }
+}
+
+/// The processes of a split shared serve are independent: a crash on one
+/// place fails its open call, restarts it there, and the entries of the other
+/// place go on answering; the restarted process answers its place's next call.
+#[test]
+fn a_crash_on_one_place_of_a_shared_serve_leaves_the_other_alone() {
+    let temp = Temp::new("shared-crash");
+    let log = temp.path("starts.log");
+    temp.write(
+        "w.neuron.json",
+        &format!(
+            "{{\"version\": 0, \"description\": \"crashes when asked for x\", \"share\": true, \"serve\": [\"python3\", \"{}\", \"{}\"]}}",
+            progs("share_crash.py"),
+            log.to_string_lossy()
+        ),
+    );
+    let net = temp.write(
+        "network.json",
+        r#"{
+  "version": 0, "name": "shared-crash", "description": "x and z on a peer, y here",
+  "neurons": [
+    {"id": "sx", "source": true}, {"id": "sy", "source": true}, {"id": "sz", "source": true},
+    {"id": "x", "neuron": "w.neuron.json"}, {"id": "y", "neuron": "w.neuron.json"}, {"id": "z", "neuron": "w.neuron.json"}
+  ],
+  "links": [{"from": "sx", "to": "x"}, {"from": "sy", "to": "y"}, {"from": "sz", "to": "z"}]
+}
+"#,
+    );
+    // z is asked well after the crash and the restart's backoff.
+    let inputs = temp.write(
+        "inputs.jsonl",
+        "{\"at\": 0, \"source\": \"sx\", \"payload\": 1}\n{\"at\": 0, \"source\": \"sy\", \"payload\": 1}\n{\"at\": 3000, \"source\": \"sz\", \"payload\": 1}\n",
+    );
+    let port = free_port();
+    let _peer = start_worker(port, TOKEN, "b", &[], &["--serve"]);
+    let peers = temp.write("peers.json", &peers_text(port, TOKEN, r#"{"x": "b", "z": "b"}"#));
+    let out = run(
+        &temp,
+        &net,
+        &inputs,
+        &temp.path("t.json"),
+        &["--peers", peers.to_str().expect("a path")],
+        &[],
+    );
+    assert!(out.status.success(), "the run failed: {}", stderr(&out));
+    let said = stdout(&out);
+    assert_eq!(count(&said, "\"as\":\"y\""), 1, "y answered: {said}");
+    assert_eq!(count(&said, "\"as\":\"z\""), 1, "z answered after the restart: {said}");
+    assert_eq!(count(&said, "\"as\":\"x\""), 0, "x never answered: {said}");
+    let trace = std::fs::read_to_string(temp.path("t.json")).expect("the trace");
+    assert_eq!(count(&trace, "\"code\":\"crash\""), 1, "one call crashed: {trace}");
+    assert_eq!(count(&trace, "\"what\":\"restart\""), 1, "one restart, on the peer: {trace}");
+    // Started once here, once on the peer, and once more on the peer.
+    assert_eq!(std::fs::read_to_string(&log).unwrap_or_default().lines().count(), 3);
 }
