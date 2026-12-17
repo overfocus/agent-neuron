@@ -14,9 +14,13 @@
 // `--peers` placement works with plain neuron ids: a graph hosted by a peer can
 // itself be spread over peers, and from outside it is still one neuron.
 //
-// The wire is newline-delimited JSON over TCP, `v` 1, one call at a time per
-// connection: a `hello` (the peer's name and the run's token), then `call` /
-// `done` pairs. The outcome is classified on the peer — one tagged object per
+// The wire is newline-delimited JSON over TCP: a `hello` (the peer's name and
+// the run's token), then `call` / `done` pairs. `v` 1 carries one call at a
+// time per connection. `v` 2 (decision 0030, step 4) carries many: calls
+// tagged with their id, answered in any order, `cancel` a message on the same
+// connection, the worker's `maxInflight` in its hello answer, and a forward to
+// many neurons on one peer as one `calls` line. The driver offers 2 and
+// speaks 1 to a peer that answers only 1. The outcome is classified on the peer — one tagged object per
 // `host::L0Out` variant — so the engine applies the same rules to it as to a
 // local program's, down to the stderr head a failure carries.
 //
@@ -24,19 +28,20 @@
 // time, and the wire is for a network the deployer already trusts (docs/P2P.md,
 // security posture; a MAC per line is P1). A peer executes exactly what its
 // driver's call names — that is what being a worker means — so the token gates
-// a trusted network, not untrusted code. Cancellation is the socket's shutdown,
-// as the http client's is; a peer that stops answering fails its call at the
-// call's timeout, never retried. P0 carries `run` neurons only, and the worker
-// holds a call's connection until its own backstop: the `cancel` message is P1.
+// a trusted network, not untrusted code. Cancellation is a `cancel` message
+// naming the call (version 2, on the shared connection) or the socket's shutdown
+// (version 1, as the http client's is); a peer that stops answering fails its
+// call at the call's timeout, never retried.
 use crate::engine::{Engine, GraphOut, HostedCall, HostedReq};
 use crate::host::{self, L0Out};
 use crate::json::{self, Obj, Value};
 use crate::net::{Kind, NetFiles, Network};
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream, ToSocketAddrs};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -56,6 +61,9 @@ const CANCEL_WRITE_MS: u64 = 500;
 /// the call, and a worker that kept a program alive past it would leave work
 /// nobody can report. P1's `cancel` makes this backstop rarely reached.
 const BACKSTOP_MS: u64 = 5_000;
+/// The most targets one `calls` (or `signals`) line carries; a forward to more
+/// neurons on one peer crosses as several lines.
+const MULTICAST_MAX: usize = 1024;
 
 /// One peer: a name the peers file uses, where it listens, and the run's shared
 /// secret.
@@ -81,14 +89,35 @@ pub struct Peers {
     /// one connection per generation (decision 0013, P1). Nothing of the
     /// engine's ids crosses the wire — the connection is the serve's identity.
     serves: HashMap<(usize, usize), ServeConn>,
+    /// One link per peer that has had a call (decision 0030, step 4): the
+    /// thread that holds the run's one connection to it for calls.
+    links: HashMap<usize, Sender<LinkMsg>>,
+    /// What the engine has started since the last `flush`, by peer, in the
+    /// order it started: sent together, so a forward to many neurons on one
+    /// peer crosses once.
+    pending: HashMap<usize, Vec<LinkCall>>,
+    /// The same for the lines a hosted serve is owed.
+    serve_pending: HashMap<(usize, usize), Vec<Out>>,
 }
 
-/// One call in flight: the socket a cancel shuts down, and whether the thread
-/// already reported (a late cancel must not be counted as a kill).
+/// One call in flight: the socket a v1 cancel shuts down, and whether the
+/// thread already reported (a late cancel must not be counted as a kill).
 struct Call {
+    peer: usize,
     sock: Arc<Mutex<Option<TcpStream>>>,
     cancelled: Arc<AtomicBool>,
     done: Arc<AtomicBool>,
+}
+
+impl Call {
+    fn handle(&self) -> Call {
+        Call {
+            peer: self.peer,
+            sock: self.sock.clone(),
+            cancelled: self.cancelled.clone(),
+            done: self.done.clone(),
+        }
+    }
 }
 
 /// Where a placed `run` or `serve` starts, as the peer is told: the path from
@@ -167,12 +196,54 @@ pub struct ServeReq {
 /// crash's message, 6.1).
 struct ServeConn {
     sock: Arc<Mutex<Option<TcpStream>>>,
-    tx: std::sync::mpsc::Sender<String>,
+    tx: Sender<Vec<Out>>,
+    /// The peer speaks wire version 2: a run of signals with one payload
+    /// crosses as one `signals` line.
+    multi: Arc<AtomicBool>,
     stderr: Arc<Mutex<String>>,
     /// The peer has answered the serve start.
     taken: Arc<AtomicBool>,
     /// The engine gave this process up; set under the lock of `sock`.
     gone: Arc<AtomicBool>,
+}
+
+/// What the engine owes a hosted serve's stdin: a line as it wrote it, or a
+/// signal (3.2) in parts, so the signals of one forward can cross together
+/// (decision 0030, step 4).
+pub enum Out {
+    Line(String),
+    Signal(Sig),
+}
+
+/// A signal line in parts: the call's `re`, the shared process's entry
+/// (2.10) and its arguments, and every other field of the line as one JSON
+/// object, written once for all the entries of a forward.
+pub struct Sig {
+    pub re: u64,
+    pub entry: Option<String>,
+    pub args: Option<Value>,
+    pub common: Arc<str>,
+}
+
+/// The line a signal is, as the program reads it: `type`, `re`, the common
+/// fields, then `as` and `args`. `None` for a `common` that is not an object.
+pub fn signal_line(re: u64, entry: Option<&str>, args: Option<&Value>, common: &str) -> Option<String> {
+    let inner = common.strip_prefix('{')?.strip_suffix('}')?;
+    let mut line = format!("{{\"type\":\"signal\",\"re\":{}", re);
+    if !inner.is_empty() {
+        line.push(',');
+        line.push_str(inner);
+    }
+    if let Some(entry) = entry {
+        line.push_str(",\"as\":");
+        line.push_str(&json::write(&Value::Str(entry.to_string())));
+    }
+    if let Some(args) = args {
+        line.push_str(",\"args\":");
+        line.push_str(&json::write(args));
+    }
+    line.push('}');
+    Some(line)
 }
 
 /// A peer that is one neuron (decision 0013): a network file behind one
@@ -456,83 +527,76 @@ impl Peers {
             placement,
             live: HashMap::new(),
             serves: HashMap::new(),
+            links: HashMap::new(),
+            pending: HashMap::new(),
+            serve_pending: HashMap::new(),
         })
     }
 
-    /// Dispatch one level 0 call to peer `peer`: connect, handshake, send the
-    /// call, read the outcome, post it as `Ev::L0Done`. A connect or handshake
-    /// failure is the call failing to start (`exit 127`, Appendix C's rule).
+    /// Dispatch one level 0 call to peer `peer`. The call is held until the
+    /// engine's next `flush` (so the calls of one forward leave together), then
+    /// handed to the peer's link, which sends it on the run's one connection
+    /// (wire version 2) or on a connection of its own (version 1) and posts
+    /// the outcome as `Ev::L0Done`. A connect or handshake failure is the call
+    /// failing to start (`exit 127`, Appendix C's rule).
     pub fn start(&mut self, post: host::Post, l0: usize, peer: usize, req: CallReq) -> Result<(), String> {
-        let p = self.list.get(peer).ok_or("the placement names no peer")?.clone();
+        if peer >= self.list.len() {
+            return Err("the placement names no peer".into());
+        }
         let call = Call {
+            peer,
             sock: Arc::new(Mutex::new(None)),
             cancelled: Arc::new(AtomicBool::new(false)),
             done: Arc::new(AtomicBool::new(false)),
         };
-        let handle = Call {
-            sock: call.sock.clone(),
-            cancelled: call.cancelled.clone(),
-            done: call.done.clone(),
-        };
-        let local = self.local.clone();
-        self.live.insert(l0, call);
-        host::spawn_thread("peer-call", move || {
-            let (out, answered, started) = dispatch(&p, &local, &req, &handle);
-            if handle.cancelled.load(Ordering::SeqCst) && !answered {
-                // The socket went away under us: nothing to report, and the
-                // grace owns the call's end (6.2 rule 6).
-                return;
-            }
-            handle.done.store(true, Ordering::SeqCst);
-            if let Some(s) = handle.sock.lock().ok().and_then(|mut g| g.take()) {
-                let _ = s.shutdown(std::net::Shutdown::Both);
-            }
-            post.post(host::Ev::L0Done { l0, out, started });
+        self.pending.entry(peer).or_default().push(LinkCall {
+            l0,
+            req,
+            call: call.handle(),
+            post,
         });
+        self.live.insert(l0, call);
         Ok(())
     }
 
-    /// Cut a call (5.4): a `cancel` line asks the peer to stop the program and
+    /// Send what the engine started since the last time: calls to their
+    /// peers' links, lines to their serves' writers. Called before the engine
+    /// waits for anything, and before a cancel or an abort, which must not
+    /// overtake what they are about.
+    pub fn flush(&mut self) {
+        for (peer, calls) in std::mem::take(&mut self.pending) {
+            let p = self.list[peer].clone();
+            let local = self.local.clone();
+            let link = self.links.entry(peer).or_insert_with(|| spawn_link(p, local));
+            let _ = link.send(LinkMsg::Calls(calls));
+        }
+        for (key, outs) in std::mem::take(&mut self.serve_pending) {
+            if let Some(conn) = self.serves.get(&key) {
+                let _ = conn.tx.send(outs);
+            }
+        }
+    }
+
+    /// Cut a call (5.4): a `cancel` asks the peer to stop the program and
     /// answer, and `true` says the call had not reported yet — the engine owes
     /// it the kill grace in case the peer never answers. The write never
     /// happens on the decision thread (finding 9, 0014): a peer that took its
     /// handshake and stopped reading holds the socket's write for the whole
-    /// timeout, which would stall every other decision the run owes. A writer
-    /// of its own carries the line, with a short window to deliver it in; a
+    /// timeout, which would stall every other decision the run owes. The
+    /// peer's link carries the line, with a short window to deliver it in; a
     /// socket that cannot take the line promptly is aborted, and the grace
     /// owns the call's end either way.
     pub fn cancel(&mut self, l0: usize) -> bool {
+        self.flush();
         let Some(call) = self.live.get(&l0) else { return false };
         call.cancelled.store(true, Ordering::SeqCst);
         let pending = !call.done.load(Ordering::SeqCst);
-        let sock = call.sock.clone();
-        let line = Obj::new().str("type", "cancel").int("id", 1).build();
-        host::spawn_thread("peer-cancel", move || {
-            // Clone under the lock, write with no lock held: the dispatch
-            // thread takes the lock too (to shut its socket down at the end),
-            // and a hold across a stuck write would block it as well.
-            let clone = sock.lock().ok().and_then(|slot| slot.as_ref().and_then(|s| s.try_clone().ok()));
-            let Some(mut c) = clone else {
-                // No socket to write on: nothing can be delivered, so the
-                // socket is gone either way.
-                if let Ok(mut slot) = sock.lock() {
-                    if let Some(s) = slot.take() {
-                        let _ = s.shutdown(std::net::Shutdown::Both);
-                    }
-                }
-                return;
-            };
-            let _ = c.set_write_timeout(Some(Duration::from_millis(CANCEL_WRITE_MS)));
-            if write_line(&mut c, &line).is_err() {
-                // The line cannot be delivered promptly (a stuck peer): the
-                // socket is aborted, and the kill grace owns the call's end.
-                if let Ok(mut slot) = sock.lock() {
-                    if let Some(s) = slot.take() {
-                        let _ = s.shutdown(std::net::Shutdown::Both);
-                    }
-                }
-            }
-        });
+        if let Some(link) = self.links.get(&call.peer) {
+            let _ = link.send(LinkMsg::Cancel {
+                l0,
+                sock: call.sock.clone(),
+            });
+        }
         pending
     }
 
@@ -540,7 +604,14 @@ impl Peers {
     /// when the call had not reported, so a `kill` note is owed (6.3).
     pub fn abort(&mut self, l0: usize) -> bool {
         let Some(call) = self.live.remove(&l0) else { return false };
+        // Still held here: it was never sent, and is not.
+        if let Some(held) = self.pending.get_mut(&call.peer) {
+            held.retain(|c| c.l0 != l0);
+        }
         call.cancelled.store(true, Ordering::SeqCst);
+        if let Some(link) = self.links.get(&call.peer) {
+            let _ = link.send(LinkMsg::Abort(l0));
+        }
         if let Ok(mut slot) = call.sock.lock() {
             if let Some(s) = slot.take() {
                 let _ = s.shutdown(std::net::Shutdown::Both);
@@ -560,6 +631,7 @@ impl Peers {
     /// not); every hosted serve's connection dies with it, and the peer
     /// stops the process stdin-first (3.2).
     pub fn abort_all(&mut self) {
+        self.pending.clear();
         let all: Vec<usize> = self.live.keys().copied().collect();
         for l0 in all {
             self.abort(l0);
@@ -567,6 +639,11 @@ impl Peers {
         let serves: Vec<(usize, usize)> = self.serves.keys().copied().collect();
         for (node, gen) in serves {
             self.serve_abort(node, gen);
+        }
+        // The links end with the run: each closes its connection, and the
+        // peers stop what is still running for it.
+        for (_, link) in self.links.drain() {
+            let _ = link.send(LinkMsg::End);
         }
     }
 
@@ -578,26 +655,28 @@ impl Peers {
     /// the wait if the peer says nothing at all (finding 5, 0014).
     pub fn serve_start(&mut self, post: host::Post, node: usize, gen: usize, peer: usize, req: ServeReq) -> Result<(), String> {
         let p = self.list.get(peer).ok_or("the placement names no peer")?.clone();
-        let (lines_tx, lines_rx) = std::sync::mpsc::channel::<String>();
+        let (lines_tx, lines_rx) = std::sync::mpsc::channel::<Vec<Out>>();
         let (sock_tx, sock_rx) = std::sync::mpsc::channel::<TcpStream>();
         let conn = ServeConn {
             sock: Arc::new(Mutex::new(None)),
             tx: lines_tx,
+            multi: Arc::new(AtomicBool::new(false)),
             stderr: Arc::new(Mutex::new(String::new())),
             taken: Arc::new(AtomicBool::new(false)),
             gone: Arc::new(AtomicBool::new(false)),
         };
         let (sock, stderr, taken, gone) = (conn.sock.clone(), conn.stderr.clone(), conn.taken.clone(), conn.gone.clone());
+        let multi = conn.multi.clone();
+        let multi_writer = conn.multi.clone();
         self.serves.insert((node, gen), conn);
         // The lines the engine writes for the process go out from a writer of
         // its own: the decision thread only ever queues one, and a wire that
         // cannot take the line loses it, as a closed stdin does.
         host::spawn_thread("peer-serve-write", move || {
             let Ok(mut stream) = sock_rx.recv() else { return };
-            for text in lines_rx {
-                let line = Obj::new().str("type", "line").str("text", text).build();
-                let _ = stream.set_write_timeout(Some(Duration::from_millis(CANCEL_WRITE_MS)));
-                if write_line(&mut stream, &line).is_err() {
+            let _ = stream.set_write_timeout(Some(Duration::from_millis(CANCEL_WRITE_MS)));
+            for outs in lines_rx {
+                if !write_outs(&mut stream, outs, multi_writer.load(Ordering::SeqCst)) {
                     break;
                 }
             }
@@ -616,6 +695,7 @@ impl Peers {
                     stderr,
                     taken,
                     gone,
+                    multi,
                 },
                 post,
             )
@@ -626,8 +706,16 @@ impl Peers {
     /// One line into the hosted process's stdin (the engine's `l1_send`, over
     /// the wire): queued, never a blocking step.
     pub fn serve_send(&mut self, node: usize, gen: usize, line: String) {
-        if let Some(conn) = self.serves.get(&(node, gen)) {
-            let _ = conn.tx.send(line);
+        if self.serves.contains_key(&(node, gen)) {
+            self.serve_pending.entry((node, gen)).or_default().push(Out::Line(line));
+        }
+    }
+
+    /// A signal into the hosted process's stdin, in parts: the signals of one
+    /// forward that share their other fields cross as one line (version 2).
+    pub fn serve_signal(&mut self, node: usize, gen: usize, sig: Sig) {
+        if self.serves.contains_key(&(node, gen)) {
+            self.serve_pending.entry((node, gen)).or_default().push(Out::Signal(sig));
         }
     }
 
@@ -635,6 +723,11 @@ impl Peers {
     /// hang the engine decided to stop): the peer sees the EOF and stops the
     /// program stdin-first, then term and kill (3.2, 6.3).
     pub fn serve_abort(&mut self, node: usize, gen: usize) {
+        if let Some(outs) = self.serve_pending.remove(&(node, gen)) {
+            if let Some(conn) = self.serves.get(&(node, gen)) {
+                let _ = conn.tx.send(outs);
+            }
+        }
         if let Some(conn) = self.serves.remove(&(node, gen)) {
             if let Ok(mut slot) = conn.sock.lock() {
                 conn.gone.store(true, Ordering::SeqCst);
@@ -666,14 +759,85 @@ impl Peers {
     }
 }
 
-/// The driver's thread body: one connection, one call. The returned `started`
+/// A connection that has been through its handshake, and the peer's answer.
+struct Opened {
+    stream: TcpStream,
+    reader: BufReader<TcpStream>,
+    reply: Value,
+}
+
+/// Why a connection did not open. `Away`: the peer was not there to answer
+/// (nothing connected, the wire failed). `Said`: it answered and the answer
+/// is no use. `Refused`: its hello says no, and why. `Gone`: the caller no
+/// longer wants it.
+enum Open {
+    Away(String),
+    Said(String),
+    Refused(String),
+    Gone,
+}
+
+impl Open {
+    fn why(self) -> String {
+        match self {
+            Open::Away(w) | Open::Said(w) | Open::Refused(w) => w,
+            Open::Gone => "the connection was given up".into(),
+        }
+    }
+}
+
+/// A refusal of the hello's version: the answer of a peer that speaks wire
+/// version 1 only ("this peer speaks wire version 1").
+fn version_refusal(why: &str) -> bool {
+    why.contains("wire version")
+}
+
+/// Connect and shake hands, offering wire version `v`. `register` is told of
+/// a second handle on the socket as soon as there is one (so a cancel or an
+/// abort can shut the socket down while the handshake waits) and may give the
+/// attempt up. `read_ms` is how long a read may wait; `watch` turns on the
+/// far-end probes, for a connection that may sit silent.
+fn open_conn(p: &Peer, local: &str, v: i64, read_ms: u64, watch: bool, register: impl FnOnce(TcpStream) -> bool) -> Result<Opened, Open> {
+    let Some(mut stream) = connect(p) else {
+        return Err(Open::Away(format!("cannot reach {}:{}", p.host, p.port)));
+    };
+    let unusable = |e: std::io::Error| Open::Said(format!("cannot use the connection ({})", e));
+    let watcher = stream.try_clone().map_err(unusable)?;
+    if !register(watcher) {
+        return Err(Open::Gone);
+    }
+    if watch {
+        host::watch_the_far_end(&stream);
+    }
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(read_ms)));
+    let _ = stream.set_write_timeout(Some(Duration::from_millis(CONNECT_MS)));
+    let mut reader = BufReader::new(stream.try_clone().map_err(unusable)?);
+    let hello = Obj::new()
+        .str("type", "hello")
+        .int("v", v)
+        .str("peer", local.to_string())
+        .str("token", p.token.clone())
+        .build();
+    write_line(&mut stream, &hello).map_err(Open::Away)?;
+    let text = read_line(&mut reader, HELLO_CAP).map_err(Open::Away)?;
+    let reply = json::parse(&text).map_err(|e| Open::Said(format!("the handshake is not JSON ({})", e)))?;
+    if reply.get("ok").and_then(Value::as_bool) != Some(true) {
+        let why = reply.get("error").and_then(Value::as_str).unwrap_or("the handshake was refused");
+        return Err(Open::Refused(why.to_string()));
+    }
+    Ok(Opened { stream, reader, reply })
+}
+
+/// The driver's thread body for a peer that speaks wire version 1: one
+/// connection, one call. `pre` is a connection the link already shook hands
+/// on, to use for this call. The returned `started`
 /// says whether the call could have begun on the peer: nothing that fails
 /// before the call line went out (connect, handshake, a refused send) started
 /// the effect, and everything that fails after it — the wire dying, a timed
 /// read, a malformed reply — is genuinely ambiguous. The peer's own `done`
 /// message narrows that: a program call whose spawn was refused carries
 /// `started: false` though the call was written (finding 8, 0014).
-fn dispatch(p: &Peer, local: &str, req: &CallReq, call: &Call) -> (L0Out, bool, bool) {
+fn dispatch(p: &Peer, local: &str, req: &CallReq, call: &Call, pre: Option<Opened>) -> (L0Out, bool, bool) {
     // `false` says the peer never answered: the call failed to start, or the
     // wire broke — not a program's outcome. `began` turns true when the call
     // line has gone out: from there the outcome is ambiguous, not unstarted.
@@ -688,43 +852,30 @@ fn dispatch(p: &Peer, local: &str, req: &CallReq, call: &Call) -> (L0Out, bool, 
             began.get(),
         )
     };
-    let Some(mut stream) = connect(p) else {
-        return fail(format!("cannot reach {}:{}", p.host, p.port));
-    };
-    let watcher = match stream.try_clone() {
-        Ok(s) => s,
-        Err(e) => return fail(format!("cannot use the connection ({})", e)),
-    };
-    if let Ok(mut slot) = call.sock.lock() {
-        *slot = Some(watcher);
-    }
     let read_timeout = req.timeout.saturating_add(BACKSTOP_MS).saturating_add(CONNECT_MS);
-    let _ = stream.set_read_timeout(Some(Duration::from_millis(read_timeout)));
-    let _ = stream.set_write_timeout(Some(Duration::from_millis(CONNECT_MS)));
-    let mut reader = BufReader::new(match stream.try_clone() {
-        Ok(s) => s,
-        Err(e) => return fail(format!("cannot use the connection ({})", e)),
-    });
-    let hello = Obj::new()
-        .str("type", "hello")
-        .int("v", 1)
-        .str("peer", local.to_string())
-        .str("token", p.token.clone())
-        .build();
-    if let Err(e) = write_line(&mut stream, &hello) {
-        return fail(e);
-    }
-    let reply = match read_line(&mut reader, HELLO_CAP) {
-        Ok(text) => match json::parse(&text) {
-            Ok(v) => v,
-            Err(e) => return fail(format!("the handshake is not JSON ({})", e)),
-        },
-        Err(e) => return fail(e),
+    let register = |w: TcpStream| {
+        if let Ok(mut slot) = call.sock.lock() {
+            *slot = Some(w);
+        }
+        true
     };
-    if reply.get("ok").and_then(Value::as_bool) != Some(true) {
-        let why = reply.get("error").and_then(Value::as_str).unwrap_or("the handshake was refused");
-        return fail(why.to_string());
-    }
+    let Opened {
+        mut stream,
+        mut reader,
+        reply,
+    } = match pre {
+        Some(o) => {
+            if let Ok(w) = o.stream.try_clone() {
+                register(w);
+            }
+            let _ = o.stream.set_read_timeout(Some(Duration::from_millis(read_timeout)));
+            o
+        }
+        None => match open_conn(p, local, 1, read_timeout, false, register) {
+            Ok(o) => o,
+            Err(e) => return fail(e.why()),
+        },
+    };
     // A peer that hosts a graph and one that runs programs speak the same wire
     // but not the same call: say which is which at the handshake, not by a
     // failure the graph would have to report as its own.
@@ -742,16 +893,7 @@ fn dispatch(p: &Peer, local: &str, req: &CallReq, call: &Call) -> (L0Out, bool, 
     if call.cancelled.load(Ordering::SeqCst) {
         return fail("the call was cancelled before it was sent".into());
     }
-    let call_line = Obj::new()
-        .str("type", "call")
-        .int("id", 1)
-        .str("node", req.node.clone())
-        .set("argv", Value::Arr(req.argv.iter().map(|a| Value::Str(a.clone())).collect()))
-        .set_if("cwd", req.cwd.as_ref().map(|c| Value::Str(c.to_string_lossy().to_string())))
-        .set("env", Value::Arr(req.env.iter().map(|a| Value::Str(a.clone())).collect()))
-        .str("input", req.input.clone())
-        .int("timeout", req.timeout as i64)
-        .build();
+    let call_line = call_value(1, req);
     if let Err(e) = write_line(&mut stream, &call_line) {
         return fail(e);
     }
@@ -774,6 +916,466 @@ fn dispatch(p: &Peer, local: &str, req: &CallReq, call: &Call) -> (L0Out, bool, 
         },
         None => fail("the outcome carries no `out`".into()),
     }
+}
+
+/// A `call` line, as the worker reads it.
+fn call_value(id: i64, req: &CallReq) -> Value {
+    let mut o = Obj::new().str("type", "call").int("id", id).str("input", req.input.clone());
+    for (k, v) in target_fields(req) {
+        o = o.set(k, v);
+    }
+    o.build()
+}
+
+/// What a call names that its siblings in a `calls` line do not share: the
+/// neuron, its program and where it runs, and its timeout.
+fn target_fields(req: &CallReq) -> Vec<(&'static str, Value)> {
+    let strs = |v: &[String]| Value::Arr(v.iter().map(|a| Value::Str(a.clone())).collect());
+    let mut f = vec![("node", Value::Str(req.node.clone())), ("argv", strs(&req.argv))];
+    if let Some(c) = &req.cwd {
+        f.push(("cwd", Value::Str(c.to_string_lossy().to_string())));
+    }
+    f.push(("env", strs(&req.env)));
+    f.push(("timeout", Value::Int(req.timeout as i64)));
+    f
+}
+
+// -- The link: one connection to a peer for the run's calls (decision 0030, step 4)
+
+/// What a peer's link is told.
+enum LinkMsg {
+    /// Calls the engine started, in the order it started them.
+    Calls(Vec<LinkCall>),
+    /// Cut a call. `sock` is the call's own connection, if it has one (a v1
+    /// peer's).
+    Cancel { l0: usize, sock: Arc<Mutex<Option<TcpStream>>> },
+    /// The call is given up (the kill grace's end): forget it, say nothing.
+    Abort(usize),
+    /// A message, or the end, of the connection numbered `gen`.
+    Wire(u64, Result<Value, String>),
+    /// The run is over.
+    End,
+}
+
+struct LinkCall {
+    l0: usize,
+    req: CallReq,
+    call: Call,
+    post: host::Post,
+}
+
+impl LinkCall {
+    /// The call's end, posted as `L0Done`: unless the call was cut and the peer
+    /// never answered (the grace owns its end then, 6.2 rule 6).
+    fn report(&self, out: L0Out, answered: bool, started: bool) {
+        if self.call.cancelled.load(Ordering::SeqCst) && !answered {
+            return;
+        }
+        self.call.done.store(true, Ordering::SeqCst);
+        self.post.post(host::Ev::L0Done { l0: self.l0, out, started });
+    }
+}
+
+/// What the link knows of the peer's wire.
+enum Wire {
+    /// Not asked yet, or the connection is down: the next call opens one.
+    Unknown,
+    /// A peer that answered the offer of version 2 with version 1: every call
+    /// goes on a connection of its own, as before.
+    V1,
+    /// One connection, many calls.
+    V2(Mux),
+}
+
+struct Mux {
+    stream: TcpStream,
+    gen: u64,
+    /// The peer's `maxInflight`: never more calls open than this.
+    max: usize,
+    /// What the peer says it is: `program`, `graph` or `serve`.
+    mode: String,
+}
+
+struct Link {
+    p: Peer,
+    local: String,
+    tx: Sender<LinkMsg>,
+    wire: Wire,
+    gens: u64,
+    ids: i64,
+    /// Calls not yet sent, in the order they arrived.
+    waiting: VecDeque<LinkCall>,
+    /// Calls sent and not answered, by wire id.
+    open: HashMap<i64, LinkCall>,
+}
+
+fn spawn_link(p: Peer, local: String) -> Sender<LinkMsg> {
+    let (tx, rx) = std::sync::mpsc::channel::<LinkMsg>();
+    let mut link = Link {
+        p,
+        local,
+        tx: tx.clone(),
+        wire: Wire::Unknown,
+        gens: 0,
+        ids: 0,
+        waiting: VecDeque::new(),
+        open: HashMap::new(),
+    };
+    host::spawn_thread("peer-link", move || link.run(rx));
+    tx
+}
+
+impl Link {
+    fn run(&mut self, rx: Receiver<LinkMsg>) {
+        // Everything that is already in is taken before anything is sent, so
+        // the places several answers free go to one line, not one each.
+        'run: while let Ok(first) = rx.recv() {
+            let mut msg = Some(first);
+            while let Some(m) = msg {
+                match m {
+                    LinkMsg::Calls(calls) => self.waiting.extend(calls),
+                    LinkMsg::Cancel { l0, sock } => self.cancel(l0, sock),
+                    LinkMsg::Abort(l0) => self.forget(l0),
+                    LinkMsg::Wire(gen, got) => self.heard(gen, got),
+                    LinkMsg::End => break 'run,
+                }
+                msg = rx.try_recv().ok();
+            }
+            self.pump();
+        }
+        // The run is over: the connection closes, and the peer stops what is
+        // still running for it.
+        self.down("the run ended".into(), false);
+    }
+
+    /// Send what can be sent: all waiting calls to a v1 peer, as many as the
+    /// peer's `maxInflight` leaves room for to a v2 one.
+    fn pump(&mut self) {
+        while !self.waiting.is_empty() {
+            let room = match &self.wire {
+                Wire::V1 => {
+                    if let Some(c) = self.waiting.pop_front() {
+                        self.legacy(c, None);
+                    }
+                    continue;
+                }
+                Wire::Unknown => {
+                    if !self.connect() {
+                        return;
+                    }
+                    continue;
+                }
+                Wire::V2(m) => m.max.saturating_sub(self.open.len()),
+            };
+            if room == 0 {
+                return;
+            }
+            let mut batch = Vec::new();
+            while batch.len() < room {
+                let Some(c) = self.waiting.pop_front() else { break };
+                let Wire::V2(m) = &self.wire else { break };
+                if c.call.cancelled.load(Ordering::SeqCst) {
+                    // Cut before it was sent: it never ran, as a worker's
+                    // answer to a call whose cancel is in says.
+                    c.report(cancelled_out(&self.p.name), true, false);
+                    continue;
+                }
+                let want = if c.req.graph { "graph" } else { "program" };
+                if m.mode != want {
+                    let why = format!(
+                        "peer {} speaks as a {} peer, and this call needs a {} peer",
+                        self.p.name, m.mode, want
+                    );
+                    c.report(exit_127(&self.p.name, &why), false, false);
+                    continue;
+                }
+                batch.push(c);
+            }
+            self.send(batch);
+        }
+    }
+
+    /// Open the connection, offering version 2. `false` when it could not be
+    /// opened and the waiting calls have failed for it.
+    fn connect(&mut self) -> bool {
+        match open_conn(&self.p, &self.local, 2, CONNECT_MS, true, |_| true) {
+            Ok(o) => {
+                if o.reply.get("v").and_then(Value::as_u64) == Some(2) {
+                    // A worker with no cap states none: nothing waits at the driver.
+                    let max = o
+                        .reply
+                        .get("maxInflight")
+                        .and_then(Value::as_u64)
+                        .map_or(usize::MAX, |m| m.max(1) as usize);
+                    let mode = o.reply.get("mode").and_then(Value::as_str).unwrap_or("program").to_string();
+                    let Ok(stream) = o.stream.try_clone() else {
+                        self.fail_waiting("cannot use the connection".into());
+                        return false;
+                    };
+                    let _ = o.reader.get_ref().set_read_timeout(None);
+                    self.gens += 1;
+                    let (gen, tx, mut reader) = (self.gens, self.tx.clone(), o.reader);
+                    host::spawn_thread("peer-link-read", move || loop {
+                        let got = read_line(&mut reader, WIRE_CAP)
+                            .and_then(|t| json::parse(&t).map_err(|e| format!("the peer sent what is not JSON ({})", e)));
+                        let end = got.is_err();
+                        if tx.send(LinkMsg::Wire(gen, got)).is_err() || end {
+                            return;
+                        }
+                    });
+                    self.wire = Wire::V2(Mux { stream, gen, max, mode });
+                } else {
+                    // A peer that answered the offer with version 1 and went
+                    // on: this connection is the first call's.
+                    self.wire = Wire::V1;
+                    if let Some(c) = self.waiting.pop_front() {
+                        self.legacy(c, Some(o));
+                    }
+                }
+                true
+            }
+            Err(Open::Refused(why)) if version_refusal(&why) => {
+                self.wire = Wire::V1;
+                true
+            }
+            Err(e) => {
+                self.fail_waiting(e.why());
+                false
+            }
+        }
+    }
+
+    fn fail_waiting(&mut self, why: String) {
+        for c in std::mem::take(&mut self.waiting) {
+            c.report(exit_127(&self.p.name, &why), false, false);
+        }
+    }
+
+    /// One call to a peer that speaks version 1: a thread and a connection.
+    fn legacy(&self, c: LinkCall, pre: Option<Opened>) {
+        let (p, local) = (self.p.clone(), self.local.clone());
+        host::spawn_thread("peer-call", move || {
+            let (out, answered, started) = dispatch(&p, &local, &c.req, &c.call, pre);
+            if c.call.cancelled.load(Ordering::SeqCst) && !answered {
+                // The socket went away under us: nothing to report, and the
+                // grace owns the call's end (6.2 rule 6).
+                return;
+            }
+            c.call.done.store(true, Ordering::SeqCst);
+            if let Some(s) = c.call.sock.lock().ok().and_then(|mut g| g.take()) {
+                let _ = s.shutdown(std::net::Shutdown::Both);
+            }
+            c.post.post(host::Ev::L0Done { l0: c.l0, out, started });
+        });
+    }
+
+    /// Write the batch: calls whose input is the same and that were started
+    /// one after another cross as one `calls` line.
+    fn send(&mut self, batch: Vec<LinkCall>) {
+        let mut rest: VecDeque<LinkCall> = batch.into();
+        while !rest.is_empty() {
+            let mut group = vec![rest.pop_front().expect("one")];
+            while group.len() < MULTICAST_MAX && rest.front().is_some_and(|n| n.req.input == group[0].req.input) {
+                group.push(rest.pop_front().expect("one"));
+            }
+            let first = self.ids + 1;
+            self.ids += group.len() as i64;
+            let line = match group.as_slice() {
+                [one] => call_value(first, &one.req),
+                many => Obj::new()
+                    .str("type", "calls")
+                    .str("input", many[0].req.input.clone())
+                    .set(
+                        "targets",
+                        Value::Arr(
+                            many.iter()
+                                .enumerate()
+                                .map(|(i, c)| {
+                                    let mut o = Obj::new().int("id", first + i as i64);
+                                    for (k, v) in target_fields(&c.req) {
+                                        o = o.set(k, v);
+                                    }
+                                    o.build()
+                                })
+                                .collect(),
+                        ),
+                    )
+                    .build(),
+            };
+            let Wire::V2(m) = &mut self.wire else { return };
+            match write_line(&mut m.stream, &line) {
+                Ok(()) => {
+                    for (i, c) in group.into_iter().enumerate() {
+                        self.open.insert(first + i as i64, c);
+                    }
+                }
+                Err(e) => {
+                    // Not sent: nothing began (as a refused send is, in
+                    // version 1). The connection is over.
+                    for c in group.into_iter().chain(std::mem::take(&mut rest)) {
+                        c.report(exit_127(&self.p.name, &e), false, false);
+                    }
+                    self.down(e, true);
+                    return;
+                }
+            }
+        }
+    }
+
+    /// A message from the peer.
+    fn heard(&mut self, gen: u64, got: Result<Value, String>) {
+        if !matches!(&self.wire, Wire::V2(m) if m.gen == gen) {
+            return;
+        }
+        let msg = match got {
+            Ok(v) => v,
+            Err(why) => return self.down(why, true),
+        };
+        if msg.get("type").and_then(Value::as_str) != Some("done") {
+            return;
+        }
+        let Some(c) = msg.get("id").and_then(Value::as_i64).and_then(|id| self.open.remove(&id)) else {
+            return;
+        };
+        let peer_started = msg.get("started").and_then(Value::as_bool).unwrap_or(true);
+        match msg.get("out").map(outcome_of_json) {
+            Some(Ok(out)) => c.report(out, true, peer_started),
+            Some(Err(why)) => c.report(exit_127(&self.p.name, &format!("the outcome is malformed ({})", why)), false, true),
+            None => c.report(exit_127(&self.p.name, "the outcome carries no `out`"), false, true),
+        }
+    }
+
+    /// The connection is over: the calls open on it were sent and nothing says
+    /// how they ended, so each is the dead wire's outcome (and `unknown` for
+    /// an effect that may have begun). The next call opens a new one.
+    fn down(&mut self, why: String, report: bool) {
+        if let Wire::V2(m) = std::mem::replace(&mut self.wire, Wire::Unknown) {
+            let _ = m.stream.shutdown(std::net::Shutdown::Both);
+        }
+        for (_, c) in std::mem::take(&mut self.open) {
+            if report {
+                c.report(exit_127(&self.p.name, &why), false, true);
+            }
+        }
+    }
+
+    fn cancel(&mut self, l0: usize, sock: Arc<Mutex<Option<TcpStream>>>) {
+        if let Some(i) = self.waiting.iter().position(|c| c.l0 == l0) {
+            if let Some(c) = self.waiting.remove(i) {
+                c.report(cancelled_out(&self.p.name), true, false);
+            }
+            return;
+        }
+        let id = self.open.iter().find(|(_, c)| c.l0 == l0).map(|(id, _)| *id);
+        if let (Some(id), Wire::V2(m)) = (id, &mut self.wire) {
+            let _ = m.stream.set_write_timeout(Some(Duration::from_millis(CANCEL_WRITE_MS)));
+            let sent = write_line(&mut m.stream, &Obj::new().str("type", "cancel").int("id", id).build());
+            let _ = m.stream.set_write_timeout(Some(Duration::from_millis(CONNECT_MS)));
+            if let Err(e) = sent {
+                // A peer that cannot take the line promptly: the connection
+                // is aborted, and the grace owns the calls' ends.
+                self.down(e, true);
+            }
+        } else if matches!(self.wire, Wire::V1) {
+            cancel_v1(sock);
+        }
+    }
+
+    fn forget(&mut self, l0: usize) {
+        self.waiting.retain(|c| c.l0 != l0);
+        self.open.retain(|_, c| c.l0 != l0);
+    }
+}
+
+/// A version 1 call's cancel: the line goes from a writer of its own, with a
+/// short window to deliver it in, and a socket that cannot take it is aborted.
+fn cancel_v1(sock: Arc<Mutex<Option<TcpStream>>>) {
+    let line = Obj::new().str("type", "cancel").int("id", 1).build();
+    host::spawn_thread("peer-cancel", move || {
+        // Clone under the lock, write with no lock held: the dispatch
+        // thread takes the lock too (to shut its socket down at the end),
+        // and a hold across a stuck write would block it as well.
+        let clone = sock.lock().ok().and_then(|slot| slot.as_ref().and_then(|s| s.try_clone().ok()));
+        let Some(mut c) = clone else {
+            // No socket to write on: nothing can be delivered, so the
+            // socket is gone either way.
+            if let Ok(mut slot) = sock.lock() {
+                if let Some(s) = slot.take() {
+                    let _ = s.shutdown(std::net::Shutdown::Both);
+                }
+            }
+            return;
+        };
+        let _ = c.set_write_timeout(Some(Duration::from_millis(CANCEL_WRITE_MS)));
+        if write_line(&mut c, &line).is_err() {
+            // The line cannot be delivered promptly (a stuck peer): the
+            // socket is aborted, and the kill grace owns the call's end.
+            if let Ok(mut slot) = sock.lock() {
+                if let Some(s) = slot.take() {
+                    let _ = s.shutdown(std::net::Shutdown::Both);
+                }
+            }
+        }
+    });
+}
+
+/// What a worker answers for a call that was cut before it ran.
+fn cancelled_out(peer: &str) -> L0Out {
+    L0Out::Signal {
+        num: 9,
+        stderr: format!("peer {}: the driver cancelled the call", peer),
+    }
+}
+
+fn exit_127(peer: &str, why: &str) -> L0Out {
+    L0Out::Exit {
+        code: 127,
+        stderr: format!("peer {}: {}", peer, why),
+    }
+}
+
+/// Write what a hosted serve is owed. `multi` says the peer takes a `signals`
+/// line: then the signals of a run that share their other fields go as one.
+/// `false` when the wire could not take a line.
+fn write_outs(stream: &mut TcpStream, outs: Vec<Out>, multi: bool) -> bool {
+    let mut outs: VecDeque<Out> = outs.into();
+    while let Some(out) = outs.pop_front() {
+        let line = match out {
+            Out::Line(text) => Obj::new().str("type", "line").str("text", text).build(),
+            Out::Signal(sig) => {
+                let mut group = vec![sig];
+                while multi && group.len() < MULTICAST_MAX && matches!(outs.front(), Some(Out::Signal(n)) if n.common == group[0].common) {
+                    if let Some(Out::Signal(n)) = outs.pop_front() {
+                        group.push(n);
+                    }
+                }
+                if group.len() > 1 {
+                    let targets = group.iter().map(|g| {
+                        Obj::new()
+                            .int("re", g.re as i64)
+                            .set_if("as", g.entry.clone().map(Value::Str))
+                            .set_if("args", g.args.clone())
+                            .build()
+                    });
+                    Obj::new()
+                        .str("type", "signals")
+                        .str("common", group[0].common.to_string())
+                        .set("targets", Value::Arr(targets.collect()))
+                        .build()
+                } else {
+                    let g = &group[0];
+                    let Some(text) = signal_line(g.re, g.entry.as_deref(), g.args.as_ref(), &g.common) else {
+                        continue;
+                    };
+                    Obj::new().str("type", "line").str("text", text).build()
+                }
+            }
+        };
+        if write_line(stream, &line).is_err() {
+            return false;
+        }
+    }
+    true
 }
 
 fn connect(p: &Peer) -> Option<TcpStream> {
@@ -800,6 +1402,7 @@ struct ServeDispatchInit {
     stderr: Arc<Mutex<String>>,
     taken: Arc<AtomicBool>,
     gone: Arc<AtomicBool>,
+    multi: Arc<AtomicBool>,
 }
 
 /// The driver's thread for one hosted serve (decision 0013, P1): connect,
@@ -819,6 +1422,7 @@ fn serve_dispatch(p: &Peer, local: &str, init: ServeDispatchInit, post: host::Po
         stderr,
         taken,
         gone,
+        multi,
     } = init;
     let failed = |why: String, away: bool| {
         post.post(host::Ev::ServeStartFailed {
@@ -831,57 +1435,42 @@ fn serve_dispatch(p: &Peer, local: &str, init: ServeDispatchInit, post: host::Po
     // The peer answered and would not, or the peer was not there to answer.
     let start_failed = |why: String| failed(why, false);
     let away = |why: String| failed(why, true);
-    let Some(mut stream) = connect(p) else {
-        return away(format!("cannot reach {}:{}", p.host, p.port));
-    };
-    let watcher = match stream.try_clone() {
-        Ok(s) => s,
-        Err(e) => return start_failed(format!("cannot use the connection ({})", e)),
-    };
-    // The engine may have given this attempt up while it was connecting: then
-    // no one would ever end what it starts.
-    if let Ok(mut slot) = sock.lock() {
+    // Version 2 is offered; a peer that refuses it by its version is asked
+    // again in version 1, and its lines go one by one.
+    let register = |w: TcpStream| {
+        // The engine may have given this attempt up while it was connecting:
+        // then no one would ever end what it starts.
+        let Ok(mut slot) = sock.lock() else { return false };
         if gone.load(Ordering::SeqCst) {
-            return;
+            return false;
         }
-        *slot = Some(watcher);
-    }
+        *slot = Some(w);
+        true
+    };
     // The start's own window: past the node's timeout with the connect
     // margin, so the engine's armed deadline answers first and this read
-    // carries only the peer's own word.
+    // carries only the peer's own word. A peer that vanished is noticed here
+    // too, and not only by the timeout of a call or a ping: its worker gives
+    // the program up as soon.
     let read_timeout = match req.again {
         true => CONNECT_MS,
         false => req.timeout.saturating_add(BACKSTOP_MS).saturating_add(CONNECT_MS),
     };
-    // A peer that vanished is noticed here too, and not only by the timeout
-    // of a call or a ping: its worker gives the program up as soon.
-    host::watch_the_far_end(&stream);
-    let _ = stream.set_read_timeout(Some(Duration::from_millis(read_timeout)));
-    let _ = stream.set_write_timeout(Some(Duration::from_millis(CONNECT_MS)));
-    let mut reader = BufReader::new(match stream.try_clone() {
-        Ok(s) => s,
-        Err(e) => return start_failed(format!("cannot use the connection ({})", e)),
-    });
-    let hello = Obj::new()
-        .str("type", "hello")
-        .int("v", 1)
-        .str("peer", local.to_string())
-        .str("token", p.token.clone())
-        .build();
-    if let Err(e) = write_line(&mut stream, &hello) {
-        return away(e);
-    }
-    let reply = match read_line(&mut reader, HELLO_CAP) {
-        Ok(text) => match json::parse(&text) {
-            Ok(v) => v,
-            Err(e) => return start_failed(format!("the handshake is not JSON ({})", e)),
-        },
-        Err(e) => return away(e),
+    let opened = match open_conn(p, local, 2, read_timeout, true, register) {
+        Err(Open::Refused(why)) if version_refusal(&why) => open_conn(p, local, 1, read_timeout, true, register),
+        other => other,
     };
-    if reply.get("ok").and_then(Value::as_bool) != Some(true) {
-        let why = reply.get("error").and_then(Value::as_str).unwrap_or("the handshake was refused");
-        return start_failed(why.to_string());
-    }
+    let Opened {
+        mut stream,
+        mut reader,
+        reply,
+    } = match opened {
+        Ok(o) => o,
+        Err(Open::Away(why)) => return away(why),
+        Err(Open::Gone) => return,
+        Err(e) => return start_failed(e.why()),
+    };
+    multi.store(reply.get("v").and_then(Value::as_u64) == Some(2), Ordering::SeqCst);
     let mode = reply.get("mode").and_then(Value::as_str).unwrap_or("program");
     if mode != "serve" {
         return start_failed(format!(
@@ -1124,11 +1713,12 @@ pub fn main(args: &[String]) {
                 let token = token.clone();
                 let name = name.clone();
                 let graph = graph.clone();
+                let max = at_once;
                 host::spawn_thread("peer-conn", move || {
                     if mode == "serve" {
                         serve_host_conn(s, &token, &name);
                     } else {
-                        serve(s, &token, &name, graph);
+                        serve(s, &token, &name, graph, max);
                     }
                 });
             }
@@ -1148,10 +1738,12 @@ fn usage() -> ! {
     std::process::exit(2);
 }
 
-/// The handshake of one connection: the hello's shape and version, then the
-/// token, then the ok answered with the mode this worker speaks. `None` is a
-/// refused connection; the reason already went back on the wire.
-fn handshake(stream: TcpStream, token: &str, name: &str, mode: &str) -> Option<(BufReader<TcpStream>, TcpStream)> {
+/// The handshake of one connection: the hello's shape and version (1, or 2
+/// for many calls on the connection), then the token, then the ok answered with
+/// the mode this worker speaks and, to a version 2 driver, how many calls it
+/// takes at once (`max`). `None` is a refused connection; the reason already
+/// went back on the wire.
+fn handshake(stream: TcpStream, token: &str, name: &str, mode: &str, max: Option<u64>) -> Option<(BufReader<TcpStream>, TcpStream, u64)> {
     let _ = stream.set_read_timeout(Some(Duration::from_millis(CONNECT_MS)));
     let _ = stream.set_write_timeout(Some(Duration::from_millis(CONNECT_MS)));
     let mut reader = BufReader::new(match stream.try_clone() {
@@ -1169,10 +1761,10 @@ fn handshake(stream: TcpStream, token: &str, name: &str, mode: &str) -> Option<(
         refuse(&mut writer, "the first line is not a hello");
         return None;
     }
-    if hello.get("v").and_then(Value::as_u64) != Some(1) {
-        refuse(&mut writer, "this peer speaks wire version 1");
+    let Some(v @ (1 | 2)) = hello.get("v").and_then(Value::as_u64) else {
+        refuse(&mut writer, "this peer speaks wire versions 1 and 2");
         return None;
-    }
+    };
     let got = hello.get("token").and_then(Value::as_str).unwrap_or("");
     if !token_eq(got, token) {
         refuse(&mut writer, "the token does not match");
@@ -1180,23 +1772,29 @@ fn handshake(stream: TcpStream, token: &str, name: &str, mode: &str) -> Option<(
     }
     let ok = Obj::new()
         .str("type", "hello")
-        .int("v", 1)
+        .int("v", v as i64)
         .str("peer", name.to_string())
         .str("mode", mode.to_string())
         .set("ok", Value::Bool(true))
+        .set_if("maxInflight", max.filter(|_| v == 2).map(|m| Value::Int(m as i64)))
         .build();
     if write_line(&mut writer, &ok).is_err() {
         return None;
     }
-    Some((reader, writer))
+    Some((reader, writer, v))
 }
 
-/// One connection: the handshake, then calls until the driver closes it.
-fn serve(stream: TcpStream, token: &str, name: &str, graph: Option<Hosted>) {
+/// One connection: the handshake, then calls until the driver closes it. A
+/// version 1 driver's connection has one call at a time; a version 2 driver's
+/// has as many as `max` (`serve_mux`).
+fn serve(stream: TcpStream, token: &str, name: &str, graph: Option<Hosted>, max: Option<u64>) {
     let mode = if graph.is_some() { "graph" } else { "program" };
-    let Some((reader, mut writer)) = handshake(stream, token, name, mode) else {
+    let Some((reader, mut writer, v)) = handshake(stream, token, name, mode, max) else {
         return;
     };
+    if v == 2 {
+        return serve_mux(reader, writer, name, graph);
+    }
     // A call runs for its own timeout; the socket's read timeout is the
     // handshake's and must not cut a long call short.
     let _ = reader.get_ref().set_read_timeout(None);
@@ -1309,6 +1907,98 @@ fn serve(stream: TcpStream, token: &str, name: &str, graph: Option<Hosted>) {
     }
 }
 
+/// A version 2 connection (decision 0030, step 4): calls tagged with their
+/// ids, each run on a thread of its own and answered when it is done, in any
+/// order; `cancel` is a message about an id, kept as in version 1. A `calls`
+/// line is the calls of one forward with the same input. The driver holds the
+/// connection to its `maxInflight`, so this loop takes whatever it is sent.
+fn serve_mux(mut reader: BufReader<TcpStream>, writer: TcpStream, name: &str, graph: Option<Hosted>) {
+    let _ = reader.get_ref().set_read_timeout(None);
+    let writer = Arc::new(Mutex::new(writer));
+    let cancels = Arc::new(Mutex::new(HashSet::new()));
+    let dead = Arc::new(AtomicBool::new(false));
+    // The ids of calls taken and not finished: a cancel of any other id is for
+    // a call that is over, and is not kept.
+    let open = Arc::new(Mutex::new(HashSet::<i64>::new()));
+    let nudge = |graph: &Option<Hosted>| {
+        if let Some(g) = graph {
+            g.nudge();
+        }
+    };
+    let run = |call: Value| {
+        let (writer, cancels, dead, graph, name) = (writer.clone(), cancels.clone(), dead.clone(), graph.clone(), name.to_string());
+        let id = wire_call_id(&call);
+        if let Ok(mut ids) = open.lock() {
+            ids.insert(id);
+        }
+        let open = open.clone();
+        host::spawn_thread("peer-call-run", move || {
+            let done = match &graph {
+                Some(hosted) => execute_graph(hosted, &call, &name, &cancels, &dead),
+                None => execute_program(&call, &name, &cancels, &dead),
+            };
+            if let Ok(mut ids) = open.lock() {
+                ids.remove(&id);
+            }
+            if let Ok(mut ids) = cancels.lock() {
+                ids.remove(&id);
+            }
+            if let Ok(mut w) = writer.lock() {
+                let _ = write_or_hang_up(&mut w, &done);
+            }
+        });
+    };
+    while let Ok(Ok(msg)) = read_line(&mut reader, WIRE_CAP).map(|l| json::parse(&l)) {
+        match msg.get("type").and_then(Value::as_str) {
+            Some("call") => run(msg),
+            Some("calls") => {
+                let input = msg.get("input").cloned().unwrap_or(Value::Null);
+                for t in msg.get("targets").and_then(Value::as_arr).unwrap_or(&[]) {
+                    let mut fields: Vec<(String, Value)> =
+                        vec![("type".into(), Value::Str("call".into())), ("input".into(), input.clone())];
+                    if let Value::Obj(m) = t {
+                        fields.extend(m.iter().cloned());
+                    }
+                    run(Value::Obj(fields));
+                }
+            }
+            Some("cancel") => {
+                let id = wire_call_id(&msg);
+                // The check and the insert share the open set's lock, so a call
+                // that finishes between them cannot leave its id behind.
+                let kept = open.lock().is_ok_and(|o| {
+                    let live = o.contains(&id);
+                    if live {
+                        if let Ok(mut ids) = cancels.lock() {
+                            ids.insert(id);
+                        }
+                    }
+                    live
+                });
+                if kept {
+                    nudge(&graph);
+                }
+            }
+            Some("inject") if graph.is_some() => {
+                let fields = match msg {
+                    Value::Obj(members) => Value::Obj(members.into_iter().filter(|(k, _)| k != "type").collect()),
+                    other => other,
+                };
+                match crate::run::live_input_of(fields) {
+                    Ok(input) => graph.as_ref().expect("checked").inject(input),
+                    Err(why) => {
+                        let _ = writeln!(std::io::stderr(), "refused an injection: {}", why);
+                    }
+                }
+            }
+            _ => break,
+        }
+    }
+    // The wire is gone: what still runs for it is stopped.
+    dead.store(true, Ordering::SeqCst);
+    nudge(&graph);
+}
+
 /// What the connection's reader hands the serving thread.
 enum Msg {
     Call(Value),
@@ -1327,7 +2017,7 @@ fn wire_call_id(v: &Value) -> i64 {
 /// back, while the driver's lines go into its stdin. One connection is one
 /// serve process for its whole life; the driver reconnects to restart.
 fn serve_host_conn(stream: TcpStream, token: &str, name: &str) {
-    let Some((mut reader, mut writer)) = handshake(stream, token, name, "serve") else {
+    let Some((mut reader, mut writer, _)) = handshake(stream, token, name, "serve", None) else {
         return;
     };
     let mut line = String::new();
@@ -1465,11 +2155,25 @@ fn serve_host_conn(stream: TcpStream, token: &str, name: &str) {
         let Ok(msg) = json::parse(&line) else {
             continue;
         };
-        if msg.get("type").and_then(Value::as_str) != Some("line") {
-            break; // the connection stops carrying what this serve reads
-        }
-        if let Some(text) = msg.get("text").and_then(Value::as_str) {
-            l1host.lock().expect("the serve's host").l1_send(0, 1, text.to_string());
+        match msg.get("type").and_then(Value::as_str) {
+            Some("line") => {
+                if let Some(text) = msg.get("text").and_then(Value::as_str) {
+                    l1host.lock().expect("the serve's host").l1_send(0, 1, text.to_string());
+                }
+            }
+            // Version 2: signals with one set of fields, each its own `re`
+            // and entry, as the lines the program would have read.
+            Some("signals") => {
+                let common = msg.get("common").and_then(Value::as_str).unwrap_or("");
+                for t in msg.get("targets").and_then(Value::as_arr).unwrap_or(&[]) {
+                    let re = t.get("re").and_then(Value::as_u64).unwrap_or(0);
+                    let entry = t.get("as").and_then(Value::as_str);
+                    if let Some(text) = signal_line(re, entry, t.get("args"), common) {
+                        l1host.lock().expect("the serve's host").l1_send(0, 1, text);
+                    }
+                }
+            }
+            _ => break, // the connection stops carrying what this serve reads
         }
     }
     eof.store(true, Ordering::SeqCst);

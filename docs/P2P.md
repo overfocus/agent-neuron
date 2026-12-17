@@ -112,13 +112,29 @@ needs.
 ## The wire (first sketch, not fixed)
 
 Newline-delimited JSON over TCP, one request/response per line, the MCP
-server's framing without the JSON-RPC envelope. Versioned `v: 1` like the
-level 1 protocol; an old peer refuses a version it would misread.
+server's framing without the JSON-RPC envelope. Versioned `v` like the
+level 1 protocol; an old peer refuses a version it would misread. Version 1 is
+one call at a time per connection. **Version 2** (decision 0030, step 4, built) is
+many: the driver offers `v: 2`; a worker answers `v: 2` with its `maxInflight` (its
+`--at-once`; a worker without it states none, and the driver sends everything), and the driver then holds one connection to the peer for
+all its calls, never more than a stated `maxInflight` open, the rest waiting in arrival
+order. A call cut while it waits in that queue is answered at once as never run; its trace differs from a
+local `--at-once` wait (a `drop` with phase `waiting`): the engine sees a started call that was cut, so the
+`cancel` and `term` notes are there. A forward crosses as `calls` lines of at most 1,024 targets; with a stated
+`maxInflight`, only the places free when the link sends are filled, so a later forward's calls go out in groups of
+the places that freed together, not as one line. Calls carry a wire id and are answered in any order; `cancel` names the id on
+that connection. A peer that refuses the version ("this peer speaks wire version 1")
+or answers `v: 1` is driven the old way, one call to a connection; a version 2
+worker still takes a version 1 driver. A connection that dies fails the calls open
+on it as a dead wire does today (`unknown` for an effect that may have begun), and
+the next call opens another.
 
 | Message | Direction | Carries |
 |---|---|---|
 | `hello` | both | peer name, `v`, the network tree's digest (FNV-1a over the file text: agreement, not authentication), the neurons it hosts |
-| `call` | driver to host | signal id, trace id, node id, hops, payload, replaces key, timeout, cost, `effect` |
+| `call` | driver to host | signal id, trace id, node id, hops, payload, replaces key, timeout, cost, `effect` (as built: `id`, `node`, `argv`, `cwd`, `env`, `input`, `timeout`) |
+| `calls` *(v2)* | driver to host | one `input` and a list of targets (`id`, `node`, `argv`, `cwd`, `env`, `timeout`): the calls of one forward to many neurons on this peer; each is answered by its own `done` |
+| `signals` *(v2)* | driver to a serve host | one `common` (the signal's fields but `re`, `as`, `args`) and a list of `{re, as, args}`: the signals of one forward to the entries of a shared process |
 | `answer` / `quiet` / `error` | host to driver | payload, `to` resolved by the driver, replaces key; or the 6.1 code and message prefix |
 | `cancel` | driver to host | signal id, the reason (stale, timeout) |
 | `cut` | driver to all | scope, key, value — a newer input cut running work here |
@@ -139,6 +155,7 @@ Each step states what it proves and which existing gate it must not move.
 | **P0.5** *(built 2026-11-09)* | a peer hosts a whole network as one neuron: `peer --network <file>` runs the file per call, injected at its `entry`, answered by its `exit`; placement may name a `network` node, and the driver plants no instance for it | the composition claim: a network is one neuron to another network, and a graph hosted by a peer can itself be spread (`peer --network f --peers g`) | `tests/peers.rs` (10 tests): a peer graph equals a local composed neuron event for event, a failing graph is the same `inner` error (sealed), a graph spread over two engines answers as a local one, a network node on a program peer is refused at the handshake |
 | **P1** *(started 2026-11-09; **built 2026-11-09**: ~~a peer-hosted `serve` with slots and restarts~~, ~~budget reserve/commit~~)* | the full call lifecycle: ~~cancel~~ *(built: the peer stops the program and answers, so a cut writes the local notes and is not held for the grace)*, ~~`effect` on a dead peer is `unknown`~~ *(pinned)*; **a peer-hosted `serve` built** (`peer --serve`, the wire's `serve_start`/`ready`+`maxInflight`/`line`/`down`, the relay never holds its host, an unanswered start fails by the node's deadline per 0014's finding-5 cap; slots, `maxInflight`, a restart, a cancel and a crash mid-call act over the wire, event lists equal the local runs', commits `1d373f5`..`4191af4`); budget `reserve`/`commit` under the wire pinned by 0014's regression test (`2b571cd`); open: a cancel a hosted graph's engine reads, the graph boundary's `replaces` and composed `cost` | A is complete: one referee, many hosts | peers tests (26); `cargo test` 123; conform 224/0/0 unchanged, every 6.1 code exercised across the wire, conformance untouched |
 | **P2** *(built 2026-11-09, re-scoped)* | **the routing half was already true under A** — the driver holds the graph, so a forward to a peer-hosted node is just another dispatch, and a cut reaches the peer that holds the work (the demo's west → east link proves it). What P2 became: **placement is a node path**, so a hosted graph places a composed node of its own — composition nests | that a graph can place a graph, and from outside it is still one neuron | `tests/peers.rs` (13): three engines, `outer → review(east) → audit(north)`, identical to the local run event for event; the demo runs four peers deep. Peer-numbered ids and a merged trace stay parked: they are B's, and no engine holds nothing today |
+| **P1.5** *(built 2026-12-17, decision 0030 step 4)* | wire version 2: many calls on one connection, `maxInflight` from the hello, `cancel` by id, a v1 peer driven as before, a shared serve on a peer as one process and one connection, and a forward to many neurons on one peer as one `calls` (or `signals`) line | a thousand neurons on a peer are one connection; a mesh sidecar needs one stream per pair of machines | `tests/peers.rs` (70): the 60 earlier tests unchanged, and ten for v2; the multicast trace equals the local run's event for event; conform unchanged (no fixture, no format minor) |
 | **P3** | the ground over the wire: deposits as a folded list, `deposit` gossip, `select` draws read the merged trail | the colony layer on shared state; the P2P answer to 0012's open half | a two-peer colony fixture-shaped test: the same seeded draws as one engine when the deposits are unioned |
 | **P4** | quiescence: termination detection over the traffic, `settled`/view exchange, the run's end across peers | issue #30 item 4, distributed | a run that ends only when every peer has nothing open; a partitioned peer keeps it open and then fails honestly |
 | **P5** | the contract commit: decision 0013, SPEC section for placement and the wire's normative parts, TRACE.md's merged reading, a `peers` fixture area with a scripted peer | the change is the protocol's, not one engine's | the engine (three when this was written, one since decision 0023), fixtures 224 + the new area, five-run identity |

@@ -1,8 +1,8 @@
 # Decision record 0030: many calls, few connections (2026-12-16)
 
 **Status: decided (Kevin, 2026-12-16: "yes" to accepting it and starting step 1). Step 1 built; step 3
-built (`share`, 2026-12-16, with 0031 step 5's first half, Kevin having authorized the build); steps 2 and 4
-not yet.** Kevin asked what a network of a thousand drones flying
+built (`share`, 2026-12-16, with 0031 step 5's first half, Kevin having authorized the build); step 4
+built (2026-12-17, Kevin having authorized the build); step 2 not yet.** Kevin asked what a network of a thousand drones flying
 programmed formations would need, then for a prototype (agent-neuron-demos `swarm`), then for solutions that
 also serve the mesh sidecar (`agent-neuron-mesh/DESIGN.md`, local), with efficiency, manageability and scale
 all counted.
@@ -121,6 +121,33 @@ so the mesh sidecar carries one stream per pair of machines whatever the swarm's
 - For the mesh: one encrypted session per pair of machines, whatever the number of neurons or calls. The
   sidecar needs no pool, no per-call handshake, and no knowledge of calls; backpressure is the peer's
   `maxInflight`.
+
+- *As built (2026-12-17), changed from the proposal or not said in it:*
+  (1) The version is offered in the `hello`'s `v` (2). A worker answers `v` 2 with `maxInflight`; a v1 worker
+  refuses ("this peer speaks wire version 1") or answers `v` 1 and the driver goes on with that connection as the
+  first call's. The version is the engine's: no neuron-file option, no format minor, no fixture, no SPEC text.
+  (2) **One link thread per peer** holds the connection; the decision thread only queues (`Peers::flush` runs
+  before the engine waits, and before a cancel or an abort, so the calls of one forward leave together and a
+  cancel never overtakes its call). Calls past `maxInflight` wait in the link in arrival order; a cut call
+  waiting there never ran (the worker's own answer for a call cut before it ran), and its timeout runs while it
+  waits, as at a worker's `--at-once` gate today. (3) A worker states `maxInflight` only with `--at-once N` (then N); without it the hello states none and the driver sends everything, as before step 4. (A default of 64 was tried and dropped: a call waiting in the driver's queue spends its timeout, so 200 slow neurons timed out that main answered. 1,000 programs started at once on a loaded machine can read as `quiet` through the 100 ms settle of decision 0001; that is issue #100 and the settle is left alone.) (4) A
+  dead connection fails its open calls (`exit 127`, `unknown` for an effect that began) and the next call
+  reconnects; calls still waiting go on the new connection. (5) The kill grace's abort of a call forgets it on
+  the driver; it does not close the shared connection (that would fail the others), so a worker that never
+  answered a cancel keeps the program until its own backstop (timeout plus 5 s); the driver's count of open calls then undercounts that program, which matters only under `--at-once`, where the worker's own gate holds. (6) **Multicast** is grouping
+  at the flush: consecutive calls to one peer with the same `input` cross as one `calls` line (up to 1,024
+  targets per line, so 1,000 neurons are one line and 2,500 are three). With a stated `maxInflight` the link sends when places are free and takes every message already in first, so the places several answers free together go out as one line; the bound is the places free at that moment, not the whole forward, and a lone freed place sends a lone `call`. For a shared serve on a peer
+  (version 2 on the serve connection too) the signals of one forward that share their fields cross as one
+  `signals` line, as many as the process's `maxInflight` lets out at once; the worker writes each program its
+  own ordinary signal line. Each delivery is its own call, id, outcome and trace events. (7) A shared serve was
+  already one process and one connection (one `serve_start`); step 4 adds the test and the `signals` line.
+  (8) Serve connections are version 2 only for `signals`; a calls link and a serve link are separate
+  connections (one process, one connection each).
+- **Measured** (release engine, loopback, 8-core laptop): 1,000 counted `cat` neurons, one forward, placed on one
+  peer: one connection and one `calls` line (a tap counted both), 1,000 answers, no error, 0.54 s against 0.36 s
+  for the same run local. The `swarm` demo's drones are `http` neurons, which cannot be placed on a peer, so the
+  demo was not run on one without changing the demos repo; the acceptance's last sentence is measured with the
+  counted `run` neurons and with a shared serve (`tests/peers.rs`).
 
 ## What it costs
 

@@ -153,8 +153,8 @@ of my own, written into a scratch directory outside the repository.
 ```sh
 cargo fmt --check                                   # max_width 140 (rustfmt.toml)
 cargo clippy --all-targets -- -D warnings           # zero
-cargo test                                          # 360: unit 41, args 4, check 29, composed_identity 7, confine 24, desk 17, format 2, http 26, layout 2, live 14, mcp 33, mcp_http 8, mounts 16, peers 59, real 63, result 5, settings 8, version 2
-cargo run --manifest-path rust-engine/Cargo.toml -- conform spec/fixtures   # 395, 0, 0
+cargo test                                          # 395: unit 49, args 4, check 37, composed_identity 7, confine 24, desk 17, format 2, http 26, layout 2, live 14, mcp 34, mcp_http 8, mounts 16, peers 70, real 70, result 5, settings 8, version 2
+cargo run --manifest-path rust-engine/Cargo.toml -- conform spec/fixtures   # 449, 0, 0
 cargo run --manifest-path rust-engine/Cargo.toml -- conform spec/probes     # 10, 0, 0
 target/debug/neuron-engine run spec/examples/alerts.network.json --inputs spec/examples/alerts.inputs.jsonl --trace alert.json
 target/debug/neuron-engine run spec/examples/alerts-python-serve.network.json --inputs spec/examples/alerts.inputs.jsonl
@@ -450,8 +450,11 @@ the machines that execute some of the network's neurons, and
   time at the handshake. Errors name the file. A placement that names a neuron
   the network does not declare, or one that is not `run`, `serve` or `network`,
   refuses the run at the plant.
-- **The wire** is newline-delimited JSON over TCP, `v` 1: a `hello`, then
-  `call` / `done` pairs, one call at a time per connection. The call carries
+- **The wire** is newline-delimited JSON over TCP: a `hello`, then
+  `call` / `done` pairs. Version 1 has one call at a time per connection. Version 2
+  (decision 0030, step 4) has many: calls tagged with an id and answered in any order,
+  `cancel` a message about an id, the worker's `maxInflight` in its hello answer (`--at-once`; none stated without it, and nothing waits at the driver), and a forward to many neurons on one peer as one `calls` line (at most 1,024 targets; with a stated `maxInflight`, the waiting calls that share an input go out together as places free) (a hosted serve's signals of one
+  forward as one `signals` line). The driver offers 2 and speaks 1 to a peer that answers only 1. The call carries
   what the local host would give the program (argv, the `env` names, the one
   stdin value, the timeout), and where it starts (below); the peer executes it with the same
   `host` code (its own process group, the 1 MiB cap, the 100 ms settle) and
@@ -555,7 +558,7 @@ closes and nothing is left. Anything that can write a line is a producer.
 - **A hosted file is the same loop, fed by its callers** (S4c, `Engine::serve_calls`). The engine
   of a `peer --network` file lives on a thread of its own; a connection hands it a request and, for
   a call, waits for that call's outcome. Calls from different connections overlap as traces do in a
-  run (the lock that made them take turns is gone). A connection still carries one call at a time.
+  run (the lock that made them take turns is gone). A version 1 connection still carries one call at a time (a version 2 connection many: see the wire, below).
   Each call has its own timeout and its own backstop, counted from when it arrives. A request, a
   cancel and a dropped connection each post `Ev::Nudge`, which ends the loop's wait so it looks.
 - **The hosted file is the worker's own outer network** (`Engine::plant_hosted`): instance 0, so its
