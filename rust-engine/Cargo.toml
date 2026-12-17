@@ -1,6 +1,6 @@
 [package]
 name = "agent-neuron-engine-rs"
-version = "0.13.0"
+version = "0.14.0"
 edition = "2021"
 publish = false
 description = "The agent-neuron engine: conformance on the virtual host, real runs, the desk, peers and the MCP server."
