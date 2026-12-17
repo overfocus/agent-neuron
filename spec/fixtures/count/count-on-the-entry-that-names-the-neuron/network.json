@@ -1,0 +1,33 @@
+{
+  "version": 0,
+  "name": "count-on-the-entry-that-names-the-neuron",
+  "description": "count on an entry that names a neuron's file (2.10, 2.11): the copies are each the file's neuron, as a counted inline entry's are.",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "w",
+      "run": [
+        "neuron-w"
+      ]
+    },
+    {
+      "id": "d",
+      "neuron": "d.neuron.json",
+      "count": 2
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "w"
+    },
+    {
+      "from": "w",
+      "to": "d",
+      "group": true
+    }
+  ]
+}

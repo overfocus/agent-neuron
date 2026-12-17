@@ -1,0 +1,15 @@
+{
+  "fixture": 0,
+  "description": "The id d-1 is also a copy of the counted entry d (2.11): ids are unique.",
+  "refuses": true,
+  "inputs": [
+    {
+      "at": 0,
+      "source": "s",
+      "payload": {
+        "tick": 1
+      }
+    }
+  ],
+  "expect": []
+}

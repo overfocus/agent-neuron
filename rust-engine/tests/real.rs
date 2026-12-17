@@ -2023,3 +2023,37 @@ for line in sys.stdin:
     assert_eq!(count(line, "{\"seen\":{\"go\":1}}"), 3, "two inputs and the payload: {line}");
     assert!(has(line, "\"from\":[\"a\",\"b\"]") || has(line, "\"from\":[\"b\",\"a\"]"), "{line}");
 }
+
+// -- Count (SPEC 2.11, decision 0031) ----------------------------------------
+
+/// `{i}` in a counted entry's command is each copy's number, on the real host.
+#[test]
+fn count_puts_each_copys_number_in_its_command() {
+    let temp = Temp::new("count-i");
+    let net = temp.write(
+        "network.json",
+        r#"{
+  "version": 0, "name": "count", "description": "three copies say their number",
+  "neurons": [
+    {"id": "src", "source": true},
+    {"id": "d", "run": ["sh", "-c", "echo '{\"copy\": {i}}'"], "count": 3}
+  ],
+  "links": [{"from": "src", "to": "d", "group": true}]
+}
+"#,
+    );
+    let inputs = inputs_file(&temp, &[("0", "src", "{}")]);
+    let out = run_cli(&temp, &net, &inputs, &["--stream", "stream.jsonl"]);
+    assert!(out.status.success(), "stderr: {}", stderr(&out));
+    let stream = std::fs::read_to_string(temp.path("stream.jsonl")).expect("the stream");
+    for i in 0..3 {
+        let from = format!("\"from\":\"d-{i}\"");
+        let said = format!("\"data\":{{\"copy\":{i}}}");
+        assert!(
+            stream
+                .lines()
+                .any(|l| l.contains("\"type\":\"answer\"") && l.contains(&from) && l.contains(&said)),
+            "d-{i} answers {{\"copy\": {i}}}: {stream}"
+        );
+    }
+}

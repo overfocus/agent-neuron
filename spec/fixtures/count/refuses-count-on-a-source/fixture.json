@@ -1,0 +1,15 @@
+{
+  "fixture": 0,
+  "description": "count is not an option of a source: the inputs name one source (2.4, 2.11).",
+  "refuses": true,
+  "inputs": [
+    {
+      "at": 0,
+      "source": "s",
+      "payload": {
+        "tick": 1
+      }
+    }
+  ],
+  "expect": []
+}

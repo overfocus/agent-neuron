@@ -1,0 +1,35 @@
+{
+  "version": 0,
+  "name": "a-reply-may-name-one-copy",
+  "description": "A reply's `to` may name one copy (4.3): the copies are ordinary neurons, and a group link is a link to each.",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "w",
+      "serve": [
+        "neuron-w"
+      ]
+    },
+    {
+      "id": "d",
+      "run": [
+        "neuron-d"
+      ],
+      "count": 3
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "w"
+    },
+    {
+      "from": "w",
+      "to": "d",
+      "group": true
+    }
+  ]
+}

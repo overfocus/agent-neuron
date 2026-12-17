@@ -1,0 +1,45 @@
+{
+  "version": 0,
+  "name": "refuses-an-id-that-is-also-a-copy",
+  "description": "The id d-1 is also a copy of the counted entry d (2.11): ids are unique.",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "w",
+      "run": [
+        "neuron-w"
+      ]
+    },
+    {
+      "id": "d",
+      "run": [
+        "neuron-d"
+      ],
+      "count": 3
+    },
+    {
+      "id": "d-1",
+      "run": [
+        "neuron-x"
+      ]
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "w"
+    },
+    {
+      "from": "w",
+      "to": "d",
+      "group": true
+    },
+    {
+      "from": "w",
+      "to": "d-1"
+    }
+  ]
+}

@@ -830,6 +830,34 @@ fn describe_network_passes_at_through() {
     assert_eq!(at("b").as_deref(), Some("[20,-5,2.5]"));
 }
 
+/// A counted entry (SPEC 2.11): describe gives each copy, with the entry it
+/// came from, and a group link as one link per copy.
+#[test]
+fn describe_network_gives_each_copy_and_its_entry() {
+    let mut c = Client::start();
+    handshake(&mut c);
+    let file = format!("{}/../fixtures/count/a-counted-entry-is-its-copies/network.json", spec_examples());
+    let reply = c.rpc(2, &describe_call(&file));
+    let (body, is_error) = c.tool_body(&reply);
+    assert!(!is_error, "{}", json::write(&body));
+    let net = body.get("network").expect("network");
+    let neurons = net.get("neurons").and_then(|n| n.as_arr()).expect("neurons").to_vec();
+    let ids: Vec<&str> = neurons.iter().filter_map(|n| n.get("id").and_then(|i| i.as_str())).collect();
+    assert_eq!(ids, ["s", "w", "d-0", "d-1", "d-2"]);
+    let copy_of = |id: &str| {
+        neurons
+            .iter()
+            .find(|n| n.get("id").and_then(|i| i.as_str()) == Some(id))
+            .and_then(|n| n.get("copyOf"))
+            .and_then(|v| v.as_str())
+            .map(str::to_string)
+    };
+    assert_eq!(copy_of("d-1").as_deref(), Some("d"));
+    assert_eq!(copy_of("w"), None);
+    let links = net.get("links").and_then(|l| l.as_arr()).expect("links");
+    assert_eq!(links.len(), 4, "s -> w and w -> each of three copies");
+}
+
 #[test]
 fn describe_network_refuses_what_does_not_check_and_ends_a_loop() {
     let mut c = Client::start();

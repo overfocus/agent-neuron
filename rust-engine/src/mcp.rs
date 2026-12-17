@@ -695,7 +695,8 @@ impl Server {
                 "describe_network",
                 "The shape of a network file tree, for drawing it before any traffic: its name, \
                  description, entry, exit and budget, every neuron as a v1 trace declares it \
-                 (TRACE.md) with effect: true and at: [x, y, z] where the file declares them, and every link; a composed neuron carries its inner network the same \
+                 (TRACE.md) with effect: true and at: [x, y, z] where the file declares them, each copy of a counted entry \
+                 (SPEC 2.11) with copyOf: the entry's id, and every link; a composed neuron carries its inner network the same \
                  way under 'network'. The file is checked first, and a check with errors is this \
                  tool's error, with the diagnostics. Nothing runs; events never name inner neurons.",
                 file_schema(),
@@ -1117,7 +1118,8 @@ fn refused_body(reason: String) -> Value {
 /// One network file as `describe_network` gives it: `file` (the name as the
 /// caller or the declaring file wrote it, never a resolved path), the header
 /// fields the file sets, `neurons` in the trace's own shape (plus `effect:
-/// true` where the file declares it) and `links`. A
+/// true` where the file declares it, and `copyOf` on a counted entry's
+/// copies, SPEC 2.11) and `links`. A
 /// composed neuron's inner file is resolved against its declaring file's
 /// directory, as the runner resolves it; a file already open further up the
 /// tree is not described again but marked `cycle`, so a tree that loops back
@@ -1137,6 +1139,12 @@ fn describe(path: &Path, file: &str, composed: bool, open: &mut Vec<PathBuf>) ->
         if n.opts.effect {
             if let Value::Obj(ref mut entries) = o {
                 entries.push(("effect".to_string(), Value::Bool(true)));
+            }
+        }
+        // A copy of a counted entry (2.11) says which entry it came from.
+        if let Some(entry) = &n.copy_of {
+            if let Value::Obj(ref mut entries) = o {
+                entries.push(("copyOf".to_string(), Value::Str(entry.clone())));
             }
         }
         // `at` (decision 0025) is part of the trace's neuron shape now

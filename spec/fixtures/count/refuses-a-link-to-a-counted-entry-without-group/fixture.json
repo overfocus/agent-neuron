@@ -1,0 +1,15 @@
+{
+  "fixture": 0,
+  "description": "A link to a counted entry says `group`: true (2.11).",
+  "refuses": true,
+  "inputs": [
+    {
+      "at": 0,
+      "source": "s",
+      "payload": {
+        "tick": 1
+      }
+    }
+  ],
+  "expect": []
+}

@@ -1,0 +1,31 @@
+{
+  "version": 0,
+  "name": "refuses-count-in-a-neurons-own-file",
+  "description": "count is the network's, not the neuron's own (2.10, 2.11): a neuron's file that sets it is refused.",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "w",
+      "run": [
+        "neuron-w"
+      ]
+    },
+    {
+      "id": "d",
+      "neuron": "d.neuron.json"
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "w"
+    },
+    {
+      "from": "w",
+      "to": "d"
+    }
+  ]
+}

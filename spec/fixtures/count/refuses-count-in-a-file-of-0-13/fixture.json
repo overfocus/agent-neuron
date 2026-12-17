@@ -1,0 +1,15 @@
+{
+  "fixture": 0,
+  "description": "A file that says \"0.13\" may not use `count` or `group`, fields of 0.14 (2.1.1).",
+  "refuses": true,
+  "inputs": [
+    {
+      "at": 0,
+      "source": "s",
+      "payload": {
+        "tick": 1
+      }
+    }
+  ],
+  "expect": []
+}

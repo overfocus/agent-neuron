@@ -1,0 +1,15 @@
+{
+  "fixture": 0,
+  "description": "count is not an option of a network neuron (2.4, 2.11).",
+  "refuses": true,
+  "inputs": [
+    {
+      "at": 0,
+      "source": "s",
+      "payload": {
+        "tick": 1
+      }
+    }
+  ],
+  "expect": []
+}

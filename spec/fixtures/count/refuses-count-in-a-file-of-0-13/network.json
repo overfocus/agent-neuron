@@ -1,0 +1,35 @@
+{
+  "version": "0.13",
+  "name": "refuses-count-in-a-file-of-0-13",
+  "description": "A file that says \"0.13\" may not use `count` or `group`, fields of 0.14 (2.1.1).",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "w",
+      "run": [
+        "neuron-w"
+      ]
+    },
+    {
+      "id": "d",
+      "run": [
+        "neuron-d"
+      ],
+      "count": 3
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "w"
+    },
+    {
+      "from": "w",
+      "to": "d",
+      "group": true
+    }
+  ]
+}

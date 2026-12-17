@@ -1,0 +1,34 @@
+{
+  "version": 0,
+  "name": "refuses-a-link-to-a-counted-entry-without-group",
+  "description": "A link to a counted entry says `group`: true (2.11).",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "w",
+      "run": [
+        "neuron-w"
+      ]
+    },
+    {
+      "id": "d",
+      "run": [
+        "neuron-d"
+      ],
+      "count": 3
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "w"
+    },
+    {
+      "from": "w",
+      "to": "d"
+    }
+  ]
+}

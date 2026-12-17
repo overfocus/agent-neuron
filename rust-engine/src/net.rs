@@ -59,6 +59,9 @@ pub struct Opts {
     /// of this one went to send back to it is held and given to it as one
     /// call.
     pub gather: bool,
+    /// `count` (SPEC 2.4 and 2.11, decision 0031): the entry declares this
+    /// many copies of itself. Only on the file as written; `load` expands it.
+    pub count: Option<u64>,
 }
 
 /// A `may` (SPEC 2.4): four lists, each as the file wrote it. A member the
@@ -145,6 +148,9 @@ pub struct Node {
     /// relative one is made whole as the file is read (2.10), so `opts.cwd`
     /// does not tell; a peer has to know (docs/P2P.md).
     pub cwd_absolute: bool,
+    /// The counted entry this neuron is a copy of (2.11), once `load` has
+    /// expanded it; `None` for a neuron the file writes out.
+    pub copy_of: Option<String>,
 }
 
 /// The ground (SPEC 4.5, decision 0012): the link layer's strength — a value
@@ -178,6 +184,12 @@ pub struct Link {
     /// The text a drawing writes on this arrow (SPEC 2.5, decision 0026).
     /// Descriptive like a neuron's `at`: no engine acts on it.
     pub label: Option<String>,
+    /// `group` (SPEC 2.11, decision 0031): an end of this link names a
+    /// counted entry, and the link stands for one link per copy.
+    pub group: bool,
+    /// Whether the file wrote `group` at all, valid or not: a refused one is
+    /// still a group link to the rules, so its refusal is said once.
+    pub group_said: bool,
 }
 
 /// One network file and where it lives: the real host needs the declaring
@@ -533,6 +545,9 @@ pub fn load(path: &str, used_as_composed: bool) -> Result<Network, Vec<String>> 
     let text = std::fs::read_to_string(path).map_err(|e| vec![format!("{}: cannot read ({})", path, e)])?;
     let mut diags = Vec::new();
     let net = check_text(&text, Path::new(path).parent(), used_as_composed, &mut diags);
+    // A counted entry is its copies from here on (2.11): nothing that runs or
+    // describes the network knows of `count` or `group`.
+    let net = expand(net);
     let errs: Vec<String> = diags
         .iter()
         .filter(|d| d.error)
@@ -567,6 +582,70 @@ pub fn check_text(text: &str, dir: Option<&Path>, used_as_composed: bool, diags:
     net
 }
 
+/// The copy ids of a counted entry (2.11): `<id>-0` ... `<id>-<n-1>`.
+pub fn copy_id(id: &str, i: u64) -> String {
+    format!("{}-{}", id, i)
+}
+
+/// A counted entry as its copies, and a group link as one link per copy
+/// (SPEC 2.11, decision 0031). `{i}` in a copy's command or URL is its number.
+pub fn expand(net: Network) -> Network {
+    if !net.nodes.iter().any(|n| n.opts.count.is_some()) {
+        return net;
+    }
+    let counted: HashMap<String, u64> = net.nodes.iter().filter_map(|n| n.opts.count.map(|c| (n.id.clone(), c))).collect();
+    let mut nodes = Vec::new();
+    for n in net.nodes {
+        let Some(count) = n.opts.count else {
+            nodes.push(n);
+            continue;
+        };
+        for i in 0..count {
+            let mut c = n.clone();
+            c.opts.count = None;
+            let num = i.to_string();
+            let sub = |s: &String| s.replace("{i}", &num);
+            c.kind = match &n.kind {
+                Kind::Run(cmd) => Kind::Run(cmd.iter().map(sub).collect()),
+                Kind::Serve(cmd) => Kind::Serve(cmd.iter().map(sub).collect()),
+                Kind::Http(url) => Kind::Http(sub(url)),
+                other => other.clone(),
+            };
+            c.id = copy_id(&n.id, i);
+            c.opts.count = None;
+            c.copy_of = Some(n.id.clone());
+            nodes.push(c);
+        }
+    }
+    let mut links = Vec::new();
+    for l in net.links {
+        if !l.group {
+            links.push(l);
+            continue;
+        }
+        if let Some(&n) = counted.get(&l.from) {
+            for i in 0..n {
+                links.push(Link {
+                    from: copy_id(&l.from, i),
+                    group: false,
+                    ..l.clone()
+                });
+            }
+        } else if let Some(&n) = counted.get(&l.to) {
+            for i in 0..n {
+                links.push(Link {
+                    to: copy_id(&l.to, i),
+                    group: false,
+                    ..l.clone()
+                });
+            }
+        } else {
+            links.push(l);
+        }
+    }
+    Network { nodes, links, ..net }
+}
+
 fn empty_network() -> Network {
     Network {
         name: String::new(),
@@ -586,6 +665,9 @@ fn whole_number(v: &Value) -> bool {
         None => false,
     }
 }
+
+/// The most copies one counted entry declares (2.11).
+pub const MAX_COUNT: u64 = 100_000;
 
 fn is_id(name: &str) -> bool {
     let mut cs = name.chars();
@@ -784,6 +866,7 @@ fn from_json(v: &Value, dir: Option<&Path>, scan: &Scan, out: &mut Vec<Diag>) ->
     // names one of them.
     let known: HashSet<&str> = nodes.iter().map(|n| n.id.as_str()).collect();
     let ground = v.get("ground").and_then(|gv| ground(gv, &known, scan, out));
+    counted_rules(&nodes, &entry, &exit, &ground, &neuron_spans, scan, out);
     Network {
         name,
         description,
@@ -961,10 +1044,12 @@ fn link(lv: &Value, i: usize, scan: &Scan, span: Span, out: &mut Vec<Diag>) -> L
             from: String::new(),
             to: String::new(),
             label: None,
+            group: false,
+            group_said: false,
         };
     }
     for k in lv.keys() {
-        if k != "from" && k != "to" && k != "label" {
+        if !matches!(k, "from" | "to" | "label" | "group") {
             push(span, scan, k, &format!("links[{}]: unknown field '{}'", i, k), out);
         }
     }
@@ -1003,7 +1088,21 @@ fn link(lv: &Value, i: usize, scan: &Scan, span: Span, out: &mut Vec<Diag>) -> L
             None
         }
     };
-    Link { from, to, label }
+    let group = match lv.get("group") {
+        None => false,
+        Some(Value::Bool(true)) => true,
+        Some(_) => {
+            push(span, scan, "group", &format!("links[{}]: 'group' is true", i), out);
+            false
+        }
+    };
+    Link {
+        from,
+        to,
+        label,
+        group,
+        group_said: lv.get("group").is_some(),
+    }
 }
 
 /// The neuron an entry with `neuron` stands for (SPEC 2.10, decision 0019),
@@ -1014,7 +1113,7 @@ fn link(lv: &Value, i: usize, scan: &Scan, span: Span, out: &mut Vec<Diag>) -> L
 ///
 /// What is the neuron's sits in its file (the kind, `cwd`, `effect`, `each`, and
 /// `may`, `env`, `timeout`); what is the network's sits on the entry (`id`,
-/// `at`, `threshold`, `within`, `gather`, `maxHops`, `cost`). The entry may restate
+/// `at`, `threshold`, `within`, `gather`, `count`, `maxHops`, `cost`). The entry may restate
 /// `timeout`, `env`, `may` and `maxInflight` only to narrow them. Its `args` (decision 0022)
 /// are appended to the file's command, after its own arguments, and are gone
 /// from the neuron returned: nothing after this knows of them.
@@ -1034,6 +1133,7 @@ fn neuron_of_file(nv: &Value, i: usize, dir: Option<&Path>, scan: &Scan, span: S
                 | "threshold"
                 | "within"
                 | "gather"
+                | "count"
                 | "maxHops"
                 | "cost"
                 | "timeout"
@@ -1384,6 +1484,11 @@ fn neuron(nv: &Value, i: usize, dir: Option<&Path>, scan: &Scan, span: Span, out
                 let mut node = empty_node(Kind::Run(Vec::new()));
                 node.id = nv.get("id").and_then(|v| v.as_str()).filter(|s| is_id(s)).unwrap_or("").to_string();
                 node.opts.max_hops = nv.get("maxHops").and_then(|v| v.as_u64());
+                // A counted entry stays counted (refused, 0), so its links
+                // are not judged a second time (2.11).
+                if nv.has("count") {
+                    node.opts.count = Some(0);
+                }
                 node.opts.cost = nv
                     .get("cost")
                     .and_then(|x| units(x, "cost", scan, span, span, "cost", &mut Vec::new()));
@@ -1463,6 +1568,7 @@ fn neuron(nv: &Value, i: usize, dir: Option<&Path>, scan: &Scan, span: Span, out
             opts: Opts::default(),
             settings_dir: None,
             cwd_absolute: false,
+            copy_of: None,
         };
     }
     let is_network = matches!(kind, Kind::Network(_));
@@ -1482,7 +1588,7 @@ fn neuron(nv: &Value, i: usize, dir: Option<&Path>, scan: &Scan, span: Span, out
             "may" => is_command || is_network,
             "maxInflight" => matches!(kind, Kind::Run(_) | Kind::Http(_) | Kind::Network(_)),
             "each" | "retry" => matches!(kind, Kind::Run(_) | Kind::Serve(_) | Kind::Http(_) | Kind::Network(_)),
-            "gather" => matches!(kind, Kind::Run(_) | Kind::Serve(_) | Kind::Http(_)),
+            "gather" | "count" => matches!(kind, Kind::Run(_) | Kind::Serve(_) | Kind::Http(_)),
             _ => false,
         };
         if !allowed {
@@ -1643,6 +1749,29 @@ fn neuron(nv: &Value, i: usize, dir: Option<&Path>, scan: &Scan, span: Span, out
         let (cost_anchor, cost_probe) = crate::net::anchor_point(scan, (span.0, span.1.min(scan.len())), "cost");
         opts.cost = units(x, &format!("{}: cost", what), scan, cost_anchor, cost_probe, "cost", out);
     }
+    // `count` (2.11, decision 0031): copies of this entry, from 1 to 100,000.
+    // A refused `count` (a bad value, or on a kind that has none) is
+    // `Some(0)`: the entry is still counted, so its links are judged as a
+    // counted entry's, and no later rule speaks of it again.
+    if let Some(x) = nv.get("count") {
+        let kind_takes = matches!(kind, Kind::Run(_) | Kind::Serve(_) | Kind::Http(_));
+        match x.as_u64() {
+            Some(n) if kind_takes && (1..=MAX_COUNT).contains(&n) => opts.count = Some(n),
+            Some(n) if !kind_takes && (1..=MAX_COUNT).contains(&n) => opts.count = Some(0),
+            _ => {
+                if kind_takes {
+                    push(
+                        span,
+                        scan,
+                        "count",
+                        &format!("{}: count is an integer from 1 to {}", what, MAX_COUNT),
+                        out,
+                    );
+                }
+                opts.count = Some(0);
+            }
+        }
+    }
     if let Some(x) = nv.get("may") {
         opts.may = Some(may(x, &what, scan, span, out));
     }
@@ -1654,6 +1783,7 @@ fn neuron(nv: &Value, i: usize, dir: Option<&Path>, scan: &Scan, span: Span, out
         cwd_absolute: opts.cwd.as_deref().is_some_and(|c| Path::new(c).is_absolute()),
         opts,
         settings_dir: None,
+        copy_of: None,
     };
     if let Some(d) = dir {
         settings_checked(d, &node, scan, span, out);
@@ -1762,6 +1892,7 @@ fn empty_node(kind: Kind) -> Node {
         opts: Opts::default(),
         settings_dir: None,
         cwd_absolute: false,
+        copy_of: None,
     }
 }
 
@@ -1800,6 +1931,101 @@ fn kind_value(nv: &Value, field: &str, scan: &Scan, span: Span, what: &str, out:
     }
 }
 
+/// The rules of a counted entry that need the whole file (2.11): its copies'
+/// ids are free and are ids, and it is not what names one neuron (a composed
+/// file's `entry` or `exit`, the ground's `deposit.by`).
+fn counted_rules(
+    nodes: &[Node],
+    entry: &Option<String>,
+    exit: &Option<String>,
+    ground: &Option<Ground>,
+    spans: &[Span],
+    scan: &Scan,
+    out: &mut Vec<Diag>,
+) {
+    let counted: HashMap<&str, u64> = nodes.iter().filter_map(|n| n.opts.count.map(|c| (n.id.as_str(), c))).collect();
+    if counted.is_empty() {
+        return;
+    }
+    // One file declares at most MAX_COUNT neurons by counting, all its
+    // counted entries together (2.11).
+    let total: u64 = counted.values().sum();
+    if total > MAX_COUNT {
+        push(
+            FILE_SPAN,
+            scan,
+            "neurons",
+            &format!(
+                "the counted entries of this file declare {} neurons; at most {} (2.11)",
+                total, MAX_COUNT
+            ),
+            out,
+        );
+    }
+    for (i, n) in nodes.iter().enumerate() {
+        let span = spans.get(i).copied().unwrap_or(NONE_SPAN);
+        if let Some(c) = n.opts.count.filter(|&c| c > 0 && !n.id.is_empty()) {
+            let last = copy_id(&n.id, c - 1);
+            if !is_id(&last) {
+                push(
+                    span,
+                    scan,
+                    "count",
+                    &format!(
+                        "neurons[{}] ({}): its copy '{}' is not an id (at most 64 characters)",
+                        i, n.id, last
+                    ),
+                    out,
+                );
+            }
+        }
+        // An id that is also a copy's: `<counted>-<number below its count>`.
+        for (&cid, &c) in &counted {
+            if c == 0 || cid.is_empty() {
+                continue;
+            }
+            let Some(rest) = n.id.strip_prefix(cid).and_then(|r| r.strip_prefix('-')) else {
+                continue;
+            };
+            let is_copy = !rest.is_empty()
+                && rest.bytes().all(|b| b.is_ascii_digit())
+                && (rest == "0" || !rest.starts_with('0'))
+                && rest.parse::<u64>().is_ok_and(|k| k < c);
+            if is_copy {
+                push(
+                    span,
+                    scan,
+                    "id",
+                    &format!("the id '{}' is also a copy of the counted entry '{}' (2.11)", n.id, cid),
+                    out,
+                );
+            }
+        }
+    }
+    for (key, named) in [("entry", entry), ("exit", exit)] {
+        if let Some(id) = named.as_deref().filter(|id| counted.contains_key(id)) {
+            push(
+                FILE_SPAN,
+                scan,
+                key,
+                &format!("{} names '{}', a counted entry: it names one neuron (2.11)", key, id),
+                out,
+            );
+        }
+    }
+    if let Some(by) = ground.as_ref().and_then(|g| g.deposit.as_ref()).and_then(|d| d.by.as_deref()) {
+        if counted.contains_key(by) {
+            push(
+                FILE_SPAN,
+                scan,
+                "ground",
+                &format!("ground.deposit.by names '{}', a counted entry: it names one neuron (2.11)", by),
+                out,
+            );
+        }
+    }
+}
+
 fn check_graph(net: &Network, scan: &Scan, out: &mut Vec<Diag>) {
     let ids: HashSet<&str> = net.nodes.iter().map(|n| n.id.as_str()).collect();
     let mut pairs: HashSet<(String, String)> = HashSet::new();
@@ -1826,6 +2052,44 @@ fn check_graph(net: &Network, scan: &Scan, out: &mut Vec<Diag>) {
                 out,
             );
             continue;
+        }
+        // A group link (2.11): exactly one end names a counted entry, and a
+        // link to or from a counted entry is a group link.
+        let count_of = |id: &str| net.node(id).and_then(|n| n.opts.count);
+        // A refused `count` (0) or `group` was said already.
+        match (count_of(&l.from), count_of(&l.to), l.group_said) {
+            (Some(0), _, _) | (_, Some(0), _) => {}
+            (Some(_), Some(_), _) => push(
+                span,
+                scan,
+                "from",
+                &format!(
+                    "links[{}]: a group link joins a counted entry to one neuron, not two counted entries (2.11)",
+                    i
+                ),
+                out,
+            ),
+            (Some(c), None, false) | (None, Some(c), false) => {
+                let id = if count_of(&l.from).is_some() { &l.from } else { &l.to };
+                push(
+                    span,
+                    scan,
+                    if id == &l.from { "from" } else { "to" },
+                    &format!(
+                        "links[{}]: '{}' is counted ({} copies): its links say \"group\": true (2.11)",
+                        i, id, c
+                    ),
+                    out,
+                );
+            }
+            (None, None, true) if l.group => push(
+                span,
+                scan,
+                "group",
+                &format!("links[{}]: group is for a link with a counted end (2.11)", i),
+                out,
+            ),
+            _ => {}
         }
         if let Some(n) = net.node(&l.to) {
             if n.kind == Kind::Source {

@@ -198,7 +198,7 @@ whole number written without leading zeros. The number `0` (written `0` or `0.0`
 names no minor: the file may use every field the engine knows. A string names the minor the file needs:
 the file may use only the fields of minors 0 to N, and an engine MUST refuse a field of a higher minor
 (`retry needs version "0.11" or later; the file says "0.9"`) and a file whose N is above the highest it
-reads (`this engine reads up to version "0.13"; the file says "0.14"`). A file SHOULD name the oldest minor
+reads (`this engine reads up to version "0.14"; the file says "0.15"`). A file SHOULD name the oldest minor
 it needs. Each field has the minor of the step that added it; a new field takes the next minor, in the
 same commit as its text here:
 
@@ -218,6 +218,7 @@ same commit as its text here:
 | 0.11 | `retry` | 0022 |
 | 0.12 | a link's `label` | 0026 |
 | 0.13 | `gather` | 0031 |
+| 0.14 | `count`; a link's `group` | 0031 |
 
 A field's minor is the same in a network file and a neuron file; `effect` alone has two, by the kind of
 neuron that carries it. A range raised later (a `human` timeout or a `within` of
@@ -273,6 +274,7 @@ program's working directory.
 | `each` | `true` | none | run, serve, http, network | the answer is a JSON array, and each item is forwarded as a signal of its own (below) |
 | `retry` | `{ "times", "wait" }` | none: no retry | run, serve, http, network | a call that fails is started again with the same input, at most `times` more times (below) |
 | `gather` | `true` | none | run, serve, http | what the neurons each of its answers went to send back to it is held and given to it as one call (5.5); not with a `threshold` above 1 |
+| `count` | integer 1 to 100000 | none: one neuron | run, serve, http | the entry is this many neurons, `<id>-0` ... `<id>-<n-1>`, each a copy of it (2.11) |
 
 A program's environment is empty except `PATH` and the `env` names (a name the
 engine lacks stays unset). `threshold` and `within` are not allowed on `network`.
@@ -395,8 +397,8 @@ first; `wait` is the ms before each of them, from 0 to 3600000, and 0 when left 
 
 ### 2.5 Links
 
-`{ "from": id, "to": id }`, optionally with `"label": string`, and nothing
-else. Both ids MUST exist; the same pair MUST NOT appear twice; a link into a
+`{ "from": id, "to": id }`, optionally with `"label": string` and `"group": true`
+(2.11), and nothing else. Both ids MUST exist; the same pair MUST NOT appear twice; a link into a
 `source` is an error. `a -> b` does not imply `b -> a`. A `label` of at least
 one character is what a drawing writes on the arrow
 ([decision 0026](decisions/0026-what-crosses-a-link.md)). It is descriptive
@@ -487,16 +489,21 @@ file or in a neuron's own file (2.4) (errors); a `retry` that is not an object o
 integer from 0 to 3600000), or one on a `human` or `source` neuron, in a network file or in a neuron's own file (2.4); on an entry that names a
 neuron's file, a `retry` with a `wait`, with more `times` than the file's, or over a file that has no `retry` (2.10) (errors); a `gather`
 that is not `true`, one on a `human`, `source` or `network` neuron, one with a `threshold` above 1, or one in a neuron's own
-file (2.4, 2.10) (errors); a settings file of a neuron that lists `env` names that cannot be read, or with a line that is not
+file (2.4, 2.10) (errors); a `count` that is not an integer from 1 to 100000, one on a `source`, `human` or `network`
+neuron, or one in a neuron's own file (2.4, 2.10); a link to or from a counted entry without `"group": true`, a `group`
+that is not `true`, a group link with no counted end or with two, a copy id that is not an id (over 64 characters), an id
+that is also a copy's, a composed file's `entry` or `exit` or the ground's `deposit.by` naming a counted entry, and
+counted entries declaring more than 100000 neurons in one file (2.11) (errors); each refusal of `count` or `group` is
+said once: a refused one still marks its entry counted, or its link a group link, to the rules after it; a settings file of a neuron that lists `env` names that cannot be read, or with a line that is not
 `NAME=value` (2.4) (error, naming the file, and the line or the reason, never the text); `args` on an entry whose file is an `http` or `human` neuron (error; on a neuron written
 inline `args` is an unknown field, and a string of it that is not a literal is a schema violation, 2).
 
 ### 2.8 Field budget (informative)
 
 10 top-level fields (`budget` is the ninth, `ground` the tenth — [decision
-0012](decisions/0012-the-ground.md)); per neuron `id`, `description`, `at`, one kind field, at most 13
-options; 3 per link (`label` is the third, [decision
-0026](decisions/0026-what-crosses-a-link.md)). The kinds are seven: `neuron` is the seventh, admitted by
+0012](decisions/0012-the-ground.md)); per neuron `id`, `description`, `at`, one kind field, at most 14
+options; 4 per link (`label` is the third, [decision
+0026](decisions/0026-what-crosses-a-link.md), `group` the fourth, [decision 0031](decisions/0031-large-swarms.md)). The kinds are seven: `neuron` is the seventh, admitted by
 [decision 0019](decisions/0019-the-neuron-file.md) and costing no option. `args` (2.10,
 [decision 0022](decisions/0022-what-a-swarm-needs.md)) is a field of the entry that names a neuron's file, not an
 option: it counts against none of the nine. A new field must answer one question: does it say how
@@ -520,7 +527,9 @@ per item is how the neuron connects, and it reads the answer's shape (an array o
 as `timeout` is, and it reads that the call failed, never what it said. `gather` is the thirteenth
 ([decision 0031](decisions/0031-large-swarms.md)): whether what comes back from one answer's targets reaches the
 neuron as one call or as many is how the neuron connects, and it reads what each return answers, never what
-is in it.
+is in it. `count` is the fourteenth and a link's `group` the fourth link field, by the same decision: how
+many alike neurons an entry stands for, and that a link joins each of them, say how neurons connect; no
+engine reads anything a copy says to make them.
 
 ### 2.9 Confinement (normative)
 
@@ -609,7 +618,7 @@ written on the entry.
 | the kind and its command or URL; `cwd`; `effect`; `each` | yes | never |
 | `may`, `env`, `timeout`, `maxInflight`, `retry` | yes | to narrow only |
 | `description` | yes | yes; the entry's is the neuron's when both have one |
-| `id`, `at`, `threshold`, `within`, `gather`, `maxHops`, `cost` | never | yes |
+| `id`, `at`, `threshold`, `within`, `gather`, `count`, `maxHops`, `cost` | never | yes |
 | `args` | never | yes, where the file is a `run` or `serve` neuron: added to its command |
 
 Each option is allowed only where it is on an inline neuron of the file's kind (2.4). An option on the
@@ -642,6 +651,29 @@ touch after their own entries have narrowed them. A `network` neuron's own `may`
 file that uses it: the fold forbids going below its inside.
 
 A neuron written inline remains valid, and means what it meant.
+
+### 2.11 Many alike neurons: `count` and `group` (normative)
+
+[Decision 0031](decisions/0031-large-swarms.md). An entry with `"count": n` (a `run`, `serve` or `http`
+neuron, written inline or naming a neuron's file) is *n* neurons, `<id>-0` to `<id>-<n-1>`, in that order
+where the entry stands among the neurons. The counted entries of one file declare at most 100000 neurons
+together. Each copy is the entry, with every `{i}` in its command (the neuron file's own and an entry's
+`args`, 2.10) or its URL replaced by the copy's number; there is no escape for a literal `{i}`. Nothing
+else of the entry changes: each copy has the entry's `cwd`, `env`, `timeout`, `maxInflight`, `cost` and
+`retry`, its own, as two neurons written alike would.
+
+A link whose `from` or `to` names a counted entry MUST say `"group": true`, and is one link per copy, in
+copy order, where it stands among the links: `{"from": "w", "to": "d", "group": true}` is `w -> d-0`,
+`w -> d-1`, and on. One end of a group link names a counted entry, and the other names one neuron. A
+copy's id is not written anywhere in the file (a link, a composed file's `entry` or `exit`, the
+ground's `deposit.by`): the file names the entry, and none of those three may name a counted entry,
+since each names one neuron. Outside the file a copy is named by its id: a reply's `to`, and a peers
+file that places one copy.
+
+From there on the copies are ordinary neurons: in routing (a reply's `to` may name one copy, 4.3), in
+events, the trace, observers and `describe`, which gives each copy and the entry it came from (`copyOf`).
+`check` judges the entry once, as written, and says a problem of it once, with the count.
+
 
 ## 3. The neuron contract (normative)
 
@@ -1316,7 +1348,9 @@ used up, the cost of each attempt, the wait, a waiting attempt dropped, what is 
 with and without it, a composed neuron, narrowing from a neuron's file, and each refusal), and `gather` (`gather/`: every
 return in one call with `from`, a quiet, failing or `hops`-dropped target not waited for, `within` and a `late` return,
 an input that is not a return, the items of one `each` answer (with a key too), the level 1 line, `gather` on an entry
-that names a neuron's file, and each refusal).
+that names a neuron's file, and each refusal), and `count` (`count/`: an entry as its copies in order, a group link
+each way with gather, `count` on an entry that names a neuron's file, a reply naming one copy, and the refusals a
+network file can show alone; `exit` naming a counted entry, which needs a composed file, is the engine's own test).
 
 ### 8.5 The observer rule
 
@@ -1685,6 +1719,9 @@ expressed, is in [decisions/0002](decisions/0002-alert-storm-mapping.md).
   answer's items; a bound on how many items one answer may forward. (The join for them is `gather`, 5.5.)
 - Gather, later ([decision 0031](decisions/0031-large-swarms.md)): a gather across traces or by a key; one
   that delivers in batches before it closes; `gather` in a neuron's own file (2.10).
+- Count, later ([decision 0031](decisions/0031-large-swarms.md)): placing a counted entry's copies on different
+  peers; a group link between two counted entries (one to one, or all to all); `count` on a `network`
+  neuron.
 - Retry, later ([decision 0022](decisions/0022-what-a-swarm-needs.md)): a wait that grows, a retry that
   depends on the failure's code, and a limit on retries across a trace.
 - Effects, later: an engine-held `unknown` that blocks a key until reconciled, and a report
@@ -1854,6 +1891,7 @@ wrapper: the same four global things below recur at every boundary, one level do
 | 2.4, 6.2 | Rule 9: which waiting call starts first when places of several neurons come free in one step | global | One order across neurons (G3). |
 | 2.4, 4.4 | `each`: the answer is an array, one forward per item, one emission | local | The neuron's own answer and links. Each item's draw is G4, its reserve G1. |
 | 2.10 | A neuron named by its own file; narrowing | static | Read once, before anything runs; afterwards it is an ordinary neuron. |
+| 2.11 | Count and group: an entry as its copies, a link as one per copy | static | Expanded once, as the file is read; afterwards the copies are ordinary neurons. |
 | 2.9 | Confinement: the baseline, paths, connections, a proxy per neuron | local | The wrapper starts the program, and holds it. |
 | 2.9 | A confined run is refused whole when one program cannot be held | global | One neuron's `may` decides for the network, as G6. |
 | 3.1 | Level 0: input, output, failures, cancel, stderr | local | Wrapper and program only. |

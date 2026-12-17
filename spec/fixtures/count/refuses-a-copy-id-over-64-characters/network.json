@@ -1,0 +1,35 @@
+{
+  "version": 0,
+  "name": "refuses-a-copy-id-over-64-characters",
+  "description": "A copy's id is an id, at most 64 characters (2.11): an entry of 60 characters counted to 100000 has copy ids of 66.",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "w",
+      "run": [
+        "neuron-w"
+      ]
+    },
+    {
+      "id": "dxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "run": [
+        "neuron-d"
+      ],
+      "count": 100000
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "w"
+    },
+    {
+      "from": "w",
+      "to": "dxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "group": true
+    }
+  ]
+}

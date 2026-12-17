@@ -1,0 +1,15 @@
+{
+  "fixture": 0,
+  "description": "The ground's `deposit.by` names one neuron, never a counted entry (2.11).",
+  "refuses": true,
+  "inputs": [
+    {
+      "at": 0,
+      "source": "s",
+      "payload": {
+        "tick": 1
+      }
+    }
+  ],
+  "expect": []
+}
