@@ -48,7 +48,8 @@ the reply's `to` or, without one, every link (or the ground's draw).
   item reaches receives a cut, as an unnamed link does today.
 - **Costs:**
   - It is a field of the level 1 reply, not of the network file: no format minor, but level 1 protocol 1.1
-    (VERSIONS.md), and an engine without it refuses the reply (`protocol`).
+    (VERSIONS.md). An engine without it ignores the field (3.2: unknown fields are ignored), so a program
+    that sends it to an older engine still works, with every item going to every link as today.
   - Level 0 programs cannot use it (no envelope). A `run` neuron that needs it becomes a `serve`.
   - The program has to know its links' ids, as a `to` already requires.
 - **What it gives:** the program decides where each item goes, and it already knows, since it made the
