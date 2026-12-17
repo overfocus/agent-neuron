@@ -1,6 +1,6 @@
 {
   "name": "agent-neuron",
-  "version": "0.14.0",
+  "version": "0.15.0",
   "private": true,
   "description": "Experimental agent graph: a specification for neurons (wrappers around any program) wired by a JSON network file, its conformance fixtures, and the Rust engine that runs it.",
   "license": "MIT",
