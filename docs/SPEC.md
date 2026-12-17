@@ -198,7 +198,7 @@ whole number written without leading zeros. The number `0` (written `0` or `0.0`
 names no minor: the file may use every field the engine knows. A string names the minor the file needs:
 the file may use only the fields of minors 0 to N, and an engine MUST refuse a field of a higher minor
 (`retry needs version "0.11" or later; the file says "0.9"`) and a file whose N is above the highest it
-reads (`this engine reads up to version "0.14"; the file says "0.15"`). A file SHOULD name the oldest minor
+reads (`this engine reads up to version "0.15"; the file says "0.16"`). A file SHOULD name the oldest minor
 it needs. Each field has the minor of the step that added it; a new field takes the next minor, in the
 same commit as its text here:
 
@@ -219,6 +219,7 @@ same commit as its text here:
 | 0.12 | a link's `label` | 0026 |
 | 0.13 | `gather` | 0031 |
 | 0.14 | `count`; a link's `group` | 0031 |
+| 0.15 | `share`, in a neuron file | 0030 |
 
 A field's minor is the same in a network file and a neuron file; `effect` alone has two, by the kind of
 neuron that carries it. A range raised later (a `human` timeout or a `within` of
@@ -275,6 +276,7 @@ program's working directory.
 | `retry` | `{ "times", "wait" }` | none: no retry | run, serve, http, network | a call that fails is started again with the same input, at most `times` more times (below) |
 | `gather` | `true` | none | run, serve, http | what the neurons each of its answers went to send back to it is held and given to it as one call (5.5); not with a `threshold` above 1 |
 | `count` | integer 1 to 100000 | none: one neuron | run, serve, http | the entry is this many neurons, `<id>-0` ... `<id>-<n-1>`, each a copy of it (2.11) |
+| `share` | `true` | none: a process for each entry | serve, in a neuron's own file only | every entry that names the file is one process (2.10, 3.2) |
 
 A program's environment is empty except `PATH` and the `env` names (a name the
 engine lacks stays unset). `threshold` and `within` are not allowed on `network`.
@@ -496,12 +498,12 @@ that is also a copy's, a composed file's `entry` or `exit` or the ground's `depo
 counted entries declaring more than 100000 neurons in one file (2.11) (errors); each refusal of `count` or `group` is
 said once: a refused one still marks its entry counted, or its link a group link, to the rules after it; a settings file of a neuron that lists `env` names that cannot be read, or with a line that is not
 `NAME=value` (2.4) (error, naming the file, and the line or the reason, never the text); `args` on an entry whose file is an `http` or `human` neuron (error; on a neuron written
-inline `args` is an unknown field, and a string of it that is not a literal is a schema violation, 2).
+inline `args` is an unknown field, and a string of it that is not a literal is a schema violation, 2); `share` that is not `true`, one in a neuron's file that is not a `serve` neuron, one in a file that names a minor below 0.15, one on an entry or on a neuron written inline (2.10) (errors); entries of one shared process (2.10) that differ in `timeout`, `env` or `may`, and a counted entry on a shared file whose command has `{i}` (2.10, 2.11) (errors, one for each entry that differs from the first entry of its file, naming both). That they are placed on the same peer is the peers file's, and the engine refuses a run that places them apart before anything starts.
 
 ### 2.8 Field budget (informative)
 
 10 top-level fields (`budget` is the ninth, `ground` the tenth — [decision
-0012](decisions/0012-the-ground.md)); per neuron `id`, `description`, `at`, one kind field, at most 14
+0012](decisions/0012-the-ground.md)); per neuron `id`, `description`, `at`, one kind field, at most 15
 options; 4 per link (`label` is the third, [decision
 0026](decisions/0026-what-crosses-a-link.md), `group` the fourth, [decision 0031](decisions/0031-large-swarms.md)). The kinds are seven: `neuron` is the seventh, admitted by
 [decision 0019](decisions/0019-the-neuron-file.md) and costing no option. `args` (2.10,
@@ -529,7 +531,11 @@ as `timeout` is, and it reads that the call failed, never what it said. `gather`
 neuron as one call or as many is how the neuron connects, and it reads what each return answers, never what
 is in it. `count` is the fourteenth and a link's `group` the fourth link field, by the same decision: how
 many alike neurons an entry stands for, and that a link joins each of them, say how neurons connect; no
-engine reads anything a copy says to make them.
+engine reads anything a copy says to make them. `share` is the fifteenth, by [decision
+0030](decisions/0030-many-calls-few-connections.md): that the entries naming one `serve` file are one process
+is how a program is run, which is the engine's to hold (as `maxInflight` is), and it reads nothing of what a
+call carries. It is written in the neuron's file, where the program's other own facts are, and an entry never
+carries it.
 
 ### 2.9 Confinement (normative)
 
@@ -615,7 +621,7 @@ written on the entry.
 
 | | In the neuron file | On the entry that names it |
 |---|---|---|
-| the kind and its command or URL; `cwd`; `effect`; `each` | yes | never |
+| the kind and its command or URL; `cwd`; `effect`; `each`; `share` (a `serve` file only) | yes | never |
 | `may`, `env`, `timeout`, `maxInflight`, `retry` | yes | to narrow only |
 | `description` | yes | yes; the entry's is the neuron's when both have one |
 | `id`, `at`, `threshold`, `within`, `gather`, `count`, `maxHops`, `cost` | never | yes |
@@ -649,6 +655,33 @@ when the run starts remains an `env` name ([decision 0022](decisions/0022-what-a
 The fold of 2.4 reads the neuron as narrowed: a composed neuron's `may` covers what its neurons may
 touch after their own entries have narrowed them. A `network` neuron's own `may` is not narrowed by the
 file that uses it: the fold forbids going below its inside.
+
+**`share`.** A `serve` neuron's file may say `"share": true` (format minor 0.15; [decision
+0030](decisions/0030-many-calls-few-connections.md)). Every entry of one network that names that file (the
+same path once resolved), and every copy of a counted entry that does (2.11), is then **one process**,
+not one for each entry: one start, one `hello` and `ready`, one `ping`, one restart and one stderr. Each
+entry is still a neuron of its own in everything else: its calls, `threshold`, `cost`, `gather`, `at`, its
+events and its place in the trace. What the program is told changes in two ways (3.2):
+
+- Each `signal` line carries `"as"`, the id of the entry the call is for (a copy's own id), and, where the
+  entry has `args`, `"args"`, the entry's `args` as written (with `{i}` replaced for a copy). The entry's
+  `args` are **not** added to the command: the one command is the file's own. The program keeps its
+  state for each `as`.
+- `maxInflight` in the program's `ready` counts the calls of all the entries together, and what ends the
+  process (a crash, a hang, an unanswered `ping`, an over-long line) fails every open call of every
+  entry, each as its own `error` event with the usual code (3.2, 6.1). The `hello`'s `neuron` is the id of
+  the first of the entries, and the notes about the process itself (`restart`, `term`, `kill`, `junk`)
+  name that entry too.
+
+Entries sharing a process must **agree** on what shapes it: `timeout` (the start, the call and the ping
+all use it), `env` (as a set) and `may` (the confinement of the one process), each as the entries have it
+once laid over the file's; and they are placed together, all on one peer or all here (2.7: `check`
+refuses the first, the engine the second when it plants the network). A counted entry's copies agree
+by being copies, and its file's command has no `{i}`, which would make them many. `share` is
+allowed only in a `serve` neuron's own file: on an entry, on a neuron written inline, or in a file of
+another kind it is an error (2.7). The entries of one *instance* of a network share a process; two
+instances of one composed file (2.6) share nothing. A file without `share` is run once for each entry, as
+before.
 
 A neuron written inline remains valid, and means what it meant.
 
@@ -718,7 +751,7 @@ on read), at most 1 MiB, blank lines ignored, every object has a string
 | `type` | Fields | Meaning |
 |---|---|---|
 | `hello` | `v` (1), `neuron` (the neuron's id in its file) | first line |
-| `signal` | `re`, `payload`, `inputs` only if threshold > 1 or the call is gathered (5.5), and then `from` too for a gathered call | an input; value shapes as 3.1 |
+| `signal` | `re`, `payload`, `inputs` only if threshold > 1 or the call is gathered (5.5), and then `from` too for a gathered call; `as`, and `args` if the entry has them, only for a shared neuron (2.10) | an input; value shapes as 3.1 |
 | `cancel` | `re` | advisory; the neuron SHOULD stop, and MUST reply for `re` (any reply, such as `quiet`) to free its slot |
 | `ping` | `n` | only when nothing is running |
 | (stdin closed) | | shut down |
@@ -738,6 +771,13 @@ Unknown fields are ignored; a neuron's message of an unknown `type` is ignored.
 **Versioning.** `v` is the protocol's major version; `ready.v` MUST equal
 `hello.v`. A change an old peer would misread bumps it; an optional field or a
 new message type does not.
+
+**A shared process** (2.10). The entries of a `serve` neuron's file that says `share` are one process, so
+there is one `hello`, one `ready` and one `maxInflight`, which counts the calls of every entry. Each
+`signal` says which entry it is for in `as`, and the entry's `args` in `args`; the program keeps a state
+for each `as`. A reply is routed by `re` as always, and its `to` names links of the entry the call was
+for. What ends the process fails every open call of every entry sharing it (the first entry's id is in
+the `hello`).
 
 **`re`** is a counter the engine keeps per process (1, 2, ...), not the signal
 id: ids never reach programs. At most `maxInflight` calls are running at once;
@@ -1350,7 +1390,11 @@ return in one call with `from`, a quiet, failing or `hops`-dropped target not wa
 an input that is not a return, the items of one `each` answer (with a key too), the level 1 line, `gather` on an entry
 that names a neuron's file, and each refusal), and `count` (`count/`: an entry as its copies in order, a group link
 each way with gather, `count` on an entry that names a neuron's file, a reply naming one copy, and the refusals a
-network file can show alone; `exit` naming a counted entry, which needs a composed file, is the engine's own test).
+network file can show alone; `exit` naming a counted entry, which needs a composed file, is the engine's own test),
+and `share` (`share/`: two entries that are one process and each see their own `as`, `args` on each entry's lines,
+`maxInflight` across the entries, a crash that fails the open calls of both, a counted entry on a shared file, a
+file without `share` as before, and each refusal a network file can show; entries placed apart need a peers file,
+which is the engine's own test).
 
 ### 8.5 The observer rule
 
@@ -1755,6 +1799,9 @@ expressed, is in [decisions/0002](decisions/0002-alert-storm-mapping.md).
 - Count, later ([decision 0031](decisions/0031-large-swarms.md)): placing a counted entry's copies on different
   peers; a group link between two counted entries (one to one, or all to all); `count` on a `network`
   neuron.
+- Share, later ([decision 0030](decisions/0030-many-calls-few-connections.md)): entries of one file on different
+  peers; entries that differ in `timeout` (a process-wide limit and a call's limit apart); `share` for a `run`
+  neuron; `hello` naming every entry.
 - Retry, later ([decision 0022](decisions/0022-what-a-swarm-needs.md)): a wait that grows, a retry that
   depends on the failure's code, and a limit on retries across a trace.
 - Effects, later: an engine-held `unknown` that blocks a key until reconciled, and a report
@@ -1927,6 +1974,7 @@ wrapper: the same four global things below recur at every boundary, one level do
 | 2.4, 4.4 | `each`: the answer is an array, one forward per item, one emission | local | The neuron's own answer and links. Each item's draw is G4, its reserve G1. |
 | 2.10 | A neuron named by its own file; narrowing | static | Read once, before anything runs; afterwards it is an ordinary neuron. |
 | 2.11 | Count and group: an entry as its copies, a link as one per copy | static | Expanded once, as the file is read; afterwards the copies are ordinary neurons. |
+| 2.10, 3.2 | `share`: the entries of one file are one process, `as` and `args` on a line, one `maxInflight` | global | The one process is held by no one of its entries: its slots, its restart and its crash belong to all of them. The mesh sidecar (decision 0016) would hold it as one wrapper of many neurons. |
 | 2.9 | Confinement: the baseline, paths, connections, a proxy per neuron | local | The wrapper starts the program, and holds it. |
 | 2.9 | A confined run is refused whole when one program cannot be held | global | One neuron's `may` decides for the network, as G6. |
 | 3.1 | Level 0: input, output, failures, cancel, stderr | local | Wrapper and program only. |

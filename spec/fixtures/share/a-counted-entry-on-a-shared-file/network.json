@@ -1,0 +1,45 @@
+{
+  "version": 0,
+  "name": "a-counted-entry-on-a-shared-file",
+  "description": "share: the copies of a counted entry that names a shared file are entries of one process, with an entry beside them (2.10, 2.11): `as` is each copy's id, and each copy's `args` has its own `{i}`.",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "w",
+      "run": [
+        "neuron-w"
+      ]
+    },
+    {
+      "id": "d",
+      "neuron": "w.neuron.json",
+      "count": 3,
+      "args": [
+        "--n",
+        "{i}"
+      ]
+    },
+    {
+      "id": "e",
+      "neuron": "w.neuron.json"
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "w"
+    },
+    {
+      "from": "w",
+      "to": "d",
+      "group": true
+    },
+    {
+      "from": "w",
+      "to": "e"
+    }
+  ]
+}

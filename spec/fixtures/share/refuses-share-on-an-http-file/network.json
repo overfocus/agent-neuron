@@ -1,0 +1,21 @@
+{
+  "version": 0,
+  "name": "refuses-share-on-an-http-file",
+  "description": "share is for a serve neuron: an http neuron's file that says it is refused (2.10).",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "a",
+      "neuron": "w.neuron.json"
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "a"
+    }
+  ]
+}

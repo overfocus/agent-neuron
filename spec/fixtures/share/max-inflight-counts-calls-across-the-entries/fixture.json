@@ -1,0 +1,41 @@
+{
+  "fixture": 0,
+  "description": "share: the `maxInflight` of the one process's `ready` counts calls across all its entries (3.2): with 1, the second entry's call waits for the first's answer.",
+  "inputs": [
+    {
+      "at": 0,
+      "source": "s",
+      "payload": 1
+    }
+  ],
+  "script": {
+    "a": {
+      "starts": [
+        {
+          "maxInflight": 1
+        }
+      ],
+      "calls": [
+        {
+          "as": "a",
+          "after": 40,
+          "reply": {
+            "answer": "a-done"
+          }
+        },
+        {
+          "as": "b",
+          "after": 10,
+          "reply": {
+            "answer": "b-done"
+          }
+        }
+      ]
+    }
+  },
+  "expect": [
+    {"type":"signal","t":0,"id":"#1","from":"s","to":["a","b"],"trace":"#1","hops":0,"payload":{"type":"json","data":1}},
+    {"type":"answer","t":40,"id":"#2","from":"a","to":["s"],"trace":"#1","replyTo":"#1","hops":1,"payload":{"type":"text","text":"a-done"}},
+    {"type":"answer","t":50,"id":"#3","from":"b","to":["s"],"trace":"#1","replyTo":"#1","hops":1,"payload":{"type":"text","text":"b-done"}}
+  ]
+}

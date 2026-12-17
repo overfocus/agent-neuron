@@ -1,0 +1,44 @@
+{
+  "version": 0,
+  "name": "args-ride-on-each-entrys-lines",
+  "description": "share: an entry's `args` are not added to the one command; they ride on each of its signal lines, in `args` (2.10, 3.2). An entry with none has no `args` on its lines. A call entry's `args` says what the line carried (CONFORMANCE 5.1).",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "a",
+      "neuron": "w.neuron.json",
+      "args": [
+        "--x"
+      ]
+    },
+    {
+      "id": "b",
+      "neuron": "w.neuron.json",
+      "args": [
+        "--y",
+        "1"
+      ]
+    },
+    {
+      "id": "c",
+      "neuron": "w.neuron.json"
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "a"
+    },
+    {
+      "from": "s",
+      "to": "b"
+    },
+    {
+      "from": "s",
+      "to": "c"
+    }
+  ]
+}

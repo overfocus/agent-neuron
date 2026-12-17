@@ -1,0 +1,13 @@
+{
+  "fixture": 0,
+  "description": "share is for a serve neuron: an http neuron's file that says it is refused (2.10).",
+  "refuses": true,
+  "inputs": [
+    {
+      "at": 0,
+      "source": "s",
+      "payload": 1
+    }
+  ],
+  "expect": []
+}

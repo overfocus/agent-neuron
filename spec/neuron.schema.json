@@ -71,13 +71,21 @@
           "type": "string"
         },
         "version": {
-          "const": 0
+          "description": "The format version (SPEC 2.10, decision 0029), as the network file's: 0, or \"0.N\" with N at least 6, the minor the neuron file arrived at; \"0.15\" or later with `share`.",
+          "oneOf": [
+            { "const": 0 },
+            { "type": "string", "pattern": "^0\\.([6-9]|[1-9][0-9]+)$" }
+          ]
         },
         "description": {
           "type": "string"
         },
         "serve": {
           "$ref": "#/$defs/command"
+        },
+        "share": {
+          "const": true,
+          "description": "Every entry that names this file is one process: each signal line carries `as`, the entry's id, and its `args` (SPEC 2.10, 3.2, decision 0030). Absent: a process for each entry."
         },
         "timeout": {
           "$ref": "#/$defs/ms"

@@ -1,0 +1,13 @@
+{
+  "fixture": 0,
+  "description": "share is the neuron's own, written in its file: an entry that says it is refused (2.10).",
+  "refuses": true,
+  "inputs": [
+    {
+      "at": 0,
+      "source": "s",
+      "payload": 1
+    }
+  ],
+  "expect": []
+}

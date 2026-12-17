@@ -671,6 +671,28 @@ array, reported once, and each item is forwarded as a signal of its own, in the 
   also beside a plain link; `exit` naming a counted entry; one warning for a thousand copies), one in `tests/real.rs` (`{i}` in a real command) and one in
   `tests/mcp.rs` (describe). Not tested: `count` on an `http` neuron run for real, or on a peer.
 
+## Share — one process for many entries (decision 0030, step 3)
+
+`"share": true` in a `serve` neuron's own file (SPEC 2.10, 3.2, format minor 0.15): every entry of one
+network that names the file is one process.
+
+- **Where it is resolved**: not at load, as `count` is. `neuron_of_file` takes `share` out of the file's
+  fields and returns it, with the file's canonical path and the entry's `args`, as `Node.share`; the
+  entry's `args` are not added to the command. `expand` puts each copy's `{i}` in them. `share_rules`
+  (`check`) refuses the entry whose `timeout`, `env` or `may` differs from the first of its file, and a
+  counted entry whose command has `{i}`.
+- **The engine**: `INode.serve` is the node that runs the neuron's calls, itself or the first entry of the
+  instance that names the same file (`plant_net` also refuses entries placed on different peers). Every
+  map and function of a process (`serves`, slots, queue, ping, restart, graces) is keyed by that node, and
+  `Engine::srv` turns a call's node into it: the helpers that take a node (`proc_of`, `free_slot_of`,
+  `drain_serve`, `l1_write` and the rest) do it themselves, so the process-level code, which already took
+  a `server`, is untouched. A signal line adds `as` and `args` for a node with `INode.share`.
+- **The scripted host** reads the process's script under the first entry; a call entry's `as` and `args`
+  (CONFORMANCE 5.1) match on the line.
+- Covered by `spec/fixtures/share/` (13), two tests in `tests/check.rs`, one in `tests/peers.rs` (placed
+  apart), two in `tests/real.rs` (a real program counting its `hello`s and seeing one pid, also for the
+  copies of a counted entry). Not built: the peer wire's multicast (0030 step 4).
+
 ## Gather — the `gather` option (decision 0031, step 1)
 
 `"gather": true` on a `run`, `serve` or `http` neuron, with `within` (SPEC 2.4, 5.5): what the

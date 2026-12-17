@@ -1,0 +1,8 @@
+{
+  "version": 0,
+  "description": "A run neuron.",
+  "run": [
+    "neuron-w"
+  ],
+  "share": true
+}

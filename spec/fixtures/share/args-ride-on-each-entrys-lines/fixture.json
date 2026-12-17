@@ -1,0 +1,57 @@
+{
+  "fixture": 0,
+  "description": "share: an entry's `args` are not added to the one command; they ride on each of its signal lines, in `args` (2.10, 3.2). An entry with none has no `args` on its lines. A call entry's `args` says what the line carried (CONFORMANCE 5.1).",
+  "inputs": [
+    {
+      "at": 0,
+      "source": "s",
+      "payload": 1
+    }
+  ],
+  "script": {
+    "a": {
+      "starts": [
+        {
+          "maxInflight": 3
+        }
+      ],
+      "calls": [
+        {
+          "as": "c",
+          "args": [],
+          "after": 30,
+          "reply": {
+            "answer": "c-no-args"
+          }
+        },
+        {
+          "as": "b",
+          "args": [
+            "--y",
+            "1"
+          ],
+          "after": 20,
+          "reply": {
+            "answer": "b-args"
+          }
+        },
+        {
+          "as": "a",
+          "args": [
+            "--x"
+          ],
+          "after": 10,
+          "reply": {
+            "answer": "a-args"
+          }
+        }
+      ]
+    }
+  },
+  "expect": [
+    {"type":"signal","t":0,"id":"#1","from":"s","to":["a","b","c"],"trace":"#1","hops":0,"payload":{"type":"json","data":1}},
+    {"type":"answer","t":10,"id":"#2","from":"a","to":["s"],"trace":"#1","replyTo":"#1","hops":1,"payload":{"type":"text","text":"a-args"}},
+    {"type":"answer","t":20,"id":"#3","from":"b","to":["s"],"trace":"#1","replyTo":"#1","hops":1,"payload":{"type":"text","text":"b-args"}},
+    {"type":"answer","t":30,"id":"#4","from":"c","to":["s"],"trace":"#1","replyTo":"#1","hops":1,"payload":{"type":"text","text":"c-no-args"}}
+  ]
+}

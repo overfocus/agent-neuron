@@ -1,0 +1,41 @@
+{
+  "fixture": 0,
+  "description": "share: the process ends, so every open call of every entry sharing it fails with code `crash` (3.2); each is its own error event.",
+  "inputs": [
+    {
+      "at": 0,
+      "source": "s",
+      "payload": 1
+    }
+  ],
+  "script": {
+    "a": {
+      "starts": [
+        {
+          "maxInflight": 2
+        }
+      ],
+      "calls": [
+        {
+          "as": "a",
+          "after": 10,
+          "reply": {
+            "crash": true
+          }
+        },
+        {
+          "as": "b",
+          "after": 100,
+          "reply": {
+            "answer": "b-late"
+          }
+        }
+      ]
+    }
+  },
+  "expect": [
+    {"type":"signal","t":0,"id":"#1","from":"s","to":["a","b"],"trace":"#1","hops":0,"payload":{"type":"json","data":1}},
+    {"type":"error","t":10,"id":"#1","from":"s","to":["a","b"],"trace":"#1","hops":0,"neuron":"a","message":"process failed","code":"crash","payload":{"type":"json","data":1}},
+    {"type":"error","t":10,"id":"#1","from":"s","to":["a","b"],"trace":"#1","hops":0,"neuron":"b","message":"process failed","code":"crash","payload":{"type":"json","data":1}}
+  ]
+}

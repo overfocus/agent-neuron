@@ -1,0 +1,84 @@
+{
+  "fixture": 0,
+  "description": "share: the copies of a counted entry that names a shared file are entries of one process, with an entry beside them (2.10, 2.11): `as` is each copy's id, and each copy's `args` has its own `{i}`.",
+  "inputs": [
+    {
+      "at": 0,
+      "source": "s",
+      "payload": 1
+    }
+  ],
+  "script": {
+    "w": {
+      "calls": [
+        {
+          "after": 5,
+          "reply": {
+            "answer": {
+              "go": 1
+            }
+          }
+        }
+      ]
+    },
+    "d-0": {
+      "starts": [
+        {
+          "maxInflight": 4
+        }
+      ],
+      "calls": [
+        {
+          "as": "e",
+          "args": [],
+          "after": 40,
+          "reply": {
+            "answer": "e"
+          }
+        },
+        {
+          "as": "d-2",
+          "args": [
+            "--n",
+            "2"
+          ],
+          "after": 30,
+          "reply": {
+            "answer": "d-2"
+          }
+        },
+        {
+          "as": "d-1",
+          "args": [
+            "--n",
+            "1"
+          ],
+          "after": 20,
+          "reply": {
+            "answer": "d-1"
+          }
+        },
+        {
+          "as": "d-0",
+          "args": [
+            "--n",
+            "0"
+          ],
+          "after": 10,
+          "reply": {
+            "answer": "d-0"
+          }
+        }
+      ]
+    }
+  },
+  "expect": [
+    {"type":"signal","t":0,"id":"#1","from":"s","to":["w"],"trace":"#1","hops":0,"payload":{"type":"json","data":1}},
+    {"type":"answer","t":5,"id":"#2","from":"w","to":["s"],"trace":"#1","replyTo":"#1","hops":1,"payload":{"type":"json","data":{"go":1}}},
+    {"type":"signal","t":5,"id":"#3","from":"w","to":["d-0","d-1","d-2","e"],"trace":"#1","cause":"#2","hops":2,"payload":{"type":"json","data":{"go":1}}},
+    {"type":"answer","t":15,"id":"#4","from":"d-0","to":["w"],"trace":"#1","replyTo":"#3","hops":3,"payload":{"type":"text","text":"d-0"}},
+    {"type":"answer","t":25,"id":"#5","from":"d-1","to":["w"],"trace":"#1","replyTo":"#3","hops":3,"payload":{"type":"text","text":"d-1"}},
+    {"type":"answer","t":35,"id":"#6","from":"d-2","to":["w"],"trace":"#1","replyTo":"#3","hops":3,"payload":{"type":"text","text":"d-2"}},
+    {"type":"answer","t":45,"id":"#7","from":"e","to":["w"],"trace":"#1","replyTo":"#3","hops":3,"payload":{"type":"text","text":"e"}}
+  ]
+}

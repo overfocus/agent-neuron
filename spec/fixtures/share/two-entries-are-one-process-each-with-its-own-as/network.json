@@ -1,0 +1,29 @@
+{
+  "version": 0,
+  "name": "two-entries-are-one-process-each-with-its-own-as",
+  "description": "share: two entries naming one shared serve file are one process, and a signal line carries `as`, the entry it is for (2.10, 3.2). The script is the process's, under the first entry; its calls are told apart by `as` (CONFORMANCE 5.1), listed here in the opposite order to the entries.",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "a",
+      "neuron": "w.neuron.json"
+    },
+    {
+      "id": "b",
+      "neuron": "w.neuron.json"
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "a"
+    },
+    {
+      "from": "s",
+      "to": "b"
+    }
+  ]
+}

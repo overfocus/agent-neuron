@@ -78,6 +78,8 @@ fn program(after: u64, answer: &str) -> Prog {
         starts: Vec::new(),
         calls: vec![CallEntry {
             when: None,
+            as_name: None,
+            args: None,
             after,
             reply: json::parse(&format!(r#"{{"answer":"{}"}}"#, answer)).expect("reply JSON"),
             ignore_term: false,

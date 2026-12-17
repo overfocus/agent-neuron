@@ -1168,6 +1168,94 @@ fn check_says_a_counted_entrys_warning_once() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
+/// `share` (2.10, decision 0030 step 3): each refusal fires on its own rule,
+/// once, and on that rule alone; the fixtures that run pass.
+#[test]
+fn check_takes_share_and_refuses_each_misuse_on_its_own_rule() {
+    for fixture in [
+        "share/two-entries-are-one-process-each-with-its-own-as",
+        "share/args-ride-on-each-entrys-lines",
+        "share/a-counted-entry-on-a-shared-file",
+        "share/without-share-each-entry-is-its-own-process",
+    ] {
+        let path = fixture_network(fixture);
+        let diags = check::tree(path.to_string_lossy().as_ref());
+        assert!(err_lines(&diags).is_empty(), "{}: {}", fixture, err_lines(&diags).join("\n"));
+    }
+    for (fixture, want) in [
+        ("share/refuses-share-inline", "'share' is written in a serve neuron's own file"),
+        (
+            "share/refuses-share-on-the-entry",
+            "'share' is the neuron's own: it is written in the neuron's file",
+        ),
+        (
+            "share/refuses-share-on-a-run-file",
+            "'share' is for a serve neuron, and this one's kind is run",
+        ),
+        (
+            "share/refuses-share-on-an-http-file",
+            "'share' is for a serve neuron, and this one's kind is http",
+        ),
+        (
+            "share/refuses-share-in-a-file-of-0-14",
+            "share needs version \"0.15\" or later; the file says \"0.14\"",
+        ),
+        (
+            "share/refuses-entries-of-one-process-that-differ-in-timeout",
+            "neurons[2] (b): shares one process with 'a', and the two differ in timeout",
+        ),
+        (
+            "share/refuses-entries-of-one-process-that-differ-in-may",
+            "neurons[2] (b): shares one process with 'a', and the two differ in may",
+        ),
+    ] {
+        let path = fixture_network(fixture);
+        let errs = err_lines(&check::tree(path.to_string_lossy().as_ref()));
+        assert_eq!(errs.len(), 1, "{}: {}", fixture, errs.join("\n"));
+        assert!(errs[0].contains(want), "{}: {}", fixture, errs[0]);
+    }
+}
+
+/// Entries that disagree in `env`, and copies whose shared command has `{i}`,
+/// are refused once each (2.10, 2.11).
+#[test]
+fn check_refuses_a_shared_process_that_env_or_a_copy_number_would_split() {
+    let dir = std::env::temp_dir().join(format!("share-check-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("w.neuron.json"),
+        r#"{"version": 0, "serve": ["neuron-w"], "env": ["A", "B"], "share": true}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("i.neuron.json"),
+        r#"{"version": 0, "serve": ["neuron-w", "{i}"], "share": true}"#,
+    )
+    .unwrap();
+    let check_text = |neurons: &str| {
+        let file = dir.join("network.json");
+        let text = format!(
+            r#"{{"version": 0, "name": "n", "description": "d", "neurons": [{{"id": "s", "source": true}}, {}], "links": []}}"#,
+            neurons
+        );
+        std::fs::write(&file, text).unwrap();
+        err_lines(&check::tree(file.to_string_lossy().as_ref()))
+    };
+    let errs = check_text(r#"{"id": "a", "neuron": "w.neuron.json", "env": ["A"]}, {"id": "b", "neuron": "w.neuron.json"}"#);
+    assert_eq!(errs.len(), 1, "{errs:?}");
+    assert!(
+        errs[0].contains("shares one process with 'a', and the two differ in env"),
+        "{}",
+        errs[0]
+    );
+    let errs = check_text(r#"{"id": "a", "neuron": "w.neuron.json", "env": ["B", "A"]}, {"id": "b", "neuron": "w.neuron.json"}"#);
+    assert!(errs.is_empty(), "the same names in another order agree: {errs:?}");
+    let errs = check_text(r#"{"id": "d", "neuron": "i.neuron.json", "count": 2}"#);
+    assert_eq!(errs.len(), 1, "{errs:?}");
+    assert!(errs[0].contains("a {i} in the file's command would make them many"), "{}", errs[0]);
+    std::fs::remove_dir_all(&dir).ok();
+}
+
 /// `retry` (2.4, 2.10): each refusal fires on its own rule, and on that rule
 /// alone.
 #[test]
@@ -1231,7 +1319,7 @@ fn check_refuses_a_version_or_a_field_beyond_it_where_it_is() {
         ),
         (
             "version/refuses-a-minor-the-engine-does-not-read",
-            "this engine reads up to version \"0.14\"; the file says \"0.15\"",
+            "this engine reads up to version \"0.15\"; the file says \"0.16\"",
             2,
             3,
         ),

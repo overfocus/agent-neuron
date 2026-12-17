@@ -1,0 +1,22 @@
+{
+  "version": 0,
+  "name": "refuses-share-on-the-entry",
+  "description": "share is the neuron's own, written in its file: an entry that says it is refused (2.10).",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "a",
+      "neuron": "w.neuron.json",
+      "share": true
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "a"
+    }
+  ]
+}

@@ -1,0 +1,29 @@
+{
+  "version": 0,
+  "name": "max-inflight-counts-calls-across-the-entries",
+  "description": "share: the `maxInflight` of the one process's `ready` counts calls across all its entries (3.2): with 1, the second entry's call waits for the first's answer.",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "a",
+      "neuron": "w.neuron.json"
+    },
+    {
+      "id": "b",
+      "neuron": "w.neuron.json"
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "a"
+    },
+    {
+      "from": "s",
+      "to": "b"
+    }
+  ]
+}

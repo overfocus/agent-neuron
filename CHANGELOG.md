@@ -3,6 +3,21 @@
 One section per release (a tag `v0.N.P` on `main`, [decision 0029](docs/decisions/0029-release-identity.md)).
 What each release speaks is in [docs/VERSIONS.md](docs/VERSIONS.md).
 
+## Unreleased
+
+Format minor 0.15. 444 fixtures (13 new under `spec/fixtures/share/`).
+
+- **Share** (decision 0030 step 3, SPEC 2.10 and 3.2, format minor 0.15): a `serve` neuron's file may say
+  `"share": true`. Every entry of one network that names that file, and every copy of a counted entry that
+  does, is then one process: one `hello`, one `ready`, one ping and restart, and the `maxInflight` of its
+  `ready` counts calls across all the entries. Each signal line carries `"as"`, the entry's id, and the
+  entry's `args` in `"args"` (they are not added to the command); the program keeps a state for each `as`.
+  A crash fails every open call of every entry, each as its own error. 1,233 drones can be one process.
+  Entries sharing a process must agree on `timeout`, `env` and `may` (`check` refuses the one that
+  differs) and be placed together (the engine refuses a run that places them apart). Without `share`
+  nothing changes. Fixtures may say `as` and `args` on a scripted call (CONFORMANCE 5.1).
+- The neuron file schema's `serve` branch takes a version `"0.N"` as the `run` branch does.
+
 ## v0.15.0 (2026-12-16)
 
 Format minor 0.14, unchanged: no network file needs a new version. 431 fixtures.

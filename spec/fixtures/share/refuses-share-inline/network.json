@@ -1,0 +1,24 @@
+{
+  "version": 0,
+  "name": "refuses-share-inline",
+  "description": "share is a neuron file's own: written on a neuron inline in a network file it is refused (2.10).",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "a",
+      "serve": [
+        "neuron-a"
+      ],
+      "share": true
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "a"
+    }
+  ]
+}

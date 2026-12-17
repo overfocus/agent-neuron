@@ -1,0 +1,13 @@
+{
+  "fixture": 0,
+  "description": "share arrived at minor 0.15 (2.1.1): a neuron file that names 0.14 and says it is refused.",
+  "refuses": true,
+  "inputs": [
+    {
+      "at": 0,
+      "source": "s",
+      "payload": 1
+    }
+  ],
+  "expect": []
+}

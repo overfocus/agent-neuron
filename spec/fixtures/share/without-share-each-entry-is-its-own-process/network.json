@@ -1,0 +1,29 @@
+{
+  "version": 0,
+  "name": "without-share-each-entry-is-its-own-process",
+  "description": "share: a file that does not say `share` is run once for each entry, as before (2.10): a crash of one process fails only its entry's call, and each entry has its own script, its own `ready` and no `as` on its lines.",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "a",
+      "neuron": "w.neuron.json"
+    },
+    {
+      "id": "b",
+      "neuron": "w.neuron.json"
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "a"
+    },
+    {
+      "from": "s",
+      "to": "b"
+    }
+  ]
+}

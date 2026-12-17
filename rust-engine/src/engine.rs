@@ -464,6 +464,14 @@ struct INode {
     /// this machine. Read from the peers file at the plant; P0 carries only
     /// the outer file's `run` neurons.
     peer: Option<usize>,
+    /// The node whose process runs this neuron's calls (SPEC 2.10, decision
+    /// 0030 step 3): itself, or the first entry of its network that names the
+    /// same `share` file. Every key of `serves` is such a node.
+    serve: usize,
+    /// A shared neuron's `args` (2.10): sent on each of its signal lines, with
+    /// `as`. `None`: the neuron has a process of its own, and its lines say
+    /// neither.
+    share: Option<Vec<String>>,
 }
 
 /// What a script answers a call with (CONFORMANCE 5.2), with the reply's `to`
@@ -1244,6 +1252,8 @@ impl Engine {
         self.nodes.push(INode {
             inst,
             peer: None,
+            serve: node,
+            share: None,
             kind: Kind::Network(String::new()),
             display: id.clone(),
             threshold: 1,
@@ -1285,6 +1295,9 @@ impl Engine {
             budget: net.budget.clone(),
         });
         let mut local: HashMap<String, usize> = HashMap::new();
+        // The first entry of each shared neuron file: the others run in its
+        // process (2.10).
+        let mut shared: HashMap<&str, usize> = HashMap::new();
         if inst == 0 {
             // Only the outer network can carry a ground (4.5; 2.6 refuses a
             // composed one): its instance is 0 here, and the generator and
@@ -1338,7 +1351,28 @@ impl Engine {
             if inst != 0 && n.opts.effect {
                 self.inner_effects = true;
             }
+            let serve = match n.share.as_ref().filter(|_| matches!(n.kind, Kind::Serve(_))) {
+                Some(share) => *shared.entry(share.file.as_str()).or_insert(node),
+                None => node,
+            };
+            if serve != node && self.nodes[serve].peer != peer {
+                let at = |p: Option<usize>| match (p, self.peers.as_ref()) {
+                    (Some(p), Some(peers)) => format!("peer {}", peers.name(p)),
+                    _ => "this machine".to_string(),
+                };
+                return Err(format!(
+                    "'{}' and '{}' share one process and are placed apart: '{}' on {}, '{}' on {}",
+                    self.nodes[serve].display,
+                    n.id,
+                    self.nodes[serve].display,
+                    at(self.nodes[serve].peer),
+                    n.id,
+                    at(peer)
+                ));
+            }
             self.nodes.push(INode {
+                serve,
+                share: n.share.as_ref().map(|s| s.args.clone()),
                 inst,
                 peer,
                 kind: n.kind.clone(),
@@ -1412,7 +1446,7 @@ impl Engine {
         }
         self.inputs_ok()?;
         for node in 0..self.nodes.len() {
-            if matches!(self.nodes[node].kind, Kind::Serve(_)) {
+            if matches!(self.nodes[node].kind, Kind::Serve(_)) && self.nodes[node].serve == node {
                 if !self.serves.contains_key(&node) {
                     let s = self.new_serve(node);
                     self.serves.insert(node, s);
@@ -1828,14 +1862,14 @@ impl Engine {
             (Wake::CallTimeout { work }, Ev::L1Line { server, line, .. }) => {
                 let w = &self.works[work];
                 w.kind == WKind::Serve
-                    && w.node == *server
+                    && self.srv(w.node) == *server
                     && match line {
                         Line::Obj(v) => !is_protocol_object(v) || replies(v, w.re),
                         Line::Text(_) | Line::Overlong => true,
                     }
             }
             (Wake::CallTimeout { work }, Ev::L1Down { server, .. }) => {
-                self.works[work].kind == WKind::Serve && self.works[work].node == *server
+                self.works[work].kind == WKind::Serve && self.srv(self.works[work].node) == *server
             }
             (Wake::StartDeadline { server, gen }, Ev::L1Line { server: s, gen: g, .. })
             | (Wake::StartDeadline { server, gen }, Ev::ServeStartFailed { server: s, gen: g, .. })
@@ -2228,7 +2262,8 @@ impl Engine {
                 // process it began on), never about the neuron's next one
                 // (finding 7, 0014).
                 let gen = self.proc_of(node).map(|p| p.gen).unwrap_or(0);
-                self.arm(self.now + self.nodes[node].timeout, Wake::SlotDeadline { server: node, gen, re });
+                let server = self.srv(node);
+                self.arm(self.now + self.nodes[node].timeout, Wake::SlotDeadline { server, gen, re });
             }
             WKind::Composed => {
                 self.emit(0, self.node_note(node, "cancel"));
@@ -2840,7 +2875,8 @@ impl Engine {
                 let node = self.works[work].node;
                 self.emit_drop(sig, node, "replaced", Some("waiting"));
                 self.set_done(work);
-                if let Some(s) = self.serves.get_mut(&node) {
+                let server = self.srv(node);
+                if let Some(s) = self.serves.get_mut(&server) {
                     s.queue.retain(|&w| w != work);
                 }
                 self.cap_queue.retain(|&w| w != work);
@@ -2880,7 +2916,8 @@ impl Engine {
                                 // (finding 7, 0014).
                                 let gen = p.gen;
                                 let timeout = self.nodes[node].timeout;
-                                self.arm(self.now + timeout, Wake::SlotDeadline { server: node, gen, re });
+                                let server = self.srv(node);
+                                self.arm(self.now + timeout, Wake::SlotDeadline { server, gen, re });
                             }
                         }
                         // The cancel line is answered as the entry's
@@ -3278,7 +3315,8 @@ impl Engine {
                 // A failed neuron refuses its inputs right away (3.2); a
                 // process that is restarting keeps the call queued; a free
                 // slot runs it, the rest queue in order.
-                let failed = self.serves.get(&node).map(|s| s.failed).unwrap_or(false);
+                let server = self.srv(node);
+                let failed = self.serves.get(&server).map(|s| s.failed).unwrap_or(false);
                 if failed {
                     self.emit_fail(work, "start", "neuron failed to start");
                     self.set_done(work);
@@ -3288,12 +3326,12 @@ impl Engine {
                     self.signal_line(work);
                 } else {
                     self.works[work].st = WSt::Queued;
-                    if !self.serves.contains_key(&node) {
-                        let s = self.new_serve(node);
-                        self.serves.insert(node, s);
+                    if !self.serves.contains_key(&server) {
+                        let s = self.new_serve(server);
+                        self.serves.insert(server, s);
                     }
                     self.works[work].queued_at = self.now;
-                    if let Some(s) = self.serves.get_mut(&node) {
+                    if let Some(s) = self.serves.get_mut(&server) {
                         s.queue.push_back(work);
                         if s.away > 0 {
                             let (limit, outage) = (self.now + s.timeout, s.outage);
@@ -4529,8 +4567,14 @@ fn reply_is_hang(reply: &Value) -> bool {
 impl Engine {
     // -- Level 1 slots and the queue ----------------------------------------
 
+    /// The node whose process runs a neuron's calls (2.10): the neuron itself
+    /// unless it shares one. Idempotent: a server maps to itself.
+    fn srv(&self, node: usize) -> usize {
+        self.nodes[node].serve
+    }
+
     fn free_slot_of(&self, node: usize) -> bool {
-        match self.serves.get(&node) {
+        match self.serves.get(&self.srv(node)) {
             Some(s) => match &s.cur {
                 Some(p) => p.ready && (p.slots.len() as u64) < p.max_inflight,
                 None => false,
@@ -4540,6 +4584,7 @@ impl Engine {
     }
 
     fn proc_of(&mut self, node: usize) -> Option<&mut Proc> {
+        let node = self.srv(node);
         self.serves.get_mut(&node).and_then(|s| s.cur.as_mut())
     }
 
@@ -4547,6 +4592,7 @@ impl Engine {
     /// thread, a hosted one's wire queue — neither ever blocks the decision
     /// thread, and a process that cannot take the line loses it the same way.
     fn l1_write(&mut self, node: usize, gen: usize, line: String) {
+        let node = self.srv(node);
         if self.nodes[node].peer.is_some() {
             if let Some(peers) = self.peers.as_mut() {
                 peers.serve_send(node, gen, line);
@@ -4557,14 +4603,14 @@ impl Engine {
     }
 
     fn slot_index_of(&self, work: usize) -> Option<usize> {
-        let node = self.works[work].node;
+        let node = self.srv(self.works[work].node);
         let s = self.serves.get(&node)?;
         let p = s.cur.as_ref()?;
         p.slots.iter().position(|slot| slot.work == work)
     }
 
     fn slot_re_of(&self, work: usize) -> Option<u64> {
-        let node = self.works[work].node;
+        let node = self.srv(self.works[work].node);
         self.serves
             .get(&node)
             .and_then(|s| s.cur.as_ref())
@@ -4573,7 +4619,7 @@ impl Engine {
 
     fn slot_cancelled(&self, node: usize, work: usize) -> bool {
         self.serves
-            .get(&node)
+            .get(&self.srv(node))
             .and_then(|s| s.cur.as_ref())
             .and_then(|p| p.slots.iter().find(|s| s.work == work))
             .map(|s| s.cancelled)
@@ -4591,7 +4637,8 @@ impl Engine {
             self.emit_fail(work, "budget", &why);
             self.mark_trace_refused(self.works[work].trace);
             self.set_done(work);
-            if let Some(s) = self.serves.get_mut(&node) {
+            let server = self.srv(node);
+            if let Some(s) = self.serves.get_mut(&server) {
                 s.queue.retain(|&w| w != work);
             }
             return;
@@ -4628,6 +4675,14 @@ impl Engine {
                 }
                 other => fields.push(("payload".to_string(), other.clone())),
             }
+            // A shared process (2.10): which entry the call is for, and the
+            // entry's own arguments.
+            if let Some(args) = &self.nodes[node].share {
+                fields.push(("as".to_string(), Value::Str(self.nodes[node].display.clone())));
+                if !args.is_empty() {
+                    fields.push(("args".to_string(), Value::Arr(args.iter().cloned().map(Value::Str).collect())));
+                }
+            }
             let gen = l1.1;
             let line = json::write(&Value::Obj(fields));
             self.l1_write(node, gen, line);
@@ -4635,7 +4690,7 @@ impl Engine {
             self.arm(self.now + self.nodes[node].timeout, Wake::CallTimeout { work });
             return;
         }
-        let prog = self.nodes[node].prog.clone();
+        let prog = self.nodes[self.srv(node)].prog.clone();
         let entry = self.match_call_entry(&prog, work, false);
         self.works[work].entry = Some(entry.clone());
         self.reserve_call(work);
@@ -4662,6 +4717,7 @@ impl Engine {
     /// frees its slot. The real host sends it through the writer; the
     /// scripted host sends the line its entry's `onCancel` promises.
     fn send_cancel_line(&mut self, node: usize, re: u64) {
+        let node = self.srv(node);
         if !self.is_real() {
             return;
         }
@@ -4675,6 +4731,7 @@ impl Engine {
 
     /// A free slot takes the next waiting call, in the order it queued (3.2).
     fn drain_serve(&mut self, node: usize) {
+        let node = self.srv(node);
         while self.free_slot_of(node) {
             let Some(s) = self.serves.get_mut(&node) else { break };
             let Some(next_index) = s.queue.iter().position(|&w| !self.works[w].done) else {
@@ -4709,7 +4766,7 @@ impl Engine {
         if !running {
             return;
         }
-        let node = self.works[work].node;
+        let node = self.srv(self.works[work].node);
         // A cancelled `re` without `onCancel` writes its line all the same,
         // for that program ignores the cancel: `reply_line` discards it and
         // frees the slot (3.2), which commits the cut call.
@@ -4738,7 +4795,7 @@ impl Engine {
     /// cancelled `re` is discarded, but the slot frees, which commits the cut
     /// call and starts the next one in the queue.
     fn fire_cancel_reply(&mut self, work: usize) {
-        let node = self.works[work].node;
+        let node = self.srv(self.works[work].node);
         let Some(slot_ix) = self.slot_index_of(work) else { return };
         if !self.slot_index_cancelled(node, slot_ix) {
             return;
@@ -4932,7 +4989,7 @@ impl Engine {
             return;
         }
         match value.get("type").and_then(|v| v.as_str()).unwrap_or_default() {
-            "answer" => match self.validate_reply(&value, node) {
+            "answer" => match self.validate_reply(&value, self.works[work].node) {
                 Ok((payload, to, replaces)) => {
                     let payload = payload_of(payload);
                     self.call_replied(work, Outcome::Answer { payload, to, replaces });
@@ -5009,7 +5066,7 @@ impl Engine {
 
     fn slot_index_cancelled(&self, node: usize, slot_ix: usize) -> bool {
         self.serves
-            .get(&node)
+            .get(&self.srv(node))
             .and_then(|s| s.cur.as_ref())
             .and_then(|p| p.slots.get(slot_ix))
             .map(|s| s.cancelled)
@@ -5318,7 +5375,7 @@ impl Engine {
     /// The peer is still away, and this call has waited for it long enough.
     /// Nothing of it ever started.
     fn fire_away_limit(&mut self, work: usize, outage: usize) {
-        let node = self.works[work].node;
+        let node = self.srv(self.works[work].node);
         let Some(s) = self.serves.get_mut(&node) else { return };
         if s.away == 0 || s.outage != outage || self.works[work].done || self.works[work].st != WSt::Queued {
             return;
@@ -6420,6 +6477,10 @@ impl Engine {
     /// (CONFORMANCE 5.1); a call no entry matches is a harness failure.
     fn match_call_entry(&mut self, prog: &str, work: usize, person: bool) -> CallEntry {
         let value = self.input_value_of(work);
+        // What the call's signal line says of a shared process (CONFORMANCE 5.1).
+        let node = &self.nodes[self.works[work].node];
+        let who = node.share.as_ref().map(|_| node.display.clone());
+        let args = node.share.clone();
         let program = if person { self.person.get(prog) } else { self.script.get(prog) };
         let Some(program) = program else {
             let who = if person { "person" } else { "program" };
@@ -6432,7 +6493,12 @@ impl Engine {
         let picked = calls
             .iter()
             .enumerate()
-            .find(|(i, e)| uses[*i] == 0 && (e.when.is_none() || e.when.as_ref().unwrap().deep_eq(&value)))
+            .find(|(i, e)| {
+                uses[*i] == 0
+                    && (e.when.is_none() || e.when.as_ref().unwrap().deep_eq(&value))
+                    && e.as_name.as_ref().is_none_or(|a| Some(a) == who.as_ref())
+                    && e.args.as_ref().is_none_or(|a| Some(a) == args.as_ref())
+            })
             .map(|(i, _)| i);
         let Some(i) = picked else {
             self.harness_failure(format!(
