@@ -20,6 +20,7 @@
 use crate::json;
 use std::collections::HashMap;
 use std::io::{Read, Write};
+#[cfg(unix)]
 use std::os::unix::process::{CommandExt as _, ExitStatusExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
@@ -213,6 +214,7 @@ pub fn signal_name(num: i32) -> String {
     }
 }
 
+#[cfg(unix)]
 extern "C" {
     fn kill(pid: i32, sig: i32) -> i32;
     fn pipe(fds: *mut i32) -> i32;
@@ -220,6 +222,39 @@ extern "C" {
     fn signal(sig: i32, handler: usize) -> usize;
     fn write(fd: i32, buf: *const core::ffi::c_void, n: usize) -> isize;
 }
+
+/// Off unix (the page host's WebAssembly, decision 0033) there are no processes
+/// and no signals: every call fails as the system would refuse it, and the page
+/// host never makes one (it runs no process).
+#[cfg(not(unix))]
+mod no_processes {
+    pub unsafe fn kill(_: i32, _: i32) -> i32 {
+        -1
+    }
+    pub unsafe fn pipe(_: *mut i32) -> i32 {
+        -1
+    }
+    pub unsafe fn read(_: i32, _: *mut core::ffi::c_void, _: usize) -> isize {
+        -1
+    }
+    pub unsafe fn signal(_: i32, _: usize) -> usize {
+        0
+    }
+    pub unsafe fn write(_: i32, _: *const core::ffi::c_void, _: usize) -> isize {
+        -1
+    }
+    pub unsafe fn setsockopt(_: i32, _: i32, _: i32, _: *const core::ffi::c_void, _: u32) -> i32 {
+        -1
+    }
+    pub unsafe fn poll(_: *mut super::PollFd, _: super::NfdsT, _: i32) -> i32 {
+        -1
+    }
+    pub unsafe fn ioctl(_: i32, _: core::ffi::c_ulong, _: *mut i32) -> i32 {
+        -1
+    }
+}
+#[cfg(not(unix))]
+use no_processes::*;
 
 // -- A connection whose far end is gone ---------------------------------------
 
@@ -229,6 +264,7 @@ const PROBE_AFTER_S: i32 = 15;
 const PROBE_EVERY_S: i32 = 5;
 const PROBES: i32 = 3;
 
+#[cfg(unix)]
 extern "C" {
     fn setsockopt(fd: i32, level: i32, name: i32, value: *const core::ffi::c_void, len: u32) -> i32;
 }
@@ -265,7 +301,12 @@ const FAR_END: [(i32, i32, i32); 0] = [];
 /// limit for bytes sent and never acknowledged, which the questions do not
 /// cover. An option the system refuses is left as it was.
 pub fn watch_the_far_end(sock: &std::net::TcpStream) {
+    // Off unix (the page host's WebAssembly build) there is no socket to watch.
+    #[cfg(not(unix))]
+    let _ = sock;
+    #[cfg(unix)]
     use std::os::fd::AsRawFd;
+    #[cfg(unix)]
     for (level, name, value) in FAR_END {
         unsafe {
             setsockopt(
@@ -388,7 +429,10 @@ impl Groups {
 /// Start a program in a process group of its own, which the end of the engine
 /// kills with the others.
 pub fn spawn_group(c: &mut std::process::Command) -> std::io::Result<std::process::Child> {
-    GROUPS.start(|| c.process_group(0).spawn())
+    #[cfg(unix)]
+    return GROUPS.start(|| c.process_group(0).spawn());
+    #[cfg(not(unix))]
+    GROUPS.start(|| c.spawn())
 }
 
 fn unregister_group(gid: i32) {
@@ -497,12 +541,18 @@ pub fn grant_path(dir: PathBuf) {
 
 /// The first executable named `name` in the run's mounted tool directories.
 fn resolve_on_extra_path(name: &str) -> Option<PathBuf> {
+    #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
     let list = EXTRA_PATH.lock().ok()?;
     for dir in list.iter() {
         let candidate = dir.join(name);
         let executable = std::fs::metadata(&candidate)
-            .map(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
+            .map(|meta| {
+                #[cfg(unix)]
+                return meta.is_file() && meta.permissions().mode() & 0o111 != 0;
+                #[cfg(not(unix))]
+                meta.is_file()
+            })
             .unwrap_or(false);
         if executable {
             return Some(candidate);
@@ -582,6 +632,7 @@ pub fn outcome_of(status: &std::process::ExitStatus, data: &[u8], over: bool, st
     if over {
         return L0Out::Overlong;
     }
+    #[cfg(unix)]
     if let Some(num) = status.signal() {
         return L0Out::Signal {
             num,
@@ -649,10 +700,24 @@ const FIONREAD: core::ffi::c_ulong = 0x4004_667F; // _IOR('f', 127, int)
 
 const POLLIN: i16 = 0x1;
 
+#[cfg(unix)]
 extern "C" {
     fn poll(fds: *mut PollFd, nfds: NfdsT, timeout: i32) -> i32;
     fn ioctl(fd: i32, request: core::ffi::c_ulong, ...) -> i32;
 }
+
+/// A stream's descriptor: the system's on unix; off unix (decision 0033) no
+/// stream is ever read, and `poll` and `ioctl` fail as `no_processes` says.
+#[cfg(unix)]
+use std::os::fd::AsRawFd as Fd;
+#[cfg(not(unix))]
+trait Fd {
+    fn as_raw_fd(&self) -> i32 {
+        -1
+    }
+}
+#[cfg(not(unix))]
+impl<T> Fd for T {}
 
 /// When a process exited, and how many of its stream readers are not done
 /// yet. The wait thread delivers the outcome only once every reader is done,
@@ -727,7 +792,7 @@ enum ReadEnd {
 ///
 /// The wait in `poll` is one settle long, so the reader always sees the exit
 /// before the settle after it has ended.
-fn read_settled<R: Read + std::os::fd::AsRawFd>(f: &mut R, settle: &Settle, take: &mut dyn FnMut(&[u8])) -> ReadEnd {
+fn read_settled<R: Read + Fd>(f: &mut R, settle: &Settle, take: &mut dyn FnMut(&[u8])) -> ReadEnd {
     let fd = f.as_raw_fd();
     let mut buf = [0u8; 8192];
     loop {
@@ -785,7 +850,7 @@ fn read_settled<R: Read + std::os::fd::AsRawFd>(f: &mut R, settle: &Settle, take
 }
 
 /// A stderr head kept to `STDERR_KEEP` bytes, read to the settle.
-fn read_stderr_head<R: Read + std::os::fd::AsRawFd>(f: &mut R, settle: &Settle, head: &Mutex<Vec<u8>>) {
+fn read_stderr_head<R: Read + Fd>(f: &mut R, settle: &Settle, head: &Mutex<Vec<u8>>) {
     let mut room = STDERR_KEEP;
     read_settled(f, settle, &mut |chunk| {
         if room == 0 {

@@ -1,0 +1,20 @@
+[package]
+name = "agent-neuron-page"
+version = "0.16.0"
+edition = "2021"
+publish = false
+description = "The page host (decision 0033): the agent-neuron engine as WebAssembly, its programs the page's own."
+
+[lib]
+crate-type = ["cdylib"]
+path = "src/lib.rs"
+
+[dependencies]
+rust_engine = { package = "agent-neuron-engine-rs", path = ".." }
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

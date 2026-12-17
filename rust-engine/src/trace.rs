@@ -5,7 +5,9 @@ use crate::net::{Kind, Network};
 use std::collections::VecDeque;
 use std::fs::File;
 use std::io::{ErrorKind, Write};
+#[cfg(unix)]
 use std::os::fd::{AsFd, AsRawFd};
+#[cfg(unix)]
 use std::os::unix::fs::OpenOptionsExt;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -178,12 +180,11 @@ pub fn write_trace(path: &str, net: &Network, demo_fallback: &str, events: &[Val
 /// overwrite semantics.
 pub fn write_trace_new(path: &str, net: &Network, demo_fallback: &str, events: &[Value]) -> Result<(), String> {
     let text = build(net, demo_fallback, events);
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(path)
-        .map_err(|e| format!("{}: cannot write ({})", path, e))?;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    options.mode(0o600);
+    let mut file = options.open(path).map_err(|e| format!("{}: cannot write ({})", path, e))?;
     file.write_all(text.as_bytes())
         .map_err(|e| format!("{}: cannot write ({})", path, e))
 }
@@ -234,6 +235,7 @@ const O_NONBLOCK: i32 = 0x0004;
 #[cfg(not(target_vendor = "apple"))]
 const O_NONBLOCK: i32 = 0x0800;
 
+#[cfg(unix)]
 extern "C" {
     fn fcntl(fd: i32, cmd: i32, ...) -> i32;
 }
@@ -242,6 +244,7 @@ extern "C" {
 /// `>(cmd)`, a parent's pipe or socket) was open before the engine ran, and
 /// macOS hands back that same open pipe, its flags as they were. Setting the
 /// flag after would change the pipe for everyone who holds it.
+#[cfg(unix)]
 fn nonblocking(file: &File) -> bool {
     const F_GETFL: i32 = 3;
     let flags = unsafe { fcntl(file.as_raw_fd(), F_GETFL) };
@@ -258,6 +261,7 @@ struct Own {
 
 impl Own {
     /// What `file` is, and the run's own handle of it.
+    #[cfg(unix)]
     fn of(file: &File) -> (Own, Option<File>) {
         use std::os::unix::fs::MetadataExt;
         let id = |f: &File| f.metadata().ok().map(|m| (m.dev(), m.ino())).filter(|id| id.1 != 0);
@@ -385,11 +389,30 @@ impl Stream {
 
     /// A stream whose messages call it `name` (the tallies' own, 9.2).
     pub fn open_as(path: &str, name: &'static str) -> Result<Stream, String> {
+        #[cfg(unix)]
         use std::os::unix::fs::FileTypeExt;
         let meta = std::fs::metadata(path);
         let kind = meta.map(|m| m.file_type());
+        #[cfg(unix)]
         let is_pipe = kind.is_ok_and(|k| k.is_fifo() || k.is_socket());
+        // Off unix (the page host's WebAssembly build) a stream is a plain file.
+        #[cfg(not(unix))]
+        let is_pipe = {
+            let _ = kind;
+            false
+        };
         let (mut blocks, mut own) = (false, Own::default());
+        #[cfg(not(unix))]
+        let file = {
+            let _ = (&mut blocks, &mut own, is_pipe);
+            std::fs::OpenOptions::new()
+                .create(true)
+                .truncate(true)
+                .write(true)
+                .open(path)
+                .map_err(|e| format!("{}: cannot write ({})", path, e))?
+        };
+        #[cfg(unix)]
         let file = if is_pipe {
             // A pipe with a reader when the run starts succeeds; without one
             // the stream is off (fail-open, 9.1), with its message.

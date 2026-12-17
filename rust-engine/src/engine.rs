@@ -697,6 +697,22 @@ fn printed(payload: &PVal) -> String {
 /// Where a live run's answers go, one at a time, as they happen.
 pub type AnswerSink = Box<dyn FnMut(&str) + Send>;
 
+/// The programs of the page host (decision 0033): the scripted host of the
+/// conformance fixtures with its script asked for, one call at a time, instead
+/// of written down in advance. The engine is the same one: its clock is the
+/// heap's, its order 6.2's, and a program's answer is a script entry made when
+/// the call starts. `prog` is the neuron's path (its id at the top, `inner/id`
+/// inside a composed neuron; a copy of a counted entry is `a-3`).
+pub trait Programs: Send {
+    /// A `serve` program's start number `gen` (from 1): a start entry of
+    /// CONFORMANCE 5.1 (`{}`: ready at once, one call at a time).
+    fn start(&mut self, prog: &str, gen: usize) -> Value;
+    /// A call of a `run` or `serve` program: its input (the stdin value or the
+    /// signal's payload), and the time of the call in ms of the run. A call
+    /// entry of CONFORMANCE 5.1 without `when`: `{"after": ms, "reply": ...}`.
+    fn call(&mut self, prog: &str, input: &Value, t: i64) -> Value;
+}
+
 pub struct Engine {
     inputs: Vec<Input>,
     pending_obs: Vec<ObsInject>,
@@ -859,6 +875,9 @@ pub struct Engine {
     inner_effects: bool,
     /// The node a hosted file's callers enter through (`plant_hosted`).
     caller: Option<usize>,
+    /// The page host's programs (decision 0033): `Some` makes the scripted
+    /// host ask them for each call and each start instead of its script.
+    programs: Option<Box<dyn Programs>>,
 }
 
 impl Engine {
@@ -944,7 +963,83 @@ impl Engine {
             fanning: Vec::new(),
             inner_effects: false,
             caller: None,
+            programs: None,
         }
+    }
+
+    /// The page host (decision 0033): the scripted host of the fixtures, its
+    /// programs asked as each call starts, run a step at a time by its caller
+    /// (`advance`) and fed injections as they come (`page_inject`). Like a
+    /// live run it is never over and keeps no events: each goes to the stream.
+    /// Plant, then `start_serves_err`, then advance.
+    pub fn paged(programs: Box<dyn Programs>, ping_every: u64) -> Engine {
+        let mut eng = Engine::new(Vec::new(), HashMap::new(), HashMap::new(), ping_every, Vec::new());
+        eng.programs = Some(programs);
+        eng.live_inputs = true;
+        eng.answer_sink = Some(Box::new(|_: &str| {}));
+        eng
+    }
+
+    /// The page host's next wake-up, in ms of the run, if any.
+    pub fn page_next(&self) -> Option<u64> {
+        self.next_wake().map(|t| t.saturating_sub(self.t_zero))
+    }
+
+    /// Nothing is open on the page host: every call is done and nothing is
+    /// held (6.2 rule 6 without its injections, which a page may always make).
+    pub fn page_settled(&self) -> bool {
+        self.obs_pending == 0
+            && self.works[self.low..].iter().all(|w| w.done)
+            && self.groups.values().all(|list| list.is_empty())
+            && !self.serves.values().any(|s| !s.graces.is_empty())
+    }
+
+    /// The page host's time: ms since the run's time zero.
+    pub fn page_now(&self) -> u64 {
+        self.now.saturating_sub(self.t_zero)
+    }
+
+    /// Run the page host up to `t` ms of the run: every wake-up due before
+    /// `t` fires, in 6.2's order, and the clock then stands at `t`. A wake-up
+    /// due at `t` itself waits for the next advance, so an injection made now
+    /// goes before it, as an injection does at a tie (CONFORMANCE 4.1).
+    pub fn advance(&mut self, t: u64) {
+        let to = self.t_zero.saturating_add(t);
+        while self.harness.is_none() {
+            self.tidy();
+            match self.next_wake() {
+                Some(at) if at < to => {
+                    self.now = at;
+                    let Some(w) = self.pop() else { break };
+                    self.fire(w);
+                    self.wake_composed_calls();
+                    self.place_drain();
+                    self.gather_drain();
+                }
+                _ => break,
+            }
+        }
+        self.now = self.now.max(to);
+    }
+
+    /// An injection into the page host now (SPEC 4.1): `{source, payload,
+    /// replaces?, budget?}`, as a live producer writes one. One the engine
+    /// refuses is refused to the caller, and the run goes on.
+    pub fn page_inject(&mut self, v: Value) -> Result<(), String> {
+        let inp = crate::run::live_input_of(v)?;
+        let Some(src) = self.find_source(&inp.source) else {
+            return Err(format!("it names '{}', which is not a source of this network", inp.source));
+        };
+        if inp.replaces.as_ref().is_some_and(|k| k.len() > 256) {
+            return Err("its replaces key is longer than 256 bytes".into());
+        }
+        if let Some(units) = &inp.budget {
+            self.injection_budget_ok(units)?;
+        }
+        self.inject(src, inp);
+        self.place_drain();
+        self.gather_drain();
+        Ok(())
     }
 
     /// The real host: `run`'s engine. The clock is real time; the inputs are
@@ -1243,6 +1338,29 @@ impl Engine {
         if let Some(why) = bad {
             self.refused = Some(why);
             return Ok(());
+        }
+        if self.programs.is_some() {
+            // The page host asks programs; a person, a composed file and a
+            // shared process are not programs it can ask (decision 0033).
+            let not = self.nodes.iter().find_map(|n| match &n.kind {
+                Kind::Human => Some(format!(
+                    "the network has a human neuron ('{}'), which the page host does not run",
+                    n.display
+                )),
+                Kind::Network(_) => Some(format!(
+                    "the network has a composed neuron ('{}'), which the page host does not run",
+                    n.display
+                )),
+                _ if n.share.is_some() => Some(format!(
+                    "the neuron '{}' shares a process, which the page host does not run",
+                    n.display
+                )),
+                _ => None,
+            });
+            if let Some(why) = not {
+                self.refused = Some(why);
+                return Ok(());
+            }
         }
         if self.is_real() && self.nodes.iter().any(|n| matches!(n.kind, Kind::Human)) {
             if !self.wants_desk {
@@ -5171,8 +5289,11 @@ impl Engine {
             s.ping_open = None;
             (s.timeout, s.procs)
         };
+        let prog = self.nodes[node].prog.clone();
         let spec = if self.is_real() {
             Value::Obj(Vec::new())
+        } else if let Some(programs) = self.programs.as_mut() {
+            programs.start(&prog, gen)
         } else {
             self.script
                 .get(&self.nodes[node].prog)
@@ -6215,7 +6336,7 @@ impl Engine {
     /// A plant-time refusal (a file this route cannot host), for a caller
     /// that drives many calls against one engine: the refusal is about the
     /// instance, so it repeats for every call.
-    pub(crate) fn refusal(&self) -> Option<&str> {
+    pub fn refusal(&self) -> Option<&str> {
         self.refused.as_deref()
     }
 
@@ -6557,6 +6678,23 @@ impl Engine {
     /// (CONFORMANCE 5.1); a call no entry matches is a harness failure.
     fn match_call_entry(&mut self, prog: &str, work: usize, person: bool) -> CallEntry {
         let value = self.input_value_of(work);
+        if self.programs.is_some() {
+            // The page host (decision 0033): the program says now what the
+            // script would have said. For a serve, the neuron called (a copy
+            // of a counted entry is its own), not the process's first entry.
+            let who = self.nodes[self.works[work].node].prog.clone();
+            let t = self.now_t();
+            let v = self.programs.as_mut().expect("checked").call(&who, &value, t);
+            match crate::fixture::call_entry_of(&v) {
+                Ok(entry) => return entry,
+                Err(why) => self.harness_failure(format!(
+                    "the program of '{}' answered a call with {}: {}",
+                    who,
+                    crate::json::write(&v),
+                    why
+                )),
+            }
+        }
         // What the call's signal line says of a shared process (CONFORMANCE 5.1).
         let node = &self.nodes[self.works[work].node];
         let who = node.share.as_ref().map(|_| node.display.clone());
