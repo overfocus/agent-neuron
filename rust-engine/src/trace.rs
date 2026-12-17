@@ -293,6 +293,8 @@ impl Own {
 }
 
 struct Out {
+    /// What the messages call it: "the stream", or "the tally stream" (9.2).
+    name: &'static str,
     /// The pipe may block its writer, so only the drain thread writes to it,
     /// never holding the lock: a write that is stuck holds up nobody else.
     blocks: bool,
@@ -343,7 +345,7 @@ impl Out {
 
     fn cut_off_if_stalled(&mut self) {
         if self.moved.elapsed() > STREAM_GRACE {
-            self.cut_off(&format!("the stream's reader took nothing for {} ms", STREAM_GRACE_MS));
+            self.cut_off(&format!("{}'s reader took nothing for {} ms", self.name, STREAM_GRACE_MS));
         }
     }
 
@@ -353,7 +355,7 @@ impl Out {
     fn fail(&mut self, e: &std::io::Error) {
         match e.kind() {
             ErrorKind::BrokenPipe | ErrorKind::ConnectionReset => self.close(),
-            _ => self.cut_off(&format!("the stream cannot be written ({})", e)),
+            _ => self.cut_off(&format!("{} cannot be written ({})", self.name, e)),
         }
     }
 
@@ -378,6 +380,11 @@ impl Out {
 
 impl Stream {
     pub fn open(path: &str) -> Result<Stream, String> {
+        Stream::open_as(path, "the stream")
+    }
+
+    /// A stream whose messages call it `name` (the tallies' own, 9.2).
+    pub fn open_as(path: &str, name: &'static str) -> Result<Stream, String> {
         use std::os::unix::fs::FileTypeExt;
         let meta = std::fs::metadata(path);
         let kind = meta.map(|m| m.file_type());
@@ -393,8 +400,8 @@ impl Stream {
                 .write(true)
                 .open(path)
                 .map_err(|e| match e.raw_os_error() {
-                    Some(ENXIO) => format!("the stream pipe {} has no reader; the stream is off (9.1)", path),
-                    _ => format!("{}: cannot write ({}); the stream is off (9.1)", path, e),
+                    Some(ENXIO) => format!("{name} pipe {path} has no reader; {name} is off (9.1)"),
+                    _ => format!("{path}: cannot write ({e}); {name} is off (9.1)"),
                 })?;
             let handle;
             (own, handle) = Own::of(&file);
@@ -409,6 +416,7 @@ impl Stream {
                 .map_err(|e| format!("{}: cannot write ({})", path, e))?
         };
         Ok(Stream(Arc::new(Mutex::new(Out {
+            name,
             blocks,
             own,
             unsaid: None,
@@ -436,7 +444,8 @@ impl Stream {
         out.pending.push_back(b'\n');
         out.flush(STREAM_RETRY);
         if out.pending.len() > STREAM_BACKLOG {
-            out.cut_off(&format!("the stream's reader fell more than {} MiB behind", STREAM_BACKLOG >> 20));
+            let why = format!("{}'s reader fell more than {} MiB behind", out.name, STREAM_BACKLOG >> 20);
+            out.cut_off(&why);
         }
         // The rest is written as the reader takes it, not at the next event:
         // a quiet run would leave its reader in the middle of a line.
@@ -522,10 +531,8 @@ impl Stream {
                 return out.unsaid.take();
             }
             if began.elapsed() > STREAM_GRACE {
-                out.cut_off(&format!(
-                    "the stream's reader had not taken the rest {} ms after the run",
-                    STREAM_GRACE_MS
-                ));
+                let why = format!("{}'s reader had not taken the rest {} ms after the run", out.name, STREAM_GRACE_MS);
+                out.cut_off(&why);
                 return out.unsaid.take();
             }
             drop(out);

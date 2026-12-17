@@ -1,8 +1,9 @@
 # Decision record 0031: large swarms, as a shape the engine knows (2026-12-16)
 
 **Status: decided** (Kevin, 2026-12-16: "yes to both", accepting this record and the start of step 1).
-Step 1 is built (v0.13.0). Step 2, `count` and `group`, is built (Kevin, 2026-12-16: "build count and
-group"); steps 3 to 5 each wait for Kevin's go. Kevin, after the drone swarm reached 1,233 drones: "i think we should look at this
+Step 1 is built (v0.13.0). Step 2, `count` and `group`, is built (v0.14.0; Kevin, 2026-12-16: "build count and
+group"). Step 4, tallies, is built (Kevin, 2026-12-16: "yes build step 4"), ahead of step 3. Steps 3 and 5
+wait for Kevin's go. Kevin, after the drone swarm reached 1,233 drones: "i think we should look at this
 as a structural problem since we will want the engine to be able to support large swarms like this".
 [Decision 0030](0030-many-calls-few-connections.md) made one call cheap (kept connections, step 1, in
 v0.12.0). This record is about what is still paid *per drone*: in the network file, in the hub, in the
@@ -107,6 +108,15 @@ fields in the network file (`gather`, `count`, `group` on a link end) and one ev
   draws; the trace stays whole for whoever needs it.
 - SPEC 9 (observers) gains the event; TRACE gains it as an observer-only event (not in the trace).
 - agent-neuron-viz's bridge sampling then becomes the engine's job, or goes.
+- *As built, changed from the proposal:* the flag is `--tally <path>` with `--tally-every <ms>` (a second
+  unless said), not `--stream-every`: the tallies go to a stream of their own, so `--stream` stays the
+  trace event for event (9.1) and a watcher reads the small stream alone. Windows are of the run's clock
+  (`t`), so the same events give the same tallies. A counted entry's copies are tallied as the entry, with
+  `copies` (how many had traffic): the swarm's tallies are a few lines a window whatever its size. A call's
+  time runs from its signal's `t` to its end's (an answer, quiet, error, unknown or drop). SPEC 9.2, and
+  optional: an engine MAY offer it. No format version moves.
+  The 1,233-drone KFTCDA.COM show (59 s) wrote 540 tally lines, 77 KB, beside a stream of 732,000 events,
+  232 MB; the flight was the same (every report on time, closest pass 2.63 m).
 
 ### 5. One request for many entries (0030 steps 3 and 4, unchanged)
 

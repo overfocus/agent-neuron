@@ -1,7 +1,7 @@
 # agent-neuron specification, version 0.1
 
 Status: draft. Version 0.1 is version 0 plus budgets and the `finished` event
-(section 10), effects with the `unknown` outcome (section 11), the live trace stream (9.1), the `may`
+(section 10), effects with the `unknown` outcome (section 11), the live trace stream (9.1) and its tallies (9.2), the `may`
 declaration (2.4), what confining a program to it means (2.9) and a neuron described in a file of its own (2.10); a network file's `version` may stay `0`, and since [decision 0029](decisions/0029-release-identity.md) it may
 name the minor of the fields it uses (2.1.1). The spec may change in any way until it is called 1; a change
 is one commit to this file, `spec/network.schema.json` and the fixtures
@@ -1420,6 +1420,39 @@ that writes one JSON object per line as they happen (the reference engine's is `
 
 The stream is not a second record: it adds no information to the trace and is not replayed.
 
+### 9.2 Tallies (optional)
+
+An engine MAY offer, beside the stream, **tallies**: a summary of the events for whoever watches a run
+too big to read event by event ([decision 0031](decisions/0031-large-swarms.md) step 4). The reference
+engine's form is `run --tally <path> [--tally-every <ms>]`, one JSON object per line, to a file or a pipe
+as the stream is.
+
+- **Windows.** The run's clock (an event's `t`) is cut into windows of `every` milliseconds (1000 unless
+  said), `[k * every, (k + 1) * every)`. When the first event of a later window is written, the engine writes
+  one `tally` for each neuron and each link that had traffic in the window before, neurons first in the order
+  of their ids, then links in the order of `from` and then `to`. A window with no traffic writes nothing. The
+  last window is written when the run ends. A run that goes quiet holds its last window back until then.
+- **A tally** is `{"type": "tally", "t", "every"}` and `"neuron": <id>` or `"link": {"from", "to"}`, then,
+  each left out when it would be zero or empty: `copies`, `signals` (a link: the signals it carried, one per
+  target), `ended` (the calls that ended: an answer, a quiet, an error, an unknown or a drop), `events` (a count
+  by event type), `errors` (by `code`, of an `error` or an `unknown`), `drops` (by `reason`), `notes` (by `what`) and `ms` (`least`,
+  `median`, `most`: the times of the calls that ended, each from its signal's `t` to its end's; the median of
+  an even count is the lower middle one). `t` is the window's end.
+- **Whose event.** A `signal` is its sender's, and its link's for each target; an answer or a quiet is its
+  sender's; an `error`, an `unknown`, a `drop` or a `note` is the neuron it names, and a `ground` is its place.
+  A call's end is also its link's (from the signal's sender to the neuron), when its signal is known.
+  A threshold or gathered call's end is that of the input it names (its `replyTo`); the other inputs it held
+  end with no event of their own and are in no `ended`. An `error` or `unknown` that a `retry` note follows
+  (6.1) is an attempt, not the call's end: it is in `events`, not in `ended`, `errors` or `ms`, and the
+  call's time runs from its signal to the end of its last attempt. A `note` that names no neuron, `finished`
+  and `fail` are in no tally.
+- **A counted entry** (2.11) is tallied as one neuron, its id the entry's, with `copies`: how many of its
+  copies had traffic. A link to or from its copies is one link to or from the entry. So the tallies of a
+  run are as many as its entries and links as written, whatever its size.
+- **An observer.** Tallies are worked out from the events after they are written (9.1: buffered, failing open).
+  They are not in the trace or the stream, are not replayed, and change nothing in the run. The same events
+  give the same tallies.
+
 ## 10. Budgets (normative)
 
 A budget limits what one trace may spend. The engine, not a program, keeps the books: a
@@ -1753,6 +1786,8 @@ to the text, what it leaves out and what it chose where the text is silent. Its 
   observer is a program outside the engine: it reads the live stream and injects through a live producer (below).
 - **The live stream** (9.1): the `sink` of `run_with_stream` (`rust-engine/src/run.rs`) and `run --stream <path>`
   (a file, or a pipe). A consumer that fails never changes the run.
+- **Tallies** (9.2): `run --tally <path> [--tally-every <ms>]` (`rust-engine/src/tally.rs`), worked out from the
+  same events.
 - **A run-level result** (4.4): written when asked (`run --result <path | ->`,
   [decision 0022](decisions/0022-what-a-swarm-needs.md)): each trace's answers, failures and drops and the
   totals, read off the events; with it the run exits 3 when a call ended in an error or an unknown.
@@ -1934,6 +1969,7 @@ wrapper: the same four global things below recur at every boundary, one level do
 | 8 | The virtual clock, the one compared list, normalisation by first appearance | global | Conformance is written for one list (G3). It stays the test of wrappers that share a host. |
 | 9 | An observer reads the events and may inject into a source | global | A view of the whole network from outside it (G8). The injection itself is 4.1, local. |
 | 9.1 | The stream is the trace | global | One stream (G3). |
+| 9.2 | Tallies, by window, neuron and link | global | Read off the one stream (G3, G8). |
 | 10.1 | `cost` on a neuron | local | |
 | 10.1 | `budget` on the file; every neuron under it declares a `cost` | static | |
 | 10.2 | One pool per trace; a forward draws from its trace's pool | global | G1. |

@@ -2057,3 +2057,97 @@ fn count_puts_each_copys_number_in_its_command() {
         );
     }
 }
+
+#[test]
+fn tally_gives_a_counted_entry_once_and_leaves_the_stream_the_trace() {
+    let temp = Temp::new("tally");
+    let net = temp.write(
+        "network.json",
+        r#"{
+  "version": 0, "name": "tally", "description": "three copies say their number, tallied",
+  "neurons": [
+    {"id": "src", "source": true},
+    {"id": "d", "run": ["sh", "-c", "echo '{\"copy\": {i}}'"], "count": 3}
+  ],
+  "links": [{"from": "src", "to": "d", "group": true}]
+}
+"#,
+    );
+    let inputs = inputs_file(&temp, &[("0", "src", "{}")]);
+    let out = run_cli(
+        &temp,
+        &net,
+        &inputs,
+        &[
+            "--stream",
+            "stream.jsonl",
+            "--trace",
+            "trace.json",
+            "--tally",
+            "tally.jsonl",
+            "--tally-every",
+            "600000",
+        ],
+    );
+    assert!(out.status.success(), "stderr: {}", stderr(&out));
+    let tally = std::fs::read_to_string(temp.path("tally.jsonl")).expect("the tallies");
+    let lines: Vec<&str> = tally.lines().collect();
+    assert_eq!(lines.len(), 3, "src, d and the link between them, once each: {tally}");
+    assert!(
+        lines[0].starts_with(
+            r#"{"type":"tally","t":600000,"every":600000,"neuron":"d","copies":3,"ended":3,"events":{"answer":3},"ms":{"least":"#
+        ),
+        "{tally}"
+    );
+    assert_eq!(
+        lines[1],
+        r#"{"type":"tally","t":600000,"every":600000,"neuron":"src","events":{"signal":1}}"#
+    );
+    assert!(lines[2].starts_with(r#"{"type":"tally","t":600000,"every":600000,"link":{"from":"src","to":"d"},"copies":3,"signals":3,"ended":3,"events":{"answer":3},"ms":"#), "{tally}");
+    let stream = std::fs::read_to_string(temp.path("stream.jsonl")).expect("the stream");
+    assert!(!stream.contains("\"tally\""), "the stream is the trace and nothing else: {stream}");
+}
+
+#[test]
+fn tally_every_without_tally_is_a_usage_error() {
+    let temp = Temp::new("tally-every");
+    let net = temp.write(
+        "network.json",
+        r#"{"version": 0, "name": "t", "neurons": [{"id": "src", "source": true}], "links": []}
+"#,
+    );
+    let inputs = inputs_file(&temp, &[("0", "src", "{}")]);
+    let out = run_cli(&temp, &net, &inputs, &["--tally-every", "100"]);
+    assert!(!out.status.success());
+    assert!(has(&stderr(&out), "usage:"), "{}", stderr(&out));
+}
+
+#[test]
+fn tally_refuses_what_would_lose_events_or_overflow() {
+    let temp = Temp::new("tally-refuses");
+    let net = temp.write(
+        "network.json",
+        r#"{"version": 0, "name": "t", "neurons": [{"id": "src", "source": true}], "links": []}
+"#,
+    );
+    let inputs = inputs_file(&temp, &[("0", "src", "{}")]);
+    // One path for both would leave the stream holding tallies.
+    let out = run_cli(&temp, &net, &inputs, &["--stream", "both.jsonl", "--tally", "both.jsonl"]);
+    assert!(!out.status.success());
+    assert!(has(&stderr(&out), "the same path"), "{}", stderr(&out));
+    // A window of more than a day is a usage error, not a wrapped number.
+    let out = run_cli(&temp, &net, &inputs, &["--tally", "t.jsonl", "--tally-every", "86400001"]);
+    assert!(!out.status.success());
+    assert!(has(&stderr(&out), "usage:"), "{}", stderr(&out));
+    // A live run whose stream has no reader is refused, tallies or not: its
+    // events would be kept nowhere.
+    let fifo = temp.path("nobody.fifo");
+    assert!(Command::new("mkfifo").arg(&fifo).status().expect("mkfifo").success());
+    let out = run_cli(&temp, &net, Path::new("-"), &["--stream", "nobody.fifo", "--tally", "t.jsonl"]);
+    assert!(!out.status.success(), "stderr: {}", stderr(&out));
+    assert!(
+        has(&stderr(&out), "needs --stream, and the stream did not open"),
+        "{}",
+        stderr(&out)
+    );
+}

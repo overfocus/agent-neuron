@@ -3,6 +3,15 @@
 One section per release (a tag `v0.N.P` on `main`, [decision 0029](docs/decisions/0029-release-identity.md)).
 What each release speaks is in [docs/VERSIONS.md](docs/VERSIONS.md).
 
+## Unreleased
+
+- **Tallies** (decision 0031 step 4, SPEC 9.2): `run --tally <path> [--tally-every <ms>]` writes, every
+  window of the run's clock (a second unless said), one `tally` line for each neuron and link that had
+  traffic: counts by event type, error code, drop reason and note, and the least, median and most call
+  time. A counted entry's copies are one line with how many had traffic, so a big swarm's tallies stay a
+  handful of lines. An observer, worked out from the events after they are written: not in the trace or
+  the stream, and the run is the same with it or without. No format version moves.
+
 ## v0.14.0 (2026-12-16)
 
 Format minor 0.14. 431 fixtures (19 new under `spec/fixtures/count/`).
