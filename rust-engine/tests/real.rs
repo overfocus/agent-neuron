@@ -2091,7 +2091,12 @@ fn tally_gives_a_counted_entry_once_and_leaves_the_stream_the_trace() {
     );
     assert!(out.status.success(), "stderr: {}", stderr(&out));
     let tally = std::fs::read_to_string(temp.path("tally.jsonl")).expect("the tallies");
-    let lines: Vec<&str> = tally.lines().collect();
+    // The one trace's finish leaves the run idle (9.2): one `idle` line, at
+    // once, ahead of the window it ended in.
+    let idles: Vec<&str> = tally.lines().filter(|l| l.starts_with(r#"{"type":"idle","t":"#)).collect();
+    assert_eq!(idles.len(), 1, "one idle: {tally}");
+    assert!(tally.starts_with(r#"{"type":"idle","t":"#), "{tally}");
+    let lines: Vec<&str> = tally.lines().filter(|l| !l.starts_with(r#"{"type":"idle""#)).collect();
     assert_eq!(lines.len(), 3, "src, d and the link between them, once each: {tally}");
     assert!(
         lines[0].starts_with(

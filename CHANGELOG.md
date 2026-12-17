@@ -13,6 +13,9 @@ What each release speaks is in [docs/VERSIONS.md](docs/VERSIONS.md).
   place's value as the engine does.
 - **A program's output is never lost to a late reader** (issue #100): stream readers take what the pipe holds
   when the settle ends, and the outcome (or a serve's down) waits for them; its moment is unchanged.
+- **Idle in the tallies** (SPEC 9.2): `run --tally` writes `{"type":"idle","t"}` when a trace's `finished`
+  leaves no trace open, once each time the run goes idle. A live run's driver waits for it instead of counting
+  open traces itself.
 
 ## v0.16.0 (2026-12-17)
 

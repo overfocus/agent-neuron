@@ -1501,6 +1501,11 @@ as the stream is.
   (6.1) is an attempt, not the call's end: it is in `events`, not in `ended`, `errors` or `ms`, and the
   call's time runs from its signal to the end of its last attempt. A `note` that names no neuron, `finished`
   and `fail` are in no tally.
+- **Idle.** When a trace's `finished` leaves no trace open (every trace begun has finished; a trace
+  begins with its root signal, 4.1), the engine writes `{"type": "idle", "t"}`, `t` that event's, after
+  any tallies the event's window closed. It is written once each time the run goes idle; an event of a
+  finished trace written later (a late return, 5.5) does not open the trace again. A live run's consumer
+  reads it as "nothing more will happen until the next injection".
 - **A counted entry** (2.11) is tallied as one neuron, its id the entry's, with `copies`: how many of its
   copies had traffic. A link to or from its copies is one link to or from the entry. So the tallies of a
   run are as many as its entries and links as written, whatever its size.
