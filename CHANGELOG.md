@@ -3,7 +3,9 @@
 One section per release (a tag `v0.N.P` on `main`, [decision 0029](docs/decisions/0029-release-identity.md)).
 What each release speaks is in [docs/VERSIONS.md](docs/VERSIONS.md).
 
-## Unreleased
+## v0.17.0 (2026-12-17)
+
+Format minor 0.15, unchanged; peer wire 2. 451 fixtures (2 new).
 
 - **A reply's `to` may name a counted entry** (SPEC 2.11 and 3.2; no format minor, it is not a file field):
   every copy of it the neuron links to, in link order, each once, with any other ids the `to` names. A nest
