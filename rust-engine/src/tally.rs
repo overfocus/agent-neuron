@@ -12,7 +12,7 @@
 // events always give the same tallies.
 
 use crate::json::{Obj, Value};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 /// A pending call's signal: when it was written, who sent it, and how many
 /// of its calls have not ended yet.
@@ -67,6 +67,8 @@ pub struct Tally {
     failed: Option<Failed>,
     neurons: BTreeMap<String, Counts>,
     links: BTreeMap<(String, String), Counts>,
+    /// The traces begun and not yet finished, for the `idle` line.
+    open: HashSet<String>,
 }
 
 impl Tally {
@@ -83,6 +85,7 @@ impl Tally {
             failed: None,
             neurons: BTreeMap::new(),
             links: BTreeMap::new(),
+            open: HashSet::new(),
         }
     }
 
@@ -129,6 +132,23 @@ impl Tally {
             });
         }
         self.take(ev, t);
+        // Idle (9.2): every trace begun has finished. A trace begins with its
+        // root signal (hops 0, 4.1), so an event written after a trace's
+        // `finished` (a late return, 5.5) does not open it again. Written
+        // once each time the run goes idle, after any window this event closed.
+        if let Some(trace) = ev.get("trace").and_then(Value::as_str) {
+            match ev.get("type").and_then(Value::as_str) {
+                Some("finished") => {
+                    if self.open.remove(trace) && self.open.is_empty() {
+                        out.push(Obj::new().str("type", "idle").int("t", t as i64).build());
+                    }
+                }
+                Some("signal") if ev.get("hops").and_then(Value::as_u64) == Some(0) => {
+                    self.open.insert(trace.to_string());
+                }
+                _ => {}
+            }
+        }
         out
     }
 
@@ -314,7 +334,16 @@ mod tests {
     use super::Tally;
     use crate::json::{parse, write, Value};
 
+    /// The tallies of a run of `events`, without its `idle` lines.
     fn run(every: u64, copies: &[(&str, &str)], events: &[&str]) -> Vec<String> {
+        run_all(every, copies, events)
+            .into_iter()
+            .filter(|l| !l.starts_with(r#"{"type":"idle""#))
+            .collect()
+    }
+
+    /// Every line of a run of `events`, `idle` lines too.
+    fn run_all(every: u64, copies: &[(&str, &str)], events: &[&str]) -> Vec<String> {
         let mut t = Tally::new(every, copies.iter().map(|(a, b)| (a.to_string(), b.to_string())));
         let mut out: Vec<Value> = Vec::new();
         for e in events {
@@ -322,6 +351,33 @@ mod tests {
         }
         out.extend(t.finish());
         out.iter().map(write).collect()
+    }
+
+    /// `idle` is written when the last open trace finishes, once each time,
+    /// after the window that finish closed; a late event of a finished trace
+    /// does not open it again.
+    #[test]
+    fn idle_is_written_when_every_trace_begun_has_finished() {
+        let out = run_all(
+            1000,
+            &[],
+            &[
+                r#"{"type":"signal","t":0,"id":"1","from":"s","to":["a"],"trace":"1","hops":0}"#,
+                r#"{"type":"signal","t":5,"id":"2","from":"s","to":["a"],"trace":"2","hops":0}"#,
+                r#"{"type":"quiet","t":10,"id":"3","from":"a","to":["s"],"trace":"1","replyTo":"1","hops":1}"#,
+                r#"{"type":"finished","t":10,"trace":"1","status":"done"}"#,
+                r#"{"type":"quiet","t":1200,"id":"4","from":"a","to":["s"],"trace":"2","replyTo":"2","hops":1}"#,
+                r#"{"type":"finished","t":1200,"trace":"2","status":"done"}"#,
+                r#"{"type":"drop","t":1300,"id":"5","from":"a","to":["s"],"trace":"2","hops":2,"neuron":"s","reason":"late"}"#,
+                r#"{"type":"signal","t":2500,"id":"6","from":"s","to":["a"],"trace":"6","hops":0}"#,
+                r#"{"type":"finished","t":2600,"trace":"6","status":"done"}"#,
+            ],
+        );
+        let idles: Vec<&String> = out.iter().filter(|l| l.contains(r#""type":"idle""#)).collect();
+        assert_eq!(idles, [r#"{"type":"idle","t":1200}"#, r#"{"type":"idle","t":2600}"#], "{out:#?}");
+        // The idle at 1200 follows the tallies of the window [0, 1000) it closed.
+        let at = out.iter().position(|l| l == r#"{"type":"idle","t":1200}"#).unwrap();
+        assert!(out[..at].iter().any(|l| l.contains(r#""t":1000"#)), "{out:#?}");
     }
 
     #[test]

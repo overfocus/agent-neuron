@@ -3,6 +3,12 @@
 One section per release (a tag `v0.N.P` on `main`, [decision 0029](docs/decisions/0029-release-identity.md)).
 What each release speaks is in [docs/VERSIONS.md](docs/VERSIONS.md).
 
+## Unreleased
+
+- **Idle in the tallies** (SPEC 9.2): `run --tally` writes `{"type":"idle","t"}` when a trace's `finished`
+  leaves no trace open, once each time the run goes idle. A live run's driver waits for it instead of counting
+  open traces itself.
+
 ## v0.16.0 (2026-12-17)
 
 Format minor 0.15 (`share`); peer wire 2. 449 fixtures (18 new under `spec/fixtures/share/`).
