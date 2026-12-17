@@ -22,6 +22,17 @@ struct Sent {
     open: usize,
 }
 
+/// An error or unknown just written, held for one event: when a `retry` note
+/// follows it (SPEC 6.1, 6.3: at once, at the same `t`), it was an attempt,
+/// not the call's outcome.
+struct Failed {
+    kind: String,
+    at: String,
+    signal: Option<String>,
+    t: u64,
+    why: Option<String>,
+}
+
 /// What one neuron (or a counted entry's copies) did in a window.
 #[derive(Default)]
 struct Counts {
@@ -35,10 +46,12 @@ struct Counts {
     signals: u64,
 }
 
-/// How long a call may stay open before its signal is forgotten: a call that
-/// never ends (an input held and then let go) must not hold memory in a live
-/// run that never ends. Its end, if it comes, is still counted, untimed.
-const FORGET_MS: u64 = 600_000;
+/// How long a call may stay open before its signal is forgotten, when its
+/// trace has not finished: a live run must not hold memory for calls that end
+/// with no event of their own (the inputs a threshold or a gather call held
+/// and did not answer). Its end, if it comes, is still counted, untimed. Most
+/// are let go sooner, when their trace's `finished` is written (6.2 rule 8).
+const FORGET_MS: u64 = 60_000;
 
 pub struct Tally {
     every: u64,
@@ -47,6 +60,11 @@ pub struct Tally {
     /// A copy's id to its entry's (SPEC 2.11), for the copies of a counted entry.
     entry: HashMap<String, String>,
     sent: HashMap<String, Sent>,
+    /// A trace's signals still in `sent`, to let go of at its `finished`.
+    traces: HashMap<String, Vec<String>>,
+    /// The `t` of the last time old signals were let go.
+    pruned: u64,
+    failed: Option<Failed>,
     neurons: BTreeMap<String, Counts>,
     links: BTreeMap<(String, String), Counts>,
 }
@@ -60,6 +78,9 @@ impl Tally {
             end: 0,
             entry: copies.into_iter().collect(),
             sent: HashMap::new(),
+            traces: HashMap::new(),
+            pruned: 0,
+            failed: None,
             neurons: BTreeMap::new(),
             links: BTreeMap::new(),
         }
@@ -75,14 +96,37 @@ impl Tally {
     /// closed (none, or those of the one window that had traffic).
     pub fn add(&mut self, ev: &Value) -> Vec<Value> {
         let t = ev.get("t").and_then(Value::as_u64).unwrap_or(0);
+        // The failure held from the event before: an attempt when this is its
+        // retry note, else the call's outcome, in the window it was written in.
+        if let Some(f) = self.failed.take() {
+            let s = |k: &str| ev.get(k).and_then(Value::as_str);
+            let retried = s("type") == Some("note")
+                && s("what") == Some("retry")
+                && s("neuron") == Some(f.at.as_str())
+                && f.signal.is_some()
+                && s("trigger") == f.signal.as_deref();
+            if retried {
+                *self.neuron(&f.at).events.entry(f.kind).or_default() += 1;
+            } else {
+                self.ended(&f.kind, &f.at, f.signal.as_deref(), f.t, f.why);
+            }
+        }
         let mut out = Vec::new();
         if self.end == 0 {
-            self.end = (t / self.every + 1) * self.every;
+            self.end = self.window_end(t);
         } else if t >= self.end {
             out = self.flush();
-            self.end = (t / self.every + 1) * self.every;
+            self.end = self.window_end(t);
+        }
+        if t >= self.pruned.saturating_add(FORGET_MS) {
+            self.pruned = t;
             let forget = t.saturating_sub(FORGET_MS);
             self.sent.retain(|_, s| s.t >= forget);
+            let sent = &self.sent;
+            self.traces.retain(|_, ids| {
+                ids.retain(|id| sent.contains_key(id));
+                !ids.is_empty()
+            });
         }
         self.take(ev, t);
         out
@@ -90,7 +134,14 @@ impl Tally {
 
     /// The tallies of the last window, when the run has ended.
     pub fn finish(&mut self) -> Vec<Value> {
+        if let Some(f) = self.failed.take() {
+            self.ended(&f.kind, &f.at, f.signal.as_deref(), f.t, f.why);
+        }
         self.flush()
+    }
+
+    fn window_end(&self, t: u64) -> u64 {
+        (t / self.every).saturating_add(1).saturating_mul(self.every)
     }
 
     fn take(&mut self, ev: &Value, t: u64) {
@@ -117,6 +168,8 @@ impl Tally {
                     self.link(&from, target).signals += 1;
                 }
                 if !to.is_empty() {
+                    let trace = s("trace").unwrap_or_default();
+                    self.traces.entry(trace).or_default().push(id.clone());
                     self.sent.insert(id, Sent { t, from, open: to.len() });
                 }
             }
@@ -129,8 +182,12 @@ impl Tally {
             }
             "error" | "unknown" | "drop" => {
                 let Some(at) = s("neuron") else { return };
-                let why = if kind == "drop" { s("reason") } else { s("code") };
-                self.ended(kind, &at, s("id").as_deref(), t, why);
+                if kind == "drop" {
+                    self.ended(kind, &at, s("id").as_deref(), t, s("reason"));
+                } else {
+                    let (kind, signal, why) = (kind.to_string(), s("id"), s("code"));
+                    self.failed = Some(Failed { kind, at, signal, t, why });
+                }
             }
             "note" => {
                 let (Some(at), Some(what)) = (s("neuron"), s("what")) else { return };
@@ -142,7 +199,15 @@ impl Tally {
                 let Some(place) = s("place") else { return };
                 *self.neuron(&place).events.entry("ground".into()).or_default() += 1;
             }
-            // `finished` and `fail` belong to a trace or the run, not to a neuron.
+            // A finished trace has nothing open (6.2 rule 8): its signals
+            // still held are let go. It belongs to no neuron, nor does `fail`.
+            "finished" => {
+                if let Some(ids) = s("trace").and_then(|tr| self.traces.remove(&tr)) {
+                    for id in ids {
+                        self.sent.remove(&id);
+                    }
+                }
+            }
             _ => {}
         }
     }
@@ -152,6 +217,8 @@ impl Tally {
             let s = self.sent.get_mut(id)?;
             let found = (t.saturating_sub(s.t), s.from.clone());
             s.open = s.open.saturating_sub(1);
+            // Its id stays in `traces` until the trace finishes or is let go:
+            // letting go of an id no longer held does nothing.
             if s.open == 0 {
                 self.sent.remove(id);
             }
@@ -340,5 +407,68 @@ mod tests {
             out,
             [r#"{"type":"tally","t":1000,"every":1000,"neuron":"a","ended":1,"events":{"answer":1}}"#]
         );
+    }
+
+    #[test]
+    fn a_failed_attempt_that_is_retried_is_not_the_calls_end() {
+        let out = run(
+            1000,
+            &[],
+            &[
+                r#"{"type":"signal","t":0,"id":"1","from":"s","to":["f"],"trace":"1","hops":0}"#,
+                r#"{"type":"error","t":115,"id":"1","from":"s","to":["f"],"trace":"1","hops":0,"neuron":"f","code":"exit"}"#,
+                r#"{"type":"note","t":115,"neuron":"f","what":"retry","trigger":"1","attempt":2,"wait":50}"#,
+                r#"{"type":"answer","t":284,"id":"2","from":"f","to":["s"],"trace":"1","replyTo":"1","hops":1}"#,
+            ],
+        );
+        assert_eq!(
+            out,
+            [
+                r#"{"type":"tally","t":1000,"every":1000,"neuron":"f","ended":1,"events":{"answer":1,"error":1,"note":1},"notes":{"retry":1},"ms":{"least":284,"median":284,"most":284}}"#,
+                r#"{"type":"tally","t":1000,"every":1000,"neuron":"s","events":{"signal":1}}"#,
+                r#"{"type":"tally","t":1000,"every":1000,"link":{"from":"s","to":"f"},"signals":1,"ended":1,"events":{"answer":1},"ms":{"least":284,"median":284,"most":284}}"#,
+            ]
+        );
+    }
+
+    #[test]
+    fn a_last_failure_with_no_retry_is_the_calls_end_in_its_own_window() {
+        let out = run(
+            100,
+            &[],
+            &[
+                r#"{"type":"signal","t":0,"id":"1","from":"s","to":["f"],"trace":"1","hops":0}"#,
+                r#"{"type":"unknown","t":40,"id":"1","from":"s","to":["f"],"trace":"1","hops":0,"neuron":"f","code":"timeout"}"#,
+                r#"{"type":"signal","t":250,"id":"2","from":"s","to":["f"],"trace":"2","hops":0}"#,
+            ],
+        );
+        assert_eq!(
+            out[0],
+            r#"{"type":"tally","t":100,"every":100,"neuron":"f","ended":1,"events":{"unknown":1},"errors":{"timeout":1},"ms":{"least":40,"median":40,"most":40}}"#
+        );
+    }
+
+    #[test]
+    fn a_finished_trace_lets_go_of_the_calls_that_ended_with_no_event() {
+        let mut t = Tally::new(1000, std::iter::empty());
+        for e in [
+            r#"{"type":"signal","t":0,"id":"1","from":"d-0","to":["w"],"trace":"7","hops":1}"#,
+            r#"{"type":"signal","t":1,"id":"2","from":"d-1","to":["w"],"trace":"7","hops":1}"#,
+            r#"{"type":"quiet","t":5,"id":"3","from":"w","to":["d-1"],"trace":"7","replyTo":"2","hops":2}"#,
+        ] {
+            t.add(&parse(e).unwrap());
+        }
+        assert_eq!(t.sent.len(), 1, "the return the gathered call did not answer is still open");
+        t.add(&parse(r#"{"type":"finished","t":5,"trace":"7","status":"done"}"#).unwrap());
+        assert!(t.sent.is_empty() && t.traces.is_empty());
+    }
+
+    #[test]
+    fn a_trace_that_never_finishes_is_let_go_of_after_a_minute() {
+        let mut t = Tally::new(1000, std::iter::empty());
+        t.add(&parse(r#"{"type":"signal","t":0,"id":"1","from":"a","to":["b"],"trace":"1","hops":0}"#).unwrap());
+        t.add(&parse(r#"{"type":"signal","t":70000,"id":"2","from":"a","to":["b"],"trace":"2","hops":0}"#).unwrap());
+        assert_eq!(t.sent.keys().collect::<Vec<_>>(), ["2"]);
+        assert_eq!(t.traces.keys().collect::<Vec<_>>(), ["2"]);
     }
 }

@@ -1428,19 +1428,24 @@ engine's form is `run --tally <path> [--tally-every <ms>]`, one JSON object per 
 as the stream is.
 
 - **Windows.** The run's clock (an event's `t`) is cut into windows of `every` milliseconds (1000 unless
-  said), `[k * every, (k + 1) * every)`. When a window has passed, the engine writes one `tally` for each
-  neuron and each link that had traffic in it, neurons first, each group in the order of its ids. A window
-  with no traffic writes nothing. The last window is written when the run ends.
+  said), `[k * every, (k + 1) * every)`. When the first event of a later window is written, the engine writes
+  one `tally` for each neuron and each link that had traffic in the window before, neurons first in the order
+  of their ids, then links in the order of `from` and then `to`. A window with no traffic writes nothing. The
+  last window is written when the run ends. A run that goes quiet holds its last window back until then.
 - **A tally** is `{"type": "tally", "t", "every"}` and `"neuron": <id>` or `"link": {"from", "to"}`, then,
   each left out when it would be zero or empty: `copies`, `signals` (a link: the signals it carried, one per
   target), `ended` (the calls that ended: an answer, a quiet, an error, an unknown or a drop), `events` (a count
-  by event type), `errors` (by `code`), `drops` (by `reason`), `notes` (by `what`) and `ms` (`least`,
+  by event type), `errors` (by `code`, of an `error` or an `unknown`), `drops` (by `reason`), `notes` (by `what`) and `ms` (`least`,
   `median`, `most`: the times of the calls that ended, each from its signal's `t` to its end's; the median of
   an even count is the lower middle one). `t` is the window's end.
 - **Whose event.** A `signal` is its sender's, and its link's for each target; an answer or a quiet is its
   sender's; an `error`, an `unknown`, a `drop` or a `note` is the neuron it names, and a `ground` is its place.
   A call's end is also its link's (from the signal's sender to the neuron), when its signal is known.
-  `finished` and `fail` are in no tally.
+  A threshold or gathered call's end is that of the input it names (its `replyTo`); the other inputs it held
+  end with no event of their own and are in no `ended`. An `error` or `unknown` that a `retry` note follows
+  (6.1) is an attempt, not the call's end: it is in `events`, not in `ended`, `errors` or `ms`, and the
+  call's time runs from its signal to the end of its last attempt. A `note` that names no neuron, `finished`
+  and `fail` are in no tally.
 - **A counted entry** (2.11) is tallied as one neuron, its id the entry's, with `copies`: how many of its
   copies had traffic. A link to or from its copies is one link to or from the entry. So the tallies of a
   run are as many as its entries and links as written, whatever its size.

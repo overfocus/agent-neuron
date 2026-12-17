@@ -2121,3 +2121,33 @@ fn tally_every_without_tally_is_a_usage_error() {
     assert!(!out.status.success());
     assert!(has(&stderr(&out), "usage:"), "{}", stderr(&out));
 }
+
+#[test]
+fn tally_refuses_what_would_lose_events_or_overflow() {
+    let temp = Temp::new("tally-refuses");
+    let net = temp.write(
+        "network.json",
+        r#"{"version": 0, "name": "t", "neurons": [{"id": "src", "source": true}], "links": []}
+"#,
+    );
+    let inputs = inputs_file(&temp, &[("0", "src", "{}")]);
+    // One path for both would leave the stream holding tallies.
+    let out = run_cli(&temp, &net, &inputs, &["--stream", "both.jsonl", "--tally", "both.jsonl"]);
+    assert!(!out.status.success());
+    assert!(has(&stderr(&out), "the same path"), "{}", stderr(&out));
+    // A window of more than a day is a usage error, not a wrapped number.
+    let out = run_cli(&temp, &net, &inputs, &["--tally", "t.jsonl", "--tally-every", "86400001"]);
+    assert!(!out.status.success());
+    assert!(has(&stderr(&out), "usage:"), "{}", stderr(&out));
+    // A live run whose stream has no reader is refused, tallies or not: its
+    // events would be kept nowhere.
+    let fifo = temp.path("nobody.fifo");
+    assert!(Command::new("mkfifo").arg(&fifo).status().expect("mkfifo").success());
+    let out = run_cli(&temp, &net, Path::new("-"), &["--stream", "nobody.fifo", "--tally", "t.jsonl"]);
+    assert!(!out.status.success(), "stderr: {}", stderr(&out));
+    assert!(
+        has(&stderr(&out), "needs --stream, and the stream did not open"),
+        "{}",
+        stderr(&out)
+    );
+}

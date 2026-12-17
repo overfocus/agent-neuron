@@ -177,15 +177,20 @@ fn run(args: &[String]) {
         },
     };
     // Tallies (SPEC 9.2): one line a neuron and a link a window, for watching
-    // a big run; a window is a second unless said.
+    // a big run; a window is a second unless said, and a day at most.
     let tally_every = match get("tally-every") {
         None => 1000,
         Some(_) if get("tally").is_none() => usage(),
         Some(v) => match v.parse::<u64>() {
-            Ok(n) if n >= 1 => n,
+            Ok(n) if (1..=86_400_000).contains(&n) => n,
             _ => usage(),
         },
     };
+    // Two writers of one file would each cut it to nothing and overwrite the other.
+    if get("tally").is_some() && get("tally") == get("stream") {
+        eprintln!("--tally and --stream name the same path: the tallies are a stream of their own");
+        std::process::exit(1);
+    }
     // Every usage error is found above: `usage` exits at once, so nothing may
     // have started yet that a run would have to clean up.
     let trace_out = get("trace");
@@ -259,7 +264,7 @@ fn run(args: &[String]) {
     // them (an observer, 9.2), and written to a stream of their own; they fail
     // open as the stream does. A counted entry's copies are tallied as it.
     let tallies: Option<(trace::Stream, std::sync::Arc<std::sync::Mutex<tally::Tally>>)> =
-        get("tally").and_then(|path| match trace::Stream::open(&path) {
+        get("tally").and_then(|path| match trace::Stream::open_as(&path, "the tally stream") {
             Ok(s) => {
                 let t = match net::load(&file, false) {
                     Ok(n) => tally::Tally::for_network(tally_every, &n),
@@ -273,7 +278,10 @@ fn run(args: &[String]) {
             }
         });
     let mut sink: Option<run::StreamSink> = None;
-    if stream.is_some() || tallies.is_some() {
+    // A live run's events are kept nowhere but the stream: with it off there
+    // is no sink, so run_with_stream refuses the run (and the mounts are still
+    // taken down below); the tallies alone do not keep the events.
+    if stream.is_some() || (tallies.is_some() && !live) {
         let (s, keep, keep_lines) = (stream.clone(), written.clone(), trace_out.is_some() && stream.is_some());
         let tallying = tallies.clone();
         sink = Some(Box::new(move |ev: json::Value| {

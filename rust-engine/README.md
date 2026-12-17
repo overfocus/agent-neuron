@@ -98,14 +98,19 @@ of my own, written into a scratch directory outside the repository.
   the events, each line whole. The run's own output still waits for a reader
   that stopped, and the stream fills the pipe they share: one that never
   resumes keeps the run from exiting and, on stdout, from writing its trace.
-- Tallies (`--tally <path>`, `--tally-every <ms>`, SPEC 9.2, decision 0031 step 4): for watching a big run,
-  one line a window (a second unless said) for each neuron and link that had traffic: counts by event
-  type, error code and drop reason, and the least, median and most call time. A counted entry's copies are
-  one line, with how many had traffic, so 1,233 drones are one neuron `d` and the links `world`-`d` and
-  `d`-`world`. Worked out from the events after they are written (`src/tally.rs`), to a file or a pipe
-  as the stream is; it fails open the same way and is never in the trace or the stream.
   A write that fails (a full disk) ends the stream, not the run, with one
   message on stderr and the reason; a reader that closes its end gets none.
+- Tallies (`--tally <path>`, `--tally-every <ms>`, SPEC 9.2, decision 0031 step 4): for watching a big run,
+  one line a window (a second unless said, a day at most) for each neuron and link that had traffic: counts
+  by event type, error code, drop reason and note, and the least, median and most call time. A counted
+  entry's copies are one line, with how many had traffic, so 1,233 drones are one neuron `d` and the links
+  `world`-`d` and `d`-`world`. Worked out from the events after they are written (`src/tally.rs`), to a
+  file or a pipe of its own, never the trace or the stream (one path for both is refused). It fails open as
+  the stream does, and its messages call it "the tally stream". A window is written when the first event
+  of a later one is, or when the run ends: a live run that goes quiet holds its last window back, and a
+  signal (Ctrl-C) ends the run without it. A call that ends with no event of its own (an input a threshold
+  or gather call held) is let go of when its trace finishes, or after a minute. A live run still needs
+  its `--stream` open: the tallies alone keep none of its events.
 - `neuron-engine check <file>` (SPEC 2.7): the closed schema's errors
   (duplicate ids, a link naming an unknown id with the nearest-id suggestion,
   a duplicated link, a link into a source, the composed-file rules —
