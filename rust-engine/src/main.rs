@@ -14,12 +14,12 @@ use rust_engine::mounts;
 use rust_engine::run::{self, RunOpts};
 use rust_engine::runner;
 use rust_engine::trace;
-use rust_engine::{check, host, json, peers};
+use rust_engine::{check, host, json, net, peers, tally};
 use std::path::{Path, PathBuf};
 
 fn usage() -> ! {
     eprintln!("usage: neuron-engine conform <dir> [--only <text>]");
-    eprintln!("       neuron-engine run <file> --inputs <jsonl | -> [--trace <out.json>] [--stream <path>] [--ping <ms>] [--grants <json>] [--peers <json>] [--confine <json>] [--at-once <n>] [--result <path | ->] [--mount <uri>]... [--mount-root <dir>] [--mcpfs <path>]");
+    eprintln!("       neuron-engine run <file> --inputs <jsonl | -> [--trace <out.json>] [--stream <path>] [--tally <path>] [--tally-every <ms>] [--ping <ms>] [--grants <json>] [--peers <json>] [--confine <json>] [--at-once <n>] [--result <path | ->] [--mount <uri>]... [--mount-root <dir>] [--mcpfs <path>]");
     eprintln!("       neuron-engine check <file>");
     eprintln!("       neuron-engine mcp [--listen <host:port>]");
     eprintln!("       neuron-engine peer --listen <host:port> --token <hex> [--name <name>]");
@@ -146,6 +146,8 @@ fn run(args: &[String]) {
             "inputs"
                 | "trace"
                 | "stream"
+                | "tally"
+                | "tally-every"
                 | "ping"
                 | "grants"
                 | "peers"
@@ -171,6 +173,16 @@ fn run(args: &[String]) {
         None => None,
         Some(v) => match v.parse::<u64>() {
             Ok(n) if n >= 1 => Some(n),
+            _ => usage(),
+        },
+    };
+    // Tallies (SPEC 9.2): one line a neuron and a link a window, for watching
+    // a big run; a window is a second unless said.
+    let tally_every = match get("tally-every") {
+        None => 1000,
+        Some(_) if get("tally").is_none() => usage(),
+        Some(v) => match v.parse::<u64>() {
+            Ok(n) if n >= 1 => n,
             _ => usage(),
         },
     };
@@ -232,31 +244,57 @@ fn run(args: &[String]) {
     // The stream is in place before the engine starts, so the first event is
     // offered too (9.1: the stream is the trace, event for event).
     let written: std::sync::Arc<std::sync::Mutex<Vec<String>>> = std::sync::Arc::default();
-    let mut sink: Option<run::StreamSink> = None;
     let mut stream: Option<trace::Stream> = None;
     if let Some(path) = &stream_path {
         match trace::Stream::open(path) {
-            Ok(s) => {
-                stream = Some(s.clone());
-                let keep = written.clone();
-                let keep_lines = trace_out.is_some();
-                sink = Some(Box::new(move |ev: json::Value| {
-                    // Kept only for the trace's self-check; a run with no
-                    // trace keeps none (a live run would grow without end).
-                    if keep_lines {
-                        if let Ok(mut w) = keep.lock() {
-                            w.push(json::write(&ev));
-                        }
-                    }
-                    s.emit(&ev);
-                }));
-            }
+            Ok(s) => stream = Some(s),
             Err(why) => {
                 // Fail-open (9.1): a missing reader is off, with one message
                 // on stderr; the run never waits on the stream.
                 host::say(&why);
             }
         }
+    }
+    // The tallies are worked out from the same events, after the engine wrote
+    // them (an observer, 9.2), and written to a stream of their own; they fail
+    // open as the stream does. A counted entry's copies are tallied as it.
+    let tallies: Option<(trace::Stream, std::sync::Arc<std::sync::Mutex<tally::Tally>>)> =
+        get("tally").and_then(|path| match trace::Stream::open(&path) {
+            Ok(s) => {
+                let t = match net::load(&file, false) {
+                    Ok(n) => tally::Tally::for_network(tally_every, &n),
+                    Err(_) => tally::Tally::new(tally_every, []),
+                };
+                Some((s, std::sync::Arc::new(std::sync::Mutex::new(t))))
+            }
+            Err(why) => {
+                host::say(&why);
+                None
+            }
+        });
+    let mut sink: Option<run::StreamSink> = None;
+    if stream.is_some() || tallies.is_some() {
+        let (s, keep, keep_lines) = (stream.clone(), written.clone(), trace_out.is_some() && stream.is_some());
+        let tallying = tallies.clone();
+        sink = Some(Box::new(move |ev: json::Value| {
+            // Kept only for the trace's self-check; a run with no
+            // trace keeps none (a live run would grow without end).
+            if keep_lines {
+                if let Ok(mut w) = keep.lock() {
+                    w.push(json::write(&ev));
+                }
+            }
+            if let Some(s) = &s {
+                s.emit(&ev);
+            }
+            if let Some((out, t)) = &tallying {
+                if let Ok(mut t) = t.lock() {
+                    for line in t.add(&ev) {
+                        out.emit(&line);
+                    }
+                }
+            }
+        }));
     }
     let mut opts = RunOpts {
         result: false,
@@ -286,8 +324,16 @@ fn run(args: &[String]) {
     // the mounts end with the run. (A signal has a teardown of its own, which
     // ends the stream where it is.)
     let unsaid = stream.as_ref().and_then(|s| s.finish());
+    let untallied = tallies.and_then(|(out, t)| {
+        if let Ok(mut t) = t.lock() {
+            for line in t.finish() {
+                out.emit(&line);
+            }
+        }
+        out.finish()
+    });
     teardown_mounts(std::mem::take(&mut mounts.0));
-    if let Some(line) = unsaid {
+    for line in [unsaid, untallied].into_iter().flatten() {
         host::say(&line);
     }
     if code != 0 {

@@ -135,6 +135,11 @@ as is. Cap: a payload whose text (or JSON text) is longer than 2000 characters
 is cut to its first 2000 and marked `"truncated": true` (JSON then has `preview`
 instead of `data`). The committed traces have none that long.
 
+Tallies (docs/SPEC.md 9.2, `run --tally <path>`) are **not** events of the trace: they are written to a
+stream of their own, never to the trace or to `--stream`, and a reader of a trace never meets one. A
+`tally` is `{"type": "tally", "t", "every"}` with `neuron` or `link` (`{"from", "to"}`) and the counts SPEC 9.2
+lists; it summarises a window of the events above for whoever watches a run too big to read event by event.
+
 ### summary
 
 The demo's own numbers, in the committed recordings; a trace the engine writes has an empty one.
