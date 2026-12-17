@@ -608,12 +608,13 @@ closes and nothing is left. Anything that can write a line is a producer.
   is forgotten the same way. Every scan for open work starts at the first record that may still be
   open (`low`), not at the first record. The conformance runner checks it: a fixture fails if the
   engine still holds anything of its traces when the run is over.
-- **What a long run still costs.** The work records themselves stay, emptied: each is named by its
-  place in a list, and a late wake-up may still name one. Measured on one machine (Apple M3; 20,000
-  injections of a 1 KB payload through one `serve` neuron, not a benchmark): memory grows about
-  0.33 KB per injection whatever the payload's size (it was 2.6 KB, payload included), 10.6 MiB at
-  the end against 59 MiB, and the time per injection stays at 0.05 ms where it had risen to 0.09.
-  At one injection a second that is about 29 MiB a day: weeks, not for ever.
+- **What a long run still costs.** The work records of forgotten traces go too, as on the page host
+  (the `Works` list's front, done and its traces forgotten, read as done and emptied once let go; a
+  write to one is counted in `page_stats`'s `ghostWrites`, and the tests require none). Until then a
+  record is named by its place in the list, and a late wake-up may still name one. One level 0 process
+  record (`l0s`) per call still stays. Before records were let go (Apple M3; 20,000 injections of a
+  1 KB payload through one `serve` neuron, not a benchmark) memory grew about 0.33 KB per injection;
+  `tests/live.rs` now injects 400 calls and requires fewer than 40 records held at the end.
 - Covered by `tests/live.rs`: an answer while standard input is still open and the run waiting
   quietly after it, a `serve` neuron keeping its state across injections, each refusal with the run
   going on, a live key replacing running work, and the flags.

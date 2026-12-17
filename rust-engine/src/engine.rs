@@ -251,11 +251,12 @@ impl Work {
 
 /// The work records, named by their place in the list (a late wake-up, a held
 /// list or another record may name one long after it is done). On the page
-/// host (decision 0033), which runs until the page closes, the front of the
+/// host (decision 0033), which runs until the page closes, and in a live run,
+/// which runs until its producer is done, the front of the
 /// list is let go once it is done and its traces forgotten (`drop_front`):
 /// a dropped record reads as what it was by then, done and emptied, and a
 /// write to one changes nothing (`ghost_writes` counts them; tests assert
-/// none). Elsewhere every record stays, as decision 0020 describes.
+/// none). A run whose inputs are all known keeps every record.
 struct Works {
     base: usize,
     list: std::collections::VecDeque<Work>,
@@ -1163,8 +1164,8 @@ impl Engine {
         Ok(())
     }
 
-    /// What the page host holds now, to show it stays bounded however long the
-    /// page runs: the work records made and still held, the writes to a
+    /// What the page host, or a live run, holds now, to show it stays bounded
+    /// however long it runs: the work records made and still held, the writes to a
     /// let-go record (none, or the dropping is wrong), and what decision 0020
     /// keeps for open traces.
     pub fn page_stats(&self) -> Value {
@@ -2905,10 +2906,12 @@ impl Engine {
         self.drop_done_works();
     }
 
-    /// The page host (decision 0033) never ends, so the records of forgotten
+    /// The page host (decision 0033) and a live run (decision 0020) do not end
+    /// while their producer may still inject, so the records of forgotten
     /// traces go: the front of the list that is done and whose trace is gone.
+    /// A run whose inputs are all known keeps every record until it ends.
     fn drop_done_works(&mut self) {
-        if self.programs.is_some() {
+        if self.programs.is_some() || self.live_inputs {
             let traces = &self.trace_works;
             self.works.drop_front(self.low, |w| traces.contains_key(&w.trace));
         }

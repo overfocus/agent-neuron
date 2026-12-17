@@ -3,6 +3,12 @@
 One section per release (a tag `v0.N.P` on `main`, [decision 0029](docs/decisions/0029-release-identity.md)).
 What each release speaks is in [docs/VERSIONS.md](docs/VERSIONS.md).
 
+## Unreleased
+
+- **A live run lets go of finished work** (decision 0020, as the page host of decision 0033 does): the work
+  records of forgotten traces go while the producer may still inject, so a long `run --inputs -` no longer
+  grows by a record per call. A run whose inputs are all known keeps every record until it ends.
+
 ## v0.17.0 (2026-12-17)
 
 Format minor 0.15, unchanged; peer wire 2. 451 fixtures (2 new).
