@@ -211,11 +211,129 @@ struct Work {
 }
 
 impl Work {
+    /// What a let-go record reads as: done, its trace forgotten, emptied.
+    fn ghost() -> Work {
+        Work {
+            node: usize::MAX,
+            sig: u64::MAX,
+            trace: u64::MAX,
+            kind: WKind::Run,
+            st: WSt::Running,
+            done: true,
+            cut: false,
+            inputs: Vec::new(),
+            re: 0,
+            l0: None,
+            entry: None,
+            stale_marked: false,
+            reported: true,
+            pool: None,
+            reserved: false,
+            committed: true,
+            reserve_at: 0,
+            queued_at: 0,
+            inner_root: None,
+            fail_inner: false,
+            exit_replied: true,
+            effect_started: false,
+            attempt: 1,
+            http: None,
+            desk: None,
+        }
+    }
     fn running(&self) -> bool {
         self.st == WSt::Running && !self.done
     }
     fn open(&self) -> bool {
         !self.done
+    }
+}
+
+/// The work records, named by their place in the list (a late wake-up, a held
+/// list or another record may name one long after it is done). On the page
+/// host (decision 0033), which runs until the page closes, the front of the
+/// list is let go once it is done and its traces forgotten (`drop_front`):
+/// a dropped record reads as what it was by then, done and emptied, and a
+/// write to one changes nothing (`ghost_writes` counts them; tests assert
+/// none). Elsewhere every record stays, as decision 0020 describes.
+struct Works {
+    base: usize,
+    list: std::collections::VecDeque<Work>,
+    ghost: Work,
+    ghost_writes: u64,
+}
+
+impl Works {
+    fn new() -> Works {
+        Works {
+            base: 0,
+            list: std::collections::VecDeque::new(),
+            ghost: Work::ghost(),
+            ghost_writes: 0,
+        }
+    }
+    /// Every record ever made, dropped ones included: the next record's place.
+    fn len(&self) -> usize {
+        self.base + self.list.len()
+    }
+    fn push(&mut self, w: Work) {
+        self.list.push_back(w);
+    }
+    fn get(&self, ix: usize) -> Option<&Work> {
+        if ix < self.base {
+            Some(&self.ghost)
+        } else {
+            self.list.get(ix - self.base)
+        }
+    }
+    /// The records from `from` on, with their places.
+    fn from(&self, from: usize) -> impl Iterator<Item = &Work> {
+        self.list.iter().skip(from.saturating_sub(self.base))
+    }
+    fn iter(&self) -> impl Iterator<Item = &Work> {
+        std::iter::repeat_n(&self.ghost, self.base).chain(self.list.iter())
+    }
+    /// Let the front go up to `upto`, while `keep` says nothing still needs it.
+    fn drop_front(&mut self, upto: usize, keep: impl Fn(&Work) -> bool) {
+        while self.base < upto {
+            match self.list.front() {
+                Some(w) if w.done && !keep(w) => {
+                    self.list.pop_front();
+                    self.base += 1;
+                }
+                _ => break,
+            }
+        }
+        if self.list.capacity() > 64 && self.list.len() * 4 < self.list.capacity() {
+            self.list.shrink_to(self.list.len() * 2);
+        }
+    }
+    /// Records held now, not yet let go.
+    fn held(&self) -> usize {
+        self.list.len()
+    }
+}
+
+impl std::ops::Index<usize> for Works {
+    type Output = Work;
+    fn index(&self, ix: usize) -> &Work {
+        if ix < self.base {
+            &self.ghost
+        } else {
+            &self.list[ix - self.base]
+        }
+    }
+}
+
+impl std::ops::IndexMut<usize> for Works {
+    fn index_mut(&mut self, ix: usize) -> &mut Work {
+        if ix < self.base {
+            self.ghost_writes += 1;
+            self.ghost = Work::ghost();
+            &mut self.ghost
+        } else {
+            &mut self.list[ix - self.base]
+        }
     }
 }
 
@@ -697,6 +815,22 @@ fn printed(payload: &PVal) -> String {
 /// Where a live run's answers go, one at a time, as they happen.
 pub type AnswerSink = Box<dyn FnMut(&str) + Send>;
 
+/// The programs of the page host (decision 0033): the scripted host of the
+/// conformance fixtures with its script asked for, one call at a time, instead
+/// of written down in advance. The engine is the same one: its clock is the
+/// heap's, its order 6.2's, and a program's answer is a script entry made when
+/// the call starts. `prog` is the neuron's path (its id at the top, `inner/id`
+/// inside a composed neuron; a copy of a counted entry is `a-3`).
+pub trait Programs: Send {
+    /// A `serve` program's start number `gen` (from 1): a start entry of
+    /// CONFORMANCE 5.1 (`{}`: ready at once, one call at a time).
+    fn start(&mut self, prog: &str, gen: usize) -> Value;
+    /// A call of a `run` or `serve` program: its input (the stdin value or the
+    /// signal's payload), and the time of the call in ms of the run. A call
+    /// entry of CONFORMANCE 5.1 without `when`: `{"after": ms, "reply": ...}`.
+    fn call(&mut self, prog: &str, input: &Value, t: i64) -> Value;
+}
+
 pub struct Engine {
     inputs: Vec<Input>,
     pending_obs: Vec<ObsInject>,
@@ -720,7 +854,7 @@ pub struct Engine {
     next_id: u64,
     events: Vec<Value>,
     sigs: HashMap<u64, SigRec>,
-    works: Vec<Work>,
+    works: Works,
     groups: BTreeMap<(usize, u64), Vec<usize>>, // (node, trace) -> held works, arrival order
     /// Gather (SPEC 5.5): the open gathers, by emission (the answer whose
     /// forwards they wait on).
@@ -859,6 +993,9 @@ pub struct Engine {
     inner_effects: bool,
     /// The node a hosted file's callers enter through (`plant_hosted`).
     caller: Option<usize>,
+    /// The page host's programs (decision 0033): `Some` makes the scripted
+    /// host ask them for each call and each start instead of its script.
+    programs: Option<Box<dyn Programs>>,
 }
 
 impl Engine {
@@ -894,7 +1031,7 @@ impl Engine {
             next_id: 1,
             events: Vec::new(),
             sigs: HashMap::new(),
-            works: Vec::new(),
+            works: Works::new(),
             groups: BTreeMap::new(),
             gathers: HashMap::new(),
             gather_of: HashMap::new(),
@@ -944,7 +1081,102 @@ impl Engine {
             fanning: Vec::new(),
             inner_effects: false,
             caller: None,
+            programs: None,
         }
+    }
+
+    /// The page host (decision 0033): the scripted host of the fixtures, its
+    /// programs asked as each call starts, run a step at a time by its caller
+    /// (`advance`) and fed injections as they come (`page_inject`). Like a
+    /// live run it is never over and keeps no events: each goes to the stream.
+    /// Plant, then `start_serves_err`, then advance.
+    pub fn paged(programs: Box<dyn Programs>, ping_every: u64) -> Engine {
+        let mut eng = Engine::new(Vec::new(), HashMap::new(), HashMap::new(), ping_every, Vec::new());
+        eng.programs = Some(programs);
+        eng.live_inputs = true;
+        eng.answer_sink = Some(Box::new(|_: &str| {}));
+        eng
+    }
+
+    /// The page host's next wake-up, in ms of the run, if any.
+    pub fn page_next(&self) -> Option<u64> {
+        self.next_wake().map(|t| t.saturating_sub(self.t_zero))
+    }
+
+    /// Nothing is open on the page host: every call is done and nothing is
+    /// held (6.2 rule 6 without its injections, which a page may always make).
+    pub fn page_settled(&self) -> bool {
+        self.obs_pending == 0
+            && self.works.from(self.low).all(|w| w.done)
+            && self.groups.values().all(|list| list.is_empty())
+            && !self.serves.values().any(|s| !s.graces.is_empty())
+    }
+
+    /// The page host's time: ms since the run's time zero.
+    pub fn page_now(&self) -> u64 {
+        self.now.saturating_sub(self.t_zero)
+    }
+
+    /// Run the page host up to `t` ms of the run: every wake-up due before
+    /// `t` fires, in 6.2's order, and the clock then stands at `t`. A wake-up
+    /// due at `t` itself waits for the next advance, so an injection made now
+    /// goes before it, as an injection does at a tie (CONFORMANCE 4.1).
+    pub fn advance(&mut self, t: u64) {
+        let to = self.t_zero.saturating_add(t);
+        while self.harness.is_none() {
+            self.tidy();
+            match self.next_wake() {
+                Some(at) if at < to => {
+                    self.now = at;
+                    let Some(w) = self.pop() else { break };
+                    self.fire(w);
+                    self.wake_composed_calls();
+                    self.place_drain();
+                    self.gather_drain();
+                }
+                _ => break,
+            }
+        }
+        self.now = self.now.max(to);
+    }
+
+    /// An injection into the page host now (SPEC 4.1): `{source, payload,
+    /// replaces?, budget?}`, as a live producer writes one. One the engine
+    /// refuses is refused to the caller, and the run goes on.
+    pub fn page_inject(&mut self, v: Value) -> Result<(), String> {
+        let inp = crate::run::live_input_of(v)?;
+        let Some(src) = self.find_source(&inp.source) else {
+            return Err(format!("it names '{}', which is not a source of this network", inp.source));
+        };
+        if inp.replaces.as_ref().is_some_and(|k| k.len() > 256) {
+            return Err("its replaces key is longer than 256 bytes".into());
+        }
+        if let Some(units) = &inp.budget {
+            self.injection_budget_ok(units)?;
+        }
+        self.inject(src, inp);
+        self.place_drain();
+        self.gather_drain();
+        // The page keeps no list of what it injected: a run that never ends
+        // would grow it forever (its traces are on the stream).
+        self.injected_roots.clear();
+        Ok(())
+    }
+
+    /// What the page host holds now, to show it stays bounded however long the
+    /// page runs: the work records made and still held, the writes to a
+    /// let-go record (none, or the dropping is wrong), and what decision 0020
+    /// keeps for open traces.
+    pub fn page_stats(&self) -> Value {
+        crate::json::Obj::new()
+            .int("works", self.works.len() as i64)
+            .int("held", self.works.held() as i64)
+            .int("ghostWrites", self.works.ghost_writes as i64)
+            .int("signals", self.sigs.len() as i64)
+            .int("traces", self.traces.len() as i64)
+            .int("traceWorks", self.trace_works.len() as i64)
+            .int("pending", self.forget_later.len() as i64)
+            .build()
     }
 
     /// The real host: `run`'s engine. The clock is real time; the inputs are
@@ -1243,6 +1475,29 @@ impl Engine {
         if let Some(why) = bad {
             self.refused = Some(why);
             return Ok(());
+        }
+        if self.programs.is_some() {
+            // The page host asks programs; a person, a composed file and a
+            // shared process are not programs it can ask (decision 0033).
+            let not = self.nodes.iter().find_map(|n| match &n.kind {
+                Kind::Human => Some(format!(
+                    "the network has a human neuron ('{}'), which the page host does not run",
+                    n.display
+                )),
+                Kind::Network(_) => Some(format!(
+                    "the network has a composed neuron ('{}'), which the page host does not run",
+                    n.display
+                )),
+                _ if n.share.is_some() => Some(format!(
+                    "the neuron '{}' shares a process, which the page host does not run",
+                    n.display
+                )),
+                _ => None,
+            });
+            if let Some(why) = not {
+                self.refused = Some(why);
+                return Ok(());
+            }
         }
         if self.is_real() && self.nodes.iter().any(|n| matches!(n.kind, Kind::Human)) {
             if !self.wants_desk {
@@ -1842,7 +2097,7 @@ impl Engine {
         !self.live_inputs
             && self.injections == 0
             && self.obs_pending == 0
-            && self.works[self.low..].iter().all(|w| w.done)
+            && self.works.from(self.low).all(|w| w.done)
             && self.groups.values().all(|list| list.is_empty())
             && !self.serves.values().any(|s| !s.graces.is_empty())
     }
@@ -2636,6 +2891,7 @@ impl Engine {
             self.low += 1;
         }
         if self.forget_later.is_empty() {
+            self.drop_done_works();
             return;
         }
         let waiting = std::mem::take(&mut self.forget_later);
@@ -2645,6 +2901,16 @@ impl Engine {
             } else {
                 self.forget_later.push(trace);
             }
+        }
+        self.drop_done_works();
+    }
+
+    /// The page host (decision 0033) never ends, so the records of forgotten
+    /// traces go: the front of the list that is done and whose trace is gone.
+    fn drop_done_works(&mut self) {
+        if self.programs.is_some() {
+            let traces = &self.trace_works;
+            self.works.drop_front(self.low, |w| traces.contains_key(&w.trace));
         }
     }
 
@@ -3025,7 +3291,7 @@ impl Engine {
         if !self.inner_effects {
             return held;
         }
-        for w in &self.works[self.low..] {
+        for w in self.works.from(self.low) {
             if w.done || w.cut || w.st != WSt::Running || !self.nodes[w.node].effect || self.nodes[w.node].inst == 0 {
                 continue;
             }
@@ -5171,8 +5437,11 @@ impl Engine {
             s.ping_open = None;
             (s.timeout, s.procs)
         };
+        let prog = self.nodes[node].prog.clone();
         let spec = if self.is_real() {
             Value::Obj(Vec::new())
+        } else if let Some(programs) = self.programs.as_mut() {
+            programs.start(&prog, gen)
         } else {
             self.script
                 .get(&self.nodes[node].prog)
@@ -5789,7 +6058,7 @@ impl Engine {
             return;
         }
         let starting = self.is_real() && !self.reporting;
-        let other_open = self.works[self.low..].iter().any(|w| w.open())
+        let other_open = self.works.from(self.low).any(|w| w.open())
             || self.groups.values().any(|l| !l.is_empty())
             || self.injections > 0
             || self.obs_pending > 0
@@ -6215,7 +6484,7 @@ impl Engine {
     /// A plant-time refusal (a file this route cannot host), for a caller
     /// that drives many calls against one engine: the refusal is about the
     /// instance, so it repeats for every call.
-    pub(crate) fn refusal(&self) -> Option<&str> {
+    pub fn refusal(&self) -> Option<&str> {
         self.refused.as_deref()
     }
 
@@ -6557,6 +6826,23 @@ impl Engine {
     /// (CONFORMANCE 5.1); a call no entry matches is a harness failure.
     fn match_call_entry(&mut self, prog: &str, work: usize, person: bool) -> CallEntry {
         let value = self.input_value_of(work);
+        if self.programs.is_some() {
+            // The page host (decision 0033): the program says now what the
+            // script would have said. For a serve, the neuron called (a copy
+            // of a counted entry is its own), not the process's first entry.
+            let who = self.nodes[self.works[work].node].prog.clone();
+            let t = self.now_t();
+            let v = self.programs.as_mut().expect("checked").call(&who, &value, t);
+            match crate::fixture::call_entry_of(&v) {
+                Ok(entry) => return entry,
+                Err(why) => self.harness_failure(format!(
+                    "the program of '{}' answered a call with {}: {}",
+                    who,
+                    crate::json::write(&v),
+                    why
+                )),
+            }
+        }
         // What the call's signal line says of a shared process (CONFORMANCE 5.1).
         let node = &self.nodes[self.works[work].node];
         let who = node.share.as_ref().map(|_| node.display.clone());

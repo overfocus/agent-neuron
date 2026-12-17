@@ -21,6 +21,7 @@ use crate::{check, engine::Engine, runner};
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
+#[cfg(unix)]
 use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -203,7 +204,10 @@ fn temp_dir() -> Option<PathBuf> {
         let temp = std::env::temp_dir().join(format!("agent-neuron-mcp-{}-{token}", std::process::id()));
         // Atomic creation with no inherited or pre-existing directory: an
         // existing path (including a symlink) is never a trace destination.
-        match std::fs::DirBuilder::new().mode(0o700).create(&temp) {
+        let mut builder = std::fs::DirBuilder::new();
+        #[cfg(unix)]
+        builder.mode(0o700);
+        match builder.create(&temp) {
             Ok(()) => return Some(temp),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
             Err(e) => {

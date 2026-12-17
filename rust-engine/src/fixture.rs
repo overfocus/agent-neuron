@@ -320,6 +320,24 @@ fn prog(pv: &Value, path: &str, errs: &mut Vec<String>) -> Prog {
     p
 }
 
+/// One call entry of CONFORMANCE 5.1 on its own: what the page host's
+/// programs answer (decision 0033). `when`, `as` and `args` are refused: the
+/// program was asked about this call, so there is nothing to match.
+pub fn call_entry_of(v: &Value) -> Result<CallEntry, String> {
+    let mut errs = Vec::new();
+    for k in ["when", "as", "args"] {
+        if v.has(k) {
+            errs.push(format!("'{}' is for a script, and a program answers one call", k));
+        }
+    }
+    let entry = call_entry(v, "page", 0, &mut errs);
+    if errs.is_empty() {
+        Ok(entry)
+    } else {
+        Err(errs.join("; "))
+    }
+}
+
 fn call_entry(cv: &Value, path: &str, i: usize, errs: &mut Vec<String>) -> CallEntry {
     if !cv.is_obj() {
         errs.push(format!("script['{}'].calls[{}] is not an object", path, i));

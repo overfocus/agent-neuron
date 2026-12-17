@@ -547,6 +547,22 @@ Covered by the 22 fixtures of
 `spec/fixtures/neuronfile/`, `tests/check.rs` (each refusal's message) and two real-process tests in
 `tests/confine.rs`.
 
+## The page host — `rust-engine/web/` (decision 0033)
+
+`Engine::paged(programs, ping_every)` is the scripted host of the fixtures with its script asked for:
+a `Programs` (`start(prog, gen)`, `call(prog, input, t)`) answers each call with a call entry of
+CONFORMANCE 5.1 as the call starts. Its caller steps it (`advance(t)`: every wake-up due before `t`
+ms) and injects into it (`page_inject`), and like a live run it is never over and keeps no events.
+It runs `source`, `run` and `serve` neurons, counted entries and the ground; it refuses `http`,
+`human`, composed files and shared processes. `rust-engine/web/` builds it as WebAssembly
+(`npm run engine:page`, after `rustup target add wasm32-unknown-unknown`), with no dependency and no
+bindings, and `web/page.mjs` drives it from a page or Node (`npm run demo:page`). Off unix the library
+leaves out what only processes need. `tests/page.rs` runs every fixture the page host can host on
+both hosts and requires the same events. Because a page is never over, the page host also lets go of
+the work records of forgotten traces (the `Works` list's front, read as done once let go), so its
+memory holds what the open traces need however long the page runs; `page_stats` (`stats()` in
+`page.mjs`) shows it.
+
 ## A live run — `run --inputs -` (decision 0020, S4a and S4b)
 
 `run <file> --inputs - --stream <path>` takes its injections from standard input as they arrive, one

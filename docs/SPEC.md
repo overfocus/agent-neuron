@@ -1840,6 +1840,10 @@ to the text, what it leaves out and what it chose where the text is silent. Its 
   (`https` is refused: the engine has no TLS); `human` on the desk, the page of Appendix D, whose address `run`
   prints on stderr. The conformance runner scripts a person instead (CONFORMANCE 5.5), and `spec/fixtures/human/`
   holds its fixtures.
+- **The page host** ([decision 0033](decisions/0033-the-page-host.md)): the scripted host with its programs
+  asked as each call starts, stepped by its caller, built as WebAssembly (`rust-engine/web/`) so a web page runs
+  a network whose programs are its own. It runs `source`, `run` and `serve` neurons and the ground, and refuses the
+  rest. The text does not specify it.
 - **Fixtures** (section 8): `neuron-engine conform spec/fixtures` runs them on a virtual clock with scripted
   programs. The engine's other tests (`rust-engine/tests/`) run real processes for what the fixtures cannot
   reach: bytes, process groups, the environment.
