@@ -3,7 +3,9 @@
 One section per release (a tag `v0.N.P` on `main`, [decision 0029](docs/decisions/0029-release-identity.md)).
 What each release speaks is in [docs/VERSIONS.md](docs/VERSIONS.md).
 
-## Unreleased
+## v0.15.0 (2026-12-16)
+
+Format minor 0.14, unchanged: no network file needs a new version. 431 fixtures.
 
 - **Tallies** (decision 0031 step 4, SPEC 9.2): `run --tally <path> [--tally-every <ms>]` writes, every
   window of the run's clock (a second unless said), one `tally` line for each neuron and link that had
