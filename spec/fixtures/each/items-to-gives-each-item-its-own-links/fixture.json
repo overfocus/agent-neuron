@@ -1,0 +1,83 @@
+{
+  "fixture": 0,
+  "description": "A level 1 reply of a neuron with `each` may give each item its own `to` in `itemsTo` (3.2, decision 0034): x goes to b and d in link order, y (null) to the reply's `to`, c, and z ([]) nowhere.",
+  "inputs": [
+    {
+      "at": 0,
+      "source": "s",
+      "payload": 1
+    }
+  ],
+  "script": {
+    "a": {
+      "calls": [
+        {
+          "after": 1,
+          "reply": {
+            "send": {
+              "type": "answer",
+              "payload": [
+                "x",
+                "y",
+                "z"
+              ],
+              "to": [
+                "c"
+              ],
+              "itemsTo": [
+                [
+                  "d",
+                  "b"
+                ],
+                null,
+                []
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "b": {
+      "calls": [
+        {
+          "when": "x",
+          "after": 1,
+          "reply": {
+            "quiet": true
+          }
+        }
+      ]
+    },
+    "c": {
+      "calls": [
+        {
+          "when": "y",
+          "after": 2,
+          "reply": {
+            "quiet": true
+          }
+        }
+      ]
+    },
+    "d": {
+      "calls": [
+        {
+          "when": "x",
+          "after": 3,
+          "reply": {
+            "quiet": true
+          }
+        }
+      ]
+    }
+  },
+  "expect": [
+    {"type":"signal","t":0,"id":"#1","from":"s","to":["a"],"trace":"#1","hops":0,"payload":{"type":"json","data":1}},
+    {"type":"answer","t":1,"id":"#2","from":"a","to":["s"],"trace":"#1","replyTo":"#1","hops":1,"payload":{"type":"json","data":["x","y","z"]}},
+    {"type":"signal","t":1,"id":"#3","from":"a","to":["b","d"],"trace":"#1","cause":"#2","hops":2,"payload":{"type":"text","text":"x"}},
+    {"type":"signal","t":1,"id":"#4","from":"a","to":["c"],"trace":"#1","cause":"#2","hops":2,"payload":{"type":"text","text":"y"}},
+    {"type":"quiet","t":2,"id":"#5","from":"b","to":["a"],"trace":"#1","replyTo":"#3","hops":3},
+    {"type":"quiet","t":3,"id":"#6","from":"c","to":["a"],"trace":"#1","replyTo":"#4","hops":3},
+    {"type":"quiet","t":4,"id":"#7","from":"d","to":["a"],"trace":"#1","replyTo":"#3","hops":3}
+  ]
+}

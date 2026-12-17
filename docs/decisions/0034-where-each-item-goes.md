@@ -1,6 +1,7 @@
 # Decision record 0034: where each item of an answer goes (2026-12-17)
 
-**Status: proposed.** Nothing is built. Kevin picks A, B, both or neither; the recommendation is B.
+**Status: decided, B** (Kevin, 2026-12-17: "go with itemsTo for each item"). A is not built and stays open
+for a later decision. Built in SPEC 3.2 and 4.4 and the engine; fixtures under `spec/fixtures/each/`.
 
 agent-neuron-life's busy neurons answer with `each` (2.4): `goods`, `kin`, `health`, `registry`,
 `council`, `herds` and each `crowd-k` say several things per call, one item each. Today every item goes to
@@ -47,8 +48,9 @@ the reply's `to` or, without one, every link (or the ground's draw).
 - **Staleness** (5.4): the forwards of one answer stay one emission. With a key, an outgoing link that no
   item reaches receives a cut, as an unnamed link does today.
 - **Costs:**
-  - It is a field of the level 1 reply, not of the network file: no format minor, but level 1 protocol 1.1
-    (VERSIONS.md). An engine without it ignores the field (3.2: unknown fields are ignored), so a program
+  - It is an optional field of the level 1 reply, not of the network file: no format minor, and the
+    protocol's `v` stays 1 (3.2, Versioning: an optional field does not bump it). An engine without it
+    ignores the field (3.2: unknown fields are ignored), so a program
     that sends it to an older engine still works, with every item going to every link as today.
   - Level 0 programs cannot use it (no envelope). A `run` neuron that needs it becomes a `serve`.
   - The program has to know its links' ids, as a `to` already requires.

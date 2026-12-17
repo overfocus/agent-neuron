@@ -603,6 +603,9 @@ enum Outcome {
         payload: PVal,
         to: Option<Vec<usize>>,
         replaces: KeyThree,
+        /// A level 1 reply's `itemsTo` (3.2, decision 0034): a `to` for each
+        /// item of an `each` answer, `None` where the item takes `to`.
+        items_to: Option<Vec<Option<Vec<usize>>>>,
     },
     Quiet,
     Fail {
@@ -2449,6 +2452,7 @@ impl Engine {
                         payload,
                         to: None,
                         replaces: None,
+                        items_to: None,
                     },
                 );
             }
@@ -2496,6 +2500,7 @@ impl Engine {
                     payload,
                     to: None,
                     replaces: None,
+                    items_to: None,
                 },
             );
         } else if get("hang").map(|v| v == &Value::Bool(true)).unwrap_or(false) {
@@ -4323,12 +4328,14 @@ impl Engine {
                     payload: PVal::Text(crate::desk::approve_text_of(&input)),
                     to: None,
                     replaces: None,
+                    items_to: None,
                 }
             }
             crate::desk::Kind::Edit | crate::desk::Kind::Choose => Outcome::Answer {
                 payload: PVal::Text(reply.text),
                 to: None,
                 replaces: None,
+                items_to: None,
             },
             crate::desk::Kind::No => Outcome::Quiet,
         };
@@ -4412,7 +4419,12 @@ impl Engine {
                 let reply = self.reply_signal(work, sig);
                 self.emit(rec.inst, self.sig_event(reply, "quiet").build());
             }
-            Outcome::Answer { payload, to, replaces } => {
+            Outcome::Answer {
+                payload,
+                to,
+                replaces,
+                items_to,
+            } => {
                 let marked = self.works[work].stale_marked;
                 let reply = self.reply_signal(work, sig);
                 let mut ev = self.sig_event(reply, "answer").set("payload", payload.shaped()).build();
@@ -4444,7 +4456,7 @@ impl Engine {
                 if !marked {
                     // A stale effect answer is recorded but not forwarded
                     // (11.2); anything else is forwarded right after (4.4).
-                    self.forward_answer(work, reply, &to, &replaces, payload);
+                    self.forward_answer(work, reply, &to, items_to.as_deref(), &replaces, payload);
                 }
             }
         }
@@ -4485,7 +4497,15 @@ impl Engine {
     /// The forward: right after an answer that is not stale (4.4), the answer's
     /// key or the input's, along the outgoing links in declaration order (or
     /// the subset the reply names).
-    fn forward_answer(&mut self, work: usize, reply: u64, to: &Option<Vec<usize>>, replaces: &KeyThree, payload: PVal) {
+    fn forward_answer(
+        &mut self,
+        work: usize,
+        reply: u64,
+        to: &Option<Vec<usize>>,
+        items_to: Option<&[Option<Vec<usize>>]>,
+        replaces: &KeyThree,
+        payload: PVal,
+    ) {
         let node = self.works[work].node;
         // `each` (2.4, 4.4): one forward per item of the answer, in the
         // array's order, each a signal of its own caused by the answer. The
@@ -4504,7 +4524,12 @@ impl Engine {
             if i + 1 == count {
                 self.unfan(trace);
             }
-            self.forward_one(work, reply, to, replaces, item);
+            // `itemsTo` (3.2, decision 0034): the item's own `to`, or, where
+            // it gives `null`, the reply's.
+            match items_to.and_then(|list| list.get(i)) {
+                Some(Some(own)) => self.forward_one(work, reply, &Some(own.clone()), replaces, item),
+                _ => self.forward_one(work, reply, to, replaces, item),
+            }
         }
         self.unfan(trace); // an empty array
     }
@@ -5332,9 +5357,17 @@ impl Engine {
         }
         match value.get("type").and_then(|v| v.as_str()).unwrap_or_default() {
             "answer" => match self.validate_reply(&value, self.works[work].node) {
-                Ok((payload, to, replaces)) => {
+                Ok((payload, to, replaces, items_to)) => {
                     let payload = payload_of(payload);
-                    self.call_replied(work, Outcome::Answer { payload, to, replaces });
+                    self.call_replied(
+                        work,
+                        Outcome::Answer {
+                            payload,
+                            to,
+                            replaces,
+                            items_to,
+                        },
+                    );
                 }
                 Err(cause) => self.protocol_error(work, &cause),
             },
@@ -5367,7 +5400,12 @@ impl Engine {
     /// null of at most 256 bytes, `to` naming only outgoing links (3.2).
     /// The result's three states (5.2): absent inherits, `null` clears, and a
     /// string sets.
-    fn validate_reply(&self, value: &Value, node: usize) -> Result<(Value, Option<Vec<usize>>, KeyThree), String> {
+    #[allow(clippy::type_complexity)]
+    fn validate_reply(
+        &self,
+        value: &Value,
+        node: usize,
+    ) -> Result<(Value, Option<Vec<usize>>, KeyThree, Option<Vec<Option<Vec<usize>>>>), String> {
         let Some(payload) = value.get("payload") else {
             return Err("the answer has no payload".into());
         };
@@ -5384,33 +5422,64 @@ impl Engine {
         };
         let to = match value.get("to") {
             None => None,
-            Some(Value::Arr(items)) => {
-                let mut named: Vec<usize> = Vec::new();
-                for item in items {
-                    let Some(id) = item.as_str() else {
-                        return Err("to is an array of neuron ids".into());
-                    };
-                    // One outgoing link by its id; or a counted entry's id,
-                    // every copy of it the neuron links to (2.11).
-                    let mut found = false;
-                    for &t in &self.nodes[node].out {
-                        let n = &self.nodes[t];
-                        if n.display == id || n.copy_of.as_deref() == Some(id) {
-                            found = true;
-                            if !named.contains(&t) {
-                                named.push(t);
-                            }
-                        }
-                    }
-                    if !found {
-                        return Err(format!("to names '{}', which is not an outgoing link", id));
+            Some(v) => Some(self.resolve_to(v, node, "to")?),
+        };
+        // `itemsTo` (3.2, decision 0034): one `to` or `null` per item of an
+        // `each` answer.
+        let items_to = match value.get("itemsTo") {
+            None => None,
+            Some(_) if !self.nodes[node].each => return Err("itemsTo is only for a neuron with each".into()),
+            Some(Value::Arr(entries)) => {
+                let items = match payload {
+                    Value::Arr(items) => items.len(),
+                    _ => return Err("itemsTo needs an array payload".into()),
+                };
+                if entries.len() != items {
+                    return Err(format!("itemsTo has {} entries for {} items", entries.len(), items));
+                }
+                let mut out = Vec::with_capacity(entries.len());
+                for entry in entries {
+                    out.push(match entry {
+                        Value::Null => None,
+                        v => Some(self.resolve_to(v, node, "itemsTo")?),
+                    });
+                }
+                Some(out)
+            }
+            Some(_) => return Err("itemsTo is an array of tos".into()),
+        };
+        Ok((payload.clone(), to, replaces, items_to))
+    }
+
+    /// A reply's `to`, or one entry of its `itemsTo` (3.2): neuron ids, each
+    /// an outgoing link of the neuron or a counted entry (2.11) naming every
+    /// copy of it that is one, each once.
+    fn resolve_to(&self, v: &Value, node: usize, what: &str) -> Result<Vec<usize>, String> {
+        let Value::Arr(items) = v else {
+            return Err(format!("{what} is an array of neuron ids"));
+        };
+        let mut named: Vec<usize> = Vec::new();
+        for item in items {
+            let Some(id) = item.as_str() else {
+                return Err(format!("{what} is an array of neuron ids"));
+            };
+            // One outgoing link by its id; or a counted entry's id, every
+            // copy of it the neuron links to (2.11).
+            let mut found = false;
+            for &t in &self.nodes[node].out {
+                let n = &self.nodes[t];
+                if n.display == id || n.copy_of.as_deref() == Some(id) {
+                    found = true;
+                    if !named.contains(&t) {
+                        named.push(t);
                     }
                 }
-                Some(named)
             }
-            Some(_) => return Err("to is an array of neuron ids".into()),
-        };
-        Ok((payload.clone(), to, replaces))
+            if !found {
+                return Err(format!("{what} names '{}', which is not an outgoing link", id));
+            }
+        }
+        Ok(named)
     }
 
     fn slot_index_cancelled(&self, node: usize, slot_ix: usize) -> bool {
@@ -6327,6 +6396,7 @@ impl Engine {
                     payload,
                     to: None,
                     replaces: None,
+                    items_to: None,
                 },
             ),
             L0Out::Quiet => self.composed_exit_replied(work, work, Outcome::Quiet),
@@ -6397,14 +6467,16 @@ impl Engine {
                 self.works[cw].fail_inner = true;
             }
             Outcome::Quiet => self.call_replied(cw, Outcome::Quiet),
-            Outcome::Answer { payload, to, replaces } => {
-                let _ = to;
+            Outcome::Answer { payload, replaces, .. } => {
+                // An inner `to` or `itemsTo` routed inside: the composed
+                // neuron's own answer goes along its own links (2.6).
                 self.call_replied(
                     cw,
                     Outcome::Answer {
                         payload,
                         to: None,
                         replaces,
+                        items_to: None,
                     },
                 );
             }
