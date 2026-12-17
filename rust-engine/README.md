@@ -153,7 +153,7 @@ of my own, written into a scratch directory outside the repository.
 ```sh
 cargo fmt --check                                   # max_width 140 (rustfmt.toml)
 cargo clippy --all-targets -- -D warnings           # zero
-cargo test                                          # 360: unit 41, args 4, check 29, composed_identity 7, confine 24, desk 17, format 2, http 26, layout 2, live 14, mcp 33, mcp_http 8, mounts 16, peers 59, real 63, result 5, settings 8, version 2
+cargo test                                          # 393: unit 49, args 4, check 37, composed_identity 7, confine 24, desk 17, format 2, http 26, layout 2, live 14, mcp 34, mcp_http 8, mounts 16, peers 68, real 70, result 5, settings 8, version 2
 cargo run --manifest-path rust-engine/Cargo.toml -- conform spec/fixtures   # 395, 0, 0
 cargo run --manifest-path rust-engine/Cargo.toml -- conform spec/probes     # 10, 0, 0
 target/debug/neuron-engine run spec/examples/alerts.network.json --inputs spec/examples/alerts.inputs.jsonl --trace alert.json
