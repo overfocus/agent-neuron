@@ -614,20 +614,196 @@ fn json_of(bytes: &[u8]) -> Option<json::Value> {
     json::parse(std::str::from_utf8(bytes).ok()?).ok()
 }
 
-// -- A stream's shared head (a cap, a stopped flag) --------------------------
+// -- A stream's shared head (a cap) -------------------------------------------
 
 struct Head {
     data: Vec<u8>,
     over: bool,
-    stop: bool,
 }
 
 fn new_head() -> Arc<Mutex<Head>> {
     Arc::new(Mutex::new(Head {
         data: Vec::new(),
         over: false,
-        stop: false,
     }))
+}
+
+// -- Reading a process's streams to its settle (issue #100) --------------------
+
+#[repr(C)]
+struct PollFd {
+    fd: i32,
+    events: i16,
+    revents: i16,
+}
+
+#[cfg(target_os = "linux")]
+type NfdsT = core::ffi::c_ulong;
+#[cfg(not(target_os = "linux"))]
+type NfdsT = core::ffi::c_uint;
+
+#[cfg(target_os = "linux")]
+const FIONREAD: core::ffi::c_ulong = 0x541B;
+#[cfg(not(target_os = "linux"))]
+const FIONREAD: core::ffi::c_ulong = 0x4004_667F; // _IOR('f', 127, int)
+
+const POLLIN: i16 = 0x1;
+
+extern "C" {
+    fn poll(fds: *mut PollFd, nfds: NfdsT, timeout: i32) -> i32;
+    fn ioctl(fd: i32, request: core::ffi::c_ulong, ...) -> i32;
+}
+
+/// When a process exited, and how many of its stream readers are not done
+/// yet. The wait thread delivers the outcome only once every reader is done,
+/// so what a program wrote before it exited is never lost to a reader that
+/// was not scheduled in time (issue #100).
+struct Settle {
+    state: Mutex<(Option<Instant>, usize)>,
+    cv: Condvar,
+}
+
+impl Settle {
+    fn new(readers: usize) -> Arc<Settle> {
+        Arc::new(Settle {
+            state: Mutex::new((None, readers)),
+            cv: Condvar::new(),
+        })
+    }
+
+    fn exit_at(&self) -> Option<Instant> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner()).0
+    }
+
+    /// The process exited (its leader was reaped) now.
+    fn exited(&self) {
+        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        s.0.get_or_insert_with(Instant::now);
+        self.cv.notify_all();
+    }
+
+    /// One reader is done: it reached the end of its stream, or took
+    /// everything the pipe held when the settle ended (or never started).
+    fn reader_done(&self) {
+        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        s.1 = s.1.saturating_sub(1);
+        self.cv.notify_all();
+    }
+
+    /// Wait for every reader, then for the end of the settle after the exit:
+    /// the outcome is whole and its moment is the one decision 0001 gives.
+    fn wait(&self) {
+        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        while s.1 > 0 {
+            s = self.cv.wait(s).unwrap_or_else(|e| e.into_inner());
+        }
+        let at = s.0;
+        drop(s);
+        if let Some(at) = at {
+            let settle = Duration::from_millis(SETTLE_MS);
+            let gone = at.elapsed();
+            if gone < settle {
+                thread::sleep(settle - gone);
+            }
+        }
+    }
+}
+
+/// How a stream reader ended.
+#[derive(PartialEq, Debug)]
+enum ReadEnd {
+    /// The stream closed: nobody holds it any more.
+    Closed,
+    /// The settle after the exit ended with the stream still held open (a
+    /// child of the program has it): what the pipe held then was taken.
+    Settled,
+}
+
+/// Read `f` to its end, handing each chunk to `take`; or, when the process
+/// has exited and the settle is over while something still holds the stream,
+/// take exactly what the pipe holds at that moment and stop. A program's own
+/// bytes are all in the pipe once it has exited, so none is lost however late
+/// this thread runs; what a child writes after the settle is not read.
+///
+/// The wait in `poll` is one settle long, so the reader always sees the exit
+/// before the settle after it has ended.
+fn read_settled<R: Read + std::os::fd::AsRawFd>(f: &mut R, settle: &Settle, take: &mut dyn FnMut(&[u8])) -> ReadEnd {
+    let fd = f.as_raw_fd();
+    let mut buf = [0u8; 8192];
+    loop {
+        let wait_ms = match settle.exit_at() {
+            None => SETTLE_MS,
+            Some(at) => {
+                let gone = at.elapsed().as_millis() as u64;
+                if gone >= SETTLE_MS {
+                    break;
+                }
+                SETTLE_MS - gone
+            }
+        };
+        let mut pfd = PollFd {
+            fd,
+            events: POLLIN,
+            revents: 0,
+        };
+        let r = unsafe { poll(&mut pfd, 1, wait_ms as i32) };
+        if r < 0 {
+            if std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted {
+                continue;
+            }
+            return ReadEnd::Closed;
+        }
+        if r == 0 {
+            continue; // the wait ended: look at the exit again
+        }
+        match f.read(&mut buf) {
+            Ok(0) => return ReadEnd::Closed,
+            Ok(n) => take(&buf[..n]),
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(_) => return ReadEnd::Closed,
+        }
+    }
+    // The settle is over and the stream is still held: take what is there.
+    let mut left: i32 = 0;
+    if unsafe { ioctl(fd, FIONREAD, &mut left as *mut i32) } != 0 {
+        left = 0;
+    }
+    let mut left = left.max(0) as usize;
+    while left > 0 {
+        let want = left.min(buf.len());
+        match f.read(&mut buf[..want]) {
+            Ok(0) => return ReadEnd::Closed,
+            Ok(n) => {
+                take(&buf[..n]);
+                left -= n;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(_) => break,
+        }
+    }
+    ReadEnd::Settled
+}
+
+/// A stderr head kept to `STDERR_KEEP` bytes, read to the settle.
+fn read_stderr_head<R: Read + std::os::fd::AsRawFd>(f: &mut R, settle: &Settle, head: &Mutex<Vec<u8>>) {
+    let mut room = STDERR_KEEP;
+    read_settled(f, settle, &mut |chunk| {
+        if room == 0 {
+            return; // logs nobody reads again
+        }
+        if let Ok(mut h) = head.lock() {
+            h.extend_from_slice(&chunk[..chunk.len().min(room)]);
+        }
+        room = room.saturating_sub(chunk.len());
+    });
+}
+
+/// Start a stream reader; one that cannot start counts as done at once, so
+/// the outcome never waits for a thread that does not exist.
+fn spawn_reader(name: &str, settle: &Arc<Settle>, body: impl FnOnce() + Send + 'static) {
+    if thread::Builder::new().name(name.into()).spawn(body).is_err() {
+        settle.reader_done();
+    }
 }
 
 // -- The host ----------------------------------------------------------------
@@ -833,76 +1009,56 @@ impl Host {
         let head = new_head();
         let head_reader = head.clone();
         let reader_events = self.shared.clone();
-        thread::Builder::new()
-            .name("l0-read".into())
-            .spawn(move || {
-                let mut f = stdout;
-                let mut buf = [0u8; 8192];
-                let head = head_reader;
-                let over_reported = AtomicBool::new(false);
-                loop {
-                    let stopped = head.lock().map(|h| h.stop).unwrap_or(true);
-                    if stopped {
-                        break;
-                    }
-                    match f.read(&mut buf) {
-                        Ok(0) | Err(_) => break,
-                        Ok(n) => {
-                            let mut h = head.lock().unwrap_or_else(|e| e.into_inner());
-                            if h.over {
-                                drop(h);
-                                continue; // the tail is dropped; only the drain runs
-                            }
-                            if h.data.len() + n > CAP {
-                                let room = CAP - h.data.len();
-                                h.data.extend_from_slice(&buf[..room.min(n)]);
-                                h.over = true;
-                                drop(h);
-                                // The over-long cut reports at once: the
-                                // engine kills the group now, whatever the
-                                // process does after it wrote (6.3, 3.1).
-                                if !over_reported.swap(true, Ordering::SeqCst) {
-                                    push_ev(
-                                        &reader_events,
-                                        Ev::L0Done {
-                                            l0,
-                                            out: L0Out::Overlong,
-                                            started: true,
-                                        },
-                                    );
-                                }
-                            } else {
-                                h.data.extend_from_slice(&buf[..n]);
-                            }
-                        }
-                    }
+        let settle = Settle::new(2);
+        let settle_out = settle.clone();
+        spawn_reader("l0-read", &settle, move || {
+            #[cfg(test)]
+            if l0 == probe::LATE_READER {
+                sleep_ms(3 * SETTLE_MS); // a reader the system did not schedule in time
+            }
+            let mut f = stdout;
+            let head = head_reader;
+            let mut over_reported = false;
+            read_settled(&mut f, &settle_out, &mut |chunk| {
+                let n = chunk.len();
+                let mut h = head.lock().unwrap_or_else(|e| e.into_inner());
+                if h.over {
+                    return; // the tail is dropped; only the drain runs
                 }
-            })
-            .ok();
+                if h.data.len() + n > CAP {
+                    let room = CAP - h.data.len();
+                    h.data.extend_from_slice(&chunk[..room.min(n)]);
+                    h.over = true;
+                    drop(h);
+                    // The over-long cut reports at once: the engine kills
+                    // the group now, whatever the process does after it
+                    // wrote (6.3, 3.1).
+                    if !over_reported {
+                        over_reported = true;
+                        push_ev(
+                            &reader_events,
+                            Ev::L0Done {
+                                l0,
+                                out: L0Out::Overlong,
+                                started: true,
+                            },
+                        );
+                    }
+                } else {
+                    h.data.extend_from_slice(chunk);
+                }
+            });
+            settle_out.reader_done();
+        });
         let stderrf = child.stderr.take().expect("piped stderr");
         let stderr_head = Arc::new(Mutex::new(Vec::new()));
         let stderr_reader = stderr_head.clone();
-        thread::Builder::new()
-            .name("l0-stderr".into())
-            .spawn(move || {
-                let mut f = stderrf;
-                let mut buf = [0u8; 8192];
-                let head = stderr_reader;
-                let mut room = STDERR_KEEP;
-                while let Ok(n) = f.read(&mut buf) {
-                    if n == 0 {
-                        break;
-                    }
-                    if room == 0 {
-                        continue; // logs nobody reads again
-                    }
-                    if let Ok(mut h) = head.lock() {
-                        h.extend_from_slice(&buf[..n.min(room)]);
-                    }
-                    room = room.saturating_sub(n);
-                }
-            })
-            .ok();
+        let settle_err = settle.clone();
+        spawn_reader("l0-stderr", &settle, move || {
+            let mut f = stderrf;
+            read_stderr_head(&mut f, &settle_err, &stderr_reader);
+            settle_err.reader_done();
+        });
         let monitor = self.shared.clone();
         thread::Builder::new()
             .name("l0-wait".into())
@@ -910,10 +1066,8 @@ impl Host {
                 let mut child = child;
                 let status = child.wait();
                 leader_reaped(gid);
-                sleep_ms(SETTLE_MS);
-                if let Ok(mut h) = head.lock() {
-                    h.stop = true;
-                }
+                settle.exited();
+                settle.wait();
                 let (data, over) = match head.lock() {
                     Ok(h) => (h.data.clone(), h.over),
                     Err(_) => (Vec::new(), false),
@@ -1003,96 +1157,79 @@ impl Host {
             })
             .ok();
         let reader = self.shared.clone();
-        thread::Builder::new()
-            .name("l1-read".into())
-            .spawn(move || {
-                let mut f = stdout;
-                let mut buf = [0u8; 8192];
-                let mut line: Vec<u8> = Vec::new();
-                let mut drain = false; // after an over-long line: skip to the newline
-                loop {
-                    match f.read(&mut buf) {
-                        Ok(0) | Err(_) => break,
-                        Ok(n) => {
-                            for &b in &buf[..n] {
-                                if drain {
-                                    if b == b'\n' {
-                                        drain = false;
-                                        line.clear();
-                                    }
-                                    continue;
-                                }
-                                if b == b'\n' {
-                                    push_line(&reader, node, gen, &line);
-                                    line.clear();
-                                    continue;
-                                }
-                                if line.len() >= CAP {
-                                    // The line is past the cap with no end in
-                                    // sight: one over-long line marks it, and
-                                    // the tail's bytes are dropped.
-                                    push_ev(
-                                        &reader,
-                                        Ev::L1Line {
-                                            server: node,
-                                            gen,
-                                            line: Line::Overlong,
-                                        },
-                                    );
-                                    drain = true;
-                                    line.clear();
-                                    continue;
-                                }
-                                line.push(b);
-                            }
+        let settle = Settle::new(2);
+        let settle_out = settle.clone();
+        spawn_reader("l1-read", &settle, move || {
+            let mut f = stdout;
+            let mut line: Vec<u8> = Vec::new();
+            let mut drain = false; // after an over-long line: skip to the newline
+            let end = read_settled(&mut f, &settle_out, &mut |chunk| {
+                for &b in chunk {
+                    if drain {
+                        if b == b'\n' {
+                            drain = false;
+                            line.clear();
                         }
-                    }
-                }
-                if !line.is_empty() {
-                    push_line(&reader, node, gen, &line);
-                }
-                // The stdout is closed; the process may still live (a helper
-                // holding the stream open). The engine hears it after a
-                // settle, but only when the monitor has not already reported
-                // the exit: its event carries the settled truth.
-                for _ in 0..(SETTLE_MS / 10) {
-                    sleep_ms(10);
-                    if exited_reader.load(Ordering::SeqCst) {
-                        return;
-                    }
-                }
-                push_ev(
-                    &reader,
-                    Ev::L1Down {
-                        server: node,
-                        gen,
-                        exited: false,
-                        lost: false,
-                    },
-                );
-            })
-            .ok();
-        thread::Builder::new()
-            .name("l1-stderr".into())
-            .spawn(move || {
-                let mut f = stderrf;
-                let mut buf = [0u8; 8192];
-                let head = stderr_head;
-                let mut room = STDERR_KEEP;
-                while let Ok(n) = f.read(&mut buf) {
-                    if n == 0 {
-                        break;
-                    }
-                    if room == 0 {
                         continue;
                     }
-                    if let Ok(mut h) = head.lock() {
-                        h.extend_from_slice(&buf[..n.min(room)]);
+                    if b == b'\n' {
+                        push_line(&reader, node, gen, &line);
+                        line.clear();
+                        continue;
                     }
-                    room = room.saturating_sub(n);
+                    if line.len() >= CAP {
+                        // The line is past the cap with no end in sight: one
+                        // over-long line marks it, and the tail's bytes are
+                        // dropped.
+                        push_ev(
+                            &reader,
+                            Ev::L1Line {
+                                server: node,
+                                gen,
+                                line: Line::Overlong,
+                            },
+                        );
+                        drain = true;
+                        line.clear();
+                        continue;
+                    }
+                    line.push(b);
                 }
-            })
-            .ok();
+            });
+            if !line.is_empty() && !drain {
+                push_line(&reader, node, gen, &line);
+            }
+            // Every line is pushed before the monitor may report the exit.
+            settle_out.reader_done();
+            if end == ReadEnd::Settled {
+                return; // the process exited: the monitor reports it
+            }
+            // The stdout is closed; the process may still live (a helper
+            // holding the stream open). The engine hears it after a settle,
+            // but only when the monitor has not already reported the exit: its
+            // event carries the settled truth.
+            for _ in 0..(SETTLE_MS / 10) {
+                sleep_ms(10);
+                if exited_reader.load(Ordering::SeqCst) {
+                    return;
+                }
+            }
+            push_ev(
+                &reader,
+                Ev::L1Down {
+                    server: node,
+                    gen,
+                    exited: false,
+                    lost: false,
+                },
+            );
+        });
+        let settle_err = settle.clone();
+        spawn_reader("l1-stderr", &settle, move || {
+            let mut f = stderrf;
+            read_stderr_head(&mut f, &settle_err, &stderr_head);
+            settle_err.reader_done();
+        });
         let monitor = self.shared.clone();
         thread::Builder::new()
             .name("l1-wait".into())
@@ -1101,7 +1238,9 @@ impl Host {
                 let _ = child.wait();
                 leader_reaped(gid);
                 exited.store(true, Ordering::SeqCst);
-                sleep_ms(SETTLE_MS);
+                settle.exited();
+                // The last lines are read (and pushed) before the exit is.
+                settle.wait();
                 push_ev(
                     &monitor,
                     Ev::L1Down {
@@ -1355,6 +1494,68 @@ mod probe {
                 other => panic!("wrong ev: {:?}", other),
             }
         }
+    }
+
+    /// The call whose stdout reader starts three settles late.
+    pub(super) const LATE_READER: usize = 999_999;
+
+    /// Issue #100, made sure of: a reader that runs only after the settle
+    /// still takes what the program wrote before it exited.
+    #[test]
+    fn a_late_reader_still_takes_the_answer() {
+        let cmd: Vec<String> = ["/bin/sh", "-c", "echo '{\"n\": 1}'"].map(String::from).to_vec();
+        let mut h = Host::new();
+        h.l0_begin(LATE_READER, &cmd, None, &[], &[], b"1").expect("it starts");
+        let m = h.pump(Some(clock_ms() + 5000)).expect("an outcome");
+        match m.ev {
+            Ev::L0Done { out: L0Out::Answer(_), .. } => {}
+            other => panic!("wrong ev: {other:?}"),
+        }
+    }
+
+    /// A child that keeps stdout open does not hold the call: it settles about
+    /// one settle after the program exits, with what the program wrote.
+    #[test]
+    fn a_child_holding_stdout_does_not_hold_the_call() {
+        let cmd: Vec<String> = ["/bin/sh", "-c", "(sleep 3; echo late) & echo '{\"n\": 1}'"]
+            .map(String::from)
+            .to_vec();
+        let mut h = Host::new();
+        let began = clock_ms();
+        h.l0_begin(0, &cmd, None, &[], &[], b"1").expect("it starts");
+        let m = h.pump(Some(clock_ms() + 5000)).expect("an outcome");
+        let took = clock_ms() - began;
+        match m.ev {
+            Ev::L0Done { out: L0Out::Answer(_), .. } => {}
+            other => panic!("wrong ev: {other:?}"),
+        }
+        assert!((SETTLE_MS..SETTLE_MS + 1000).contains(&took), "{took} ms");
+    }
+
+    /// A level 1 process's last lines are heard before its exit is.
+    #[test]
+    fn a_serve_process_last_lines_come_before_its_down() {
+        let cmd: Vec<String> = ["/bin/sh", "-c", "read -r x; echo one; echo two; exit 0"]
+            .map(String::from)
+            .to_vec();
+        let mut h = Host::new();
+        h.l1_begin(0, 1, "{}", &cmd, None, &[], &[]).expect("it starts");
+        let mut seen = Vec::new();
+        while let Some(m) = h.pump(Some(clock_ms() + 5000)) {
+            match m.ev {
+                Ev::L1Line { line: Line::Text(t), .. } => seen.push(t),
+                Ev::L1Down { exited, .. } => {
+                    seen.push(format!("down {exited}"));
+                    if exited {
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(seen.first().map(String::as_str), Some("one"), "{seen:?}");
+        assert_eq!(seen.get(1).map(String::as_str), Some("two"), "{seen:?}");
+        assert_eq!(seen.last().map(String::as_str), Some("down true"), "{seen:?}");
     }
 
     /// The instant of a wait's end is a whole millisecond: an outcome read
