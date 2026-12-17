@@ -4159,7 +4159,9 @@ fn a_thousand_counted_neurons_on_a_peer_use_one_connection() {
         &[],
     );
     assert!(out.status.success(), "the run failed: {}", stderr(&out));
-    assert_eq!(count(&stdout(&out), "\"n\":1"), 1000, "a thousand answers");
+    let trace = std::fs::read_to_string(temp.path("t.json")).expect("the trace");
+    let errors: Vec<&str> = trace.lines().filter(|l| l.contains("\"type\":\"error\"")).take(3).collect();
+    assert_eq!(count(&stdout(&out), "\"n\":1"), 1000, "a thousand answers: {errors:?} answer events {} quiet {} unknown {} drops {} stderr {}", count(&trace, "\"type\":\"answer\""), count(&trace, "\"type\":\"quiet\""), count(&trace, "\"type\":\"unknown\""), count(&trace, "\"type\":\"drop\""), stderr(&out));
     assert_eq!(tap.conns.load(Ordering::SeqCst), 1, "one connection for a thousand neurons");
     assert_eq!(tap.of("calls"), 1, "one line for the forward");
 }

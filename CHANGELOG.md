@@ -18,7 +18,7 @@ Format minor 0.15. 449 fixtures (18 new under `spec/fixtures/share/`).
   nothing changes. Fixtures may say `as` and `args` on a scripted call (CONFORMANCE 5.1).
 - **The peer wire carries many calls** (decision 0030 step 4, wire version 2; no format minor, no fixture): the
   driver offers `v` 2 and holds one connection to a peer for all its calls, answered in any order, `cancel` by
-  id, never more open than the worker's `maxInflight` (its `--at-once`, else 1,024). A forward to many neurons on
+  id, never more open than the worker's `maxInflight` (its `--at-once`, else 64). A forward to many neurons on
   one peer crosses as one `calls` line, and a shared serve's signals of one forward as one `signals` line, each
   delivery still its own call and trace events. A peer that answers only version 1 is driven as before; a version
   2 worker still takes a version 1 driver. 1,000 counted neurons on a peer use one connection.

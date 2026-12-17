@@ -116,7 +116,7 @@ server's framing without the JSON-RPC envelope. Versioned `v` like the
 level 1 protocol; an old peer refuses a version it would misread. Version 1 is
 one call at a time per connection. **Version 2** (decision 0030, step 4, built) is
 many: the driver offers `v: 2`; a worker answers `v: 2` with its `maxInflight` (its
-`--at-once`, else 1,024), and the driver then holds one connection to the peer for
+`--at-once`, else 64), and the driver then holds one connection to the peer for
 all its calls, never more than `maxInflight` open, the rest waiting in arrival
 order. Calls carry a wire id and are answered in any order; `cancel` names the id on
 that connection. A peer that refuses the version ("this peer speaks wire version 1")

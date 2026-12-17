@@ -62,8 +62,8 @@ const CANCEL_WRITE_MS: u64 = 500;
 const BACKSTOP_MS: u64 = 5_000;
 /// The calls a worker states it takes at once (its hello's `maxInflight`) when
 /// it was not given `--at-once`: a worker runs one thread per call, and this is
-/// far past the thousand drones of decision 0030.
-const DEFAULT_MAX_INFLIGHT: u64 = 1024;
+/// a burst of more starves the settle of level 0 (100 ms, decision 0001), and the rest wait at the driver.
+const DEFAULT_MAX_INFLIGHT: u64 = 64;
 /// The most targets one `calls` line carries.
 const MULTICAST_MAX: usize = 1024;
 

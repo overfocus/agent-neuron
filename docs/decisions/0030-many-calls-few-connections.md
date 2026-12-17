@@ -130,7 +130,7 @@ so the mesh sidecar carries one stream per pair of machines whatever the swarm's
   before the engine waits, and before a cancel or an abort, so the calls of one forward leave together and a
   cancel never overtakes its call). Calls past `maxInflight` wait in the link in arrival order; a cut call
   waiting there never ran (the worker's own answer for a call cut before it ran), and its timeout runs while it
-  waits, as at a worker's `--at-once` gate today. (3) A worker's `maxInflight` is `--at-once`, else 1,024. (4) A
+  waits, as at a worker's `--at-once` gate today. (3) A worker's `maxInflight` is `--at-once`, else 64. It was 1,024 at first: 1,000 programs started at once on a loaded machine sometimes read as `quiet` (the 100 ms settle of decision 0001 ran out before a starved reader thread had read the output; 1 to 5 of 1,000, never with the old one-connection-a-call driver, which staggered them). 64 at once and the rest waiting at the driver lost none in 12 loaded runs; the settle is left as it is. (4) A
   dead connection fails its open calls (`exit 127`, `unknown` for an effect that began) and the next call
   reconnects; calls still waiting go on the new connection. (5) The kill grace's abort of a call forgets it on
   the driver; it does not close the shared connection (that would fail the others), so a worker that never
