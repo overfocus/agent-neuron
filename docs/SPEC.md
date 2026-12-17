@@ -707,7 +707,8 @@ copy order, where it stands among the links: `{"from": "w", "to": "d", "group": 
 copy's id is not written anywhere in the file (a link, a composed file's `entry` or `exit`, the
 ground's `deposit.by`): the file names the entry, and none of those three may name a counted entry,
 since each names one neuron. Outside the file a copy is named by its id: a reply's `to`, and a peers
-file that places one copy.
+file that places one copy. A reply's `to` may also name the entry: that is every copy of it the neuron
+links to (3.2).
 
 From there on the copies are ordinary neurons: in routing (a reply's `to` may name one copy, 4.3), in
 events, the trace, observers and `describe`, which gives each copy and the entry it came from (`copyOf`).
@@ -800,13 +801,16 @@ is killed and restarted when the time is up.
 **`timeout`** is per call, from the moment the `signal` line is written. Ping
 is sent only when nothing is running; no `pong` within `timeout` is a hang.
 
-**Reply `to`.** A set of neuron ids, each an outgoing link of the neuron; the
-forward lists them in link declaration order whatever the order given.
+**Reply `to`.** A set of neuron ids, each an outgoing link of the neuron, or
+the id of a counted entry (2.11), which names every copy of it that is an
+outgoing link of the neuron; the forward lists them in link declaration order
+whatever the order given, each once.
 `to: []` forwards nothing but the answer is still reported. On a neuron with `each` (2.4) the `payload`
 MUST be a JSON array (else the call fails, code `output`, 6.1), and the reply's `to` and `replaces`
 hold for the forward of every item. With the network's
 `ground` (4.5), an omitted `to` is the draw: one outgoing link by weight. A reply's `replaces`
-longer than 256 bytes, or a `to` that names a non-linked neuron, or an
+longer than 256 bytes, or a `to` that names a non-linked neuron (or a counted entry no copy of which
+is linked), or an
 `answer` without `payload`, is an error (6.1, code `protocol`).
 
 **Shutdown.** The engine closes stdin; after 2 s it sends SIGTERM to the

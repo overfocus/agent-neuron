@@ -428,8 +428,8 @@ struct Inst {
 
 struct INode {
     inst: u32,
-    /// A copy of a counted entry (2.11).
-    copied: bool,
+    /// A copy of a counted entry (2.11): the entry's id.
+    copy_of: Option<String>,
     kind: Kind,
     display: String,
     threshold: u64,
@@ -1161,7 +1161,7 @@ impl Engine {
             // a key may name the entry, or a range of its copies.
             let mut copies: HashMap<&str, (u64, usize)> = HashMap::new();
             for (i, n) in self.nodes.iter().enumerate() {
-                if n.copied {
+                if n.copy_of.is_some() {
                     if let Some((stem, _)) = n.prog.rsplit_once('-') {
                         let e = copies.entry(stem).or_insert((0, i));
                         e.0 += 1;
@@ -1301,7 +1301,7 @@ impl Engine {
         let id = "__call".to_string();
         self.nodes.push(INode {
             inst,
-            copied: false,
+            copy_of: None,
             peer: None,
             serve: node,
             share: None,
@@ -1410,7 +1410,7 @@ impl Engine {
                 serve,
                 share: n.share.as_ref().map(|s| s.args.clone()),
                 inst,
-                copied: n.copy_of.is_some(),
+                copy_of: n.copy_of.clone(),
                 peer,
                 kind: n.kind.clone(),
                 display: n.id.clone(),
@@ -5118,16 +5118,23 @@ impl Engine {
             Some(Value::Arr(items)) => {
                 let mut named: Vec<usize> = Vec::new();
                 for item in items {
-                    match item.as_str() {
-                        Some(id) => match self.nodes[node].out.iter().copied().find(|&t| self.nodes[t].display == id) {
-                            Some(target) => {
-                                if !named.contains(&target) {
-                                    named.push(target);
-                                }
+                    let Some(id) = item.as_str() else {
+                        return Err("to is an array of neuron ids".into());
+                    };
+                    // One outgoing link by its id; or a counted entry's id,
+                    // every copy of it the neuron links to (2.11).
+                    let mut found = false;
+                    for &t in &self.nodes[node].out {
+                        let n = &self.nodes[t];
+                        if n.display == id || n.copy_of.as_deref() == Some(id) {
+                            found = true;
+                            if !named.contains(&t) {
+                                named.push(t);
                             }
-                            None => return Err(format!("to names '{}', which is not an outgoing link", id)),
-                        },
-                        None => return Err("to is an array of neuron ids".into()),
+                        }
+                    }
+                    if !found {
+                        return Err(format!("to names '{}', which is not an outgoing link", id));
                     }
                 }
                 Some(named)

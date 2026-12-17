@@ -1,0 +1,31 @@
+{
+  "fixture": 0,
+  "description": "A level 1 reply's `to` naming a counted entry names every copy the neuron links to, in link declaration order with the other ids it names; a neuron it does not name is not called (2.11, 3.2, 4.3).",
+  "inputs": [
+    {
+      "at": 0,
+      "source": "s",
+      "payload": {
+        "tick": 1
+      }
+    }
+  ],
+  "script": {
+    "w": {"calls": [{"after": 5, "reply": {"answer": {"go": 1}, "to": ["d", "x", "d-1"]}}]},
+    "x": {"calls": [{"after": 10, "reply": {"quiet": true}}]},
+    "d-0": {"calls": [{"after": 20, "reply": {"quiet": true}}]},
+    "d-1": {"calls": [{"after": 30, "reply": {"quiet": true}}]},
+    "d-2": {"calls": [{"after": 40, "reply": {"quiet": true}}]},
+    "y": {"calls": []}
+  },
+  "expect": [
+    {"type":"signal","t":0,"id":"#1","from":"s","to":["w"],"trace":"#1","hops":0,"payload":{"type":"json","data":{"tick":1}}},
+    {"type":"answer","t":5,"id":"#2","from":"w","to":["s"],"trace":"#1","replyTo":"#1","hops":1,"payload":{"type":"json","data":{"go":1}}},
+    {"type":"signal","t":5,"id":"#3","from":"w","to":["x","d-0","d-1","d-2"],"trace":"#1","cause":"#2","hops":2,"payload":{"type":"json","data":{"go":1}}},
+    {"type":"quiet","t":15,"id":"#4","from":"x","to":["w"],"trace":"#1","replyTo":"#3","hops":3},
+    {"type":"quiet","t":25,"id":"#5","from":"d-0","to":["w"],"trace":"#1","replyTo":"#3","hops":3},
+    {"type":"quiet","t":35,"id":"#6","from":"d-1","to":["w"],"trace":"#1","replyTo":"#3","hops":3},
+    {"type":"quiet","t":45,"id":"#7","from":"d-2","to":["w"],"trace":"#1","replyTo":"#3","hops":3},
+    {"type":"finished","t":45,"trace":"#1","status":"done"}
+  ]
+}

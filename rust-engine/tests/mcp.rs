@@ -830,6 +830,28 @@ fn describe_network_passes_at_through() {
     assert_eq!(at("b").as_deref(), Some("[20,-5,2.5]"));
 }
 
+/// A file's ground (SPEC 4.5) is in its description, the defaults filled in,
+/// so a client can age a place's value as the engine does; a file without
+/// one has none.
+#[test]
+fn describe_network_gives_the_ground() {
+    let mut c = Client::start();
+    handshake(&mut c);
+    let file = format!("{}/../fixtures/ground/deposit-by-names-one-neuron/network.json", spec_examples());
+    let reply = c.rpc(2, &describe_call(&file));
+    let (body, is_error) = c.tool_body(&reply);
+    assert!(!is_error, "{}", json::write(&body));
+    let ground = body.get("network").and_then(|n| n.get("ground")).map(json::write);
+    assert_eq!(
+        ground.as_deref(),
+        Some(r#"{"deposit":{"on":"place","add":"amount","by":"w"},"evaporate":0,"select":false,"base":1,"power":1,"seed":0}"#)
+    );
+    let file = format!("{}/../fixtures/descriptive/at-changes-nothing/network.json", spec_examples());
+    let reply = c.rpc(3, &describe_call(&file));
+    let (body, _) = c.tool_body(&reply);
+    assert!(body.get("network").and_then(|n| n.get("ground")).is_none());
+}
+
 /// A counted entry (SPEC 2.11): describe gives each copy, with the entry it
 /// came from, and a group link as one link per copy.
 #[test]
