@@ -116,7 +116,9 @@ fn a_chain_at_the_limit_checks_loads_and_answers() {
 fn a_chain_one_past_the_limit_is_refused_by_load_and_check() {
     let temp = Temp::new("past");
     let root = chain(&temp, MAX_COMPOSED_DEPTH + 1);
-    let refusal = runner::load_network_tree(&root).err().expect("a tree past the limit is refused");
+    let Err(refusal) = runner::load_network_tree(&root) else {
+        panic!("a tree past the limit is refused")
+    };
     assert_eq!(refusal.len(), 1, "{refusal:?}");
     assert!(
         refusal[0].ends_with(&format!(
@@ -161,7 +163,9 @@ fn the_longest_path_counts_not_the_shallowest() {
             neurons.join(",")
         ),
     );
-    let refusal = runner::load_network_tree(&root).err().expect("the longest path is past the limit");
+    let Err(refusal) = runner::load_network_tree(&root) else {
+        panic!("the longest path is past the limit")
+    };
     assert!(refusal[0].contains("nest deeper than the engine's limit"), "{refusal:?}");
     let errs = errors(&root);
     assert_eq!(errs.len(), 1, "{errs:?}");
