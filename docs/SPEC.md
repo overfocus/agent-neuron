@@ -167,7 +167,11 @@ Rules you will hit:
 ## 2. The network file (normative)
 
 **JSON**, here and in every other section, is the grammar of RFC 8259. An engine MUST NOT put
-malformed JSON right as it reads it: `01`, `1.` and a raw tab or line break inside a string are not JSON.
+malformed JSON right as it reads it: `01`, `1.` and a raw tab or line break inside a string are not JSON. An object
+that names one key twice is not JSON either: RFC 8259 leaves a repeated name to the reader, and readers
+differ (one keeps the first, another the last), so a file or an output means one thing to every reader only
+if it has none. A network or neuron file with one is refused (2.7); a program's output with one is
+junk (6.1). Two spellings of one name (`"a"` and `"\u0061"`) are one name.
 
 One UTF-8 JSON object. The schema ([spec/network.schema.json](../spec/network.schema.json))
 is closed: an engine MUST reject any field it does not list, and a `version`

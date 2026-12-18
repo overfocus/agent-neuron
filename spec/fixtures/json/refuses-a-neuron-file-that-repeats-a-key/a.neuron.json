@@ -1,0 +1,8 @@
+{
+  "version": 0,
+  "run": [
+    "neuron-a"
+  ],
+  "timeout": 100,
+  "timeout": 200
+}

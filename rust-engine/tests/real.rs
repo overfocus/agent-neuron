@@ -158,15 +158,7 @@ fn l0_answer() {
     let temp = Temp::new("l0-answer");
     let net = temp.write(
         "network.json",
-        &network(
-            "",
-            &[(
-                "a",
-                "\"run\"",
-                &format!("[\"python3\", \"{}\"]", progs("echo.py")),
-                ", \"description\": \"e\"",
-            )],
-        ),
+        &network("", &[("a", "\"run\"", &format!("[\"python3\", \"{}\"]", progs("echo.py")), "")]),
     );
     let inputs = inputs_file(&temp, &[("0", "src", "21")]);
     let out = run_cli(&temp, &net, &inputs, &[]);
@@ -207,6 +199,27 @@ fn l0_junk() {
     );
     assert_eq!(count(&trace, "\"type\":\"error\""), 1);
     let _ = out;
+}
+
+/// An output that names one key twice is not JSON (SPEC 2): readers differ on
+/// which value it means, so the call fails as junk rather than as the first.
+#[test]
+fn l0_a_reply_that_repeats_a_key_is_junk() {
+    let temp = Temp::new("l0-repeat");
+    let net = temp.write(
+        "network.json",
+        &network("", &[("j", "\"run\"", r#"["sh", "-c", "echo '{\"n\":1,\"n\":2}'"]"#, "")]),
+    );
+    let inputs = inputs_file(&temp, &[("0", "src", "{}")]);
+    let _ = run_cli(&temp, &net, &inputs, &["--trace", &temp.path("t.json").to_string_lossy()]);
+    let trace = std::fs::read_to_string(temp.path("t.json")).unwrap();
+    assert!(
+        has(&trace, "\"code\":\"junk\"") && has(&trace, "\"message\":\"not JSON: {\\\"n\\\":1,\\\"n\\\":2}\""),
+        "{}",
+        trace
+    );
+    assert_eq!(count(&trace, "\"type\":\"error\""), 1, "{trace}");
+    assert_eq!(count(&trace, "\"type\":\"answer\""), 0, "{trace}");
 }
 
 #[test]
