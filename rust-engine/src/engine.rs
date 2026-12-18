@@ -3253,7 +3253,10 @@ impl Engine {
     /// a started effect call is cut too, as its own timeout would cut it
     /// (11.3).
     fn cut_work_how(&mut self, work: usize, force: bool) {
-        if self.works[work].done || self.works[work].cut {
+        // Finished work is unaffected (5.4), and so is a call whose outcome is
+        // already out (its timeout's `error`) while its program is still being
+        // stopped: one call, one outcome (issue #79).
+        if self.works[work].done || self.works[work].cut || self.works[work].reported {
             return;
         }
         match self.works[work].st {

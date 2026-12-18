@@ -1026,7 +1026,10 @@ with key *K* from sender *S* makes every older signal of the same (*S*, *K*)
   A cancelled call is never an error.
 
 Finished work is unaffected, and so is what it forwarded: staleness does not
-travel down a chain. Each hop replaces on its own sender's key.
+travel down a chain. Each hop replaces on its own sender's key. A call whose
+outcome is already reported (a timeout's `error`, 6.1) is finished here too,
+while its program is still being stopped: one call has one outcome, and its
+input going stale writes no `drop` and no second `cancel`.
 
 **The forwards of one `each` answer are one emission** (2.4, 4.4). None of them is older than another:
 the first makes the older signals of its (*S*, *K*) stale, as above, and the others make stale nothing of
