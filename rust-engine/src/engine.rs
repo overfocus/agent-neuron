@@ -4769,6 +4769,11 @@ fn script_lines(reply: &Value, re: u64) -> (Vec<Line>, bool, bool) {
         if let Some(Value::Arr(items)) = get("to") {
             line = line.set("to", Value::Arr(items.clone()));
         }
+        // `itemsTo` (3.2, decision 0034) is written as given, so a bad shape is
+        // the protocol error of 3.2.
+        if let Some(v) = get("itemsTo") {
+            line = line.set("itemsTo", v.clone());
+        }
         lines.push(Line::Obj(line.build()));
     }
     if get("quiet").map(|v| v == &Value::Bool(true)).unwrap_or(false) {
