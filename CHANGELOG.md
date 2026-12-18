@@ -10,6 +10,12 @@ What each release speaks is in [docs/VERSIONS.md](docs/VERSIONS.md).
   process is left (no leader, survivor, cap place or live group). The work list's front-dropping list is
   now one type for both.
 
+- **A junk line or a desk answer goes before a call's timeout only when it ends that call** (issue #73, SPEC
+  6.2 rule 1): read in the timeout's own millisecond, a junk line of a `serve` process with several calls
+  running (only a note) went first, and so did the desk's tick when it held an answer to another item. Now
+  junk goes first only when exactly one call holds a slot (it fails that call), and the desk only with an
+  answer to the call's own item.
+
 ## v0.18.1 (2026-12-17)
 
 Format minor 0.15, unchanged; level 1 protocol 1 (`itemsTo` is an optional field); peer wire 2. 456 fixtures (5 new).

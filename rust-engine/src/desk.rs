@@ -544,6 +544,11 @@ impl Desk {
         self.book().set_status(id, status);
     }
 
+    /// Is an accepted answer to this item waiting to be taken?
+    pub fn has_reply_for(&self, item: &str) -> bool {
+        self.book().replies.iter().any(|r| r.item == item)
+    }
+
     /// The next accepted answer, if one is waiting.
     pub fn try_take(&self) -> Option<Reply> {
         self.book().take_reply()
