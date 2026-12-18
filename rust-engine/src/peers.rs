@@ -1744,14 +1744,14 @@ pub fn main(args: &[String]) {
                 let sink: Option<crate::run::StreamSink> = stream.as_ref().and_then(|path| match crate::trace::Stream::open(path) {
                     Ok(s) => Some(Box::new(move |ev: Value| s.emit(&ev)) as crate::run::StreamSink),
                     Err(why) => {
-                        eprintln!("{}", why);
+                        host::say(&why);
                         None
                     }
                 });
                 Some(Hosted::boot(g, sink, at_once))
             }
             Err(why) => {
-                eprintln!("peer {}: cannot host the network: {}", name, why);
+                host::say(&format!("peer {}: cannot host the network: {}", name, why));
                 std::process::exit(1);
             }
         },
@@ -1760,7 +1760,7 @@ pub fn main(args: &[String]) {
     let listener = match TcpListener::bind(&listen) {
         Ok(l) => l,
         Err(e) => {
-            eprintln!("peer {}: cannot listen on {} ({})", name, listen, e);
+            host::say(&format!("peer {}: cannot listen on {} ({})", name, listen, e));
             std::process::exit(1);
         }
     };
@@ -1772,7 +1772,7 @@ pub fn main(args: &[String]) {
     } else {
         "program"
     };
-    eprintln!("peer {}: listening on {} ({})", name, bound, mode);
+    host::say(&format!("peer {}: listening on {} ({})", name, bound, mode));
     for stream in listener.incoming() {
         match stream {
             // One thread per connection, as the desk's page has: a driver that
@@ -1798,10 +1798,10 @@ pub fn main(args: &[String]) {
 }
 
 fn usage() -> ! {
-    eprintln!("usage: neuron-engine peer --listen <host:port> --token <hex> [--name <name>] [--at-once <n>]");
-    eprintln!("       neuron-engine peer --listen <host:port> --token <hex> [--name <name>] --serve");
-    eprintln!(
-        "       neuron-engine peer --listen <host:port> --token <hex> --network <file> [--peers <json>] [--stream <path>] [--at-once <n>]"
+    host::say("usage: neuron-engine peer --listen <host:port> --token <hex> [--name <name>] [--at-once <n>]");
+    host::say("       neuron-engine peer --listen <host:port> --token <hex> [--name <name>] --serve");
+    host::say(
+        "       neuron-engine peer --listen <host:port> --token <hex> --network <file> [--peers <json>] [--stream <path>] [--at-once <n>]",
     );
     std::process::exit(2);
 }
