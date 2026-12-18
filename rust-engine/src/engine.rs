@@ -2223,14 +2223,32 @@ impl Engine {
         match (w, ev) {
             (Wake::CallTimeout { work }, Ev::L0Done { l0, .. }) => self.works[work].l0 == Some(*l0),
             (Wake::CallTimeout { work }, Ev::HttpDone { idx, .. }) => self.works[work].http == Some(*idx),
-            (Wake::CallTimeout { work }, Ev::Desk) => self.works[work].kind == WKind::Human,
+            // The desk's tick ends this call's wait only when an answer to
+            // its own item is waiting (issue #73): one to another item goes
+            // after this timeout, as another call's outcome does.
+            (Wake::CallTimeout { work }, Ev::Desk) => {
+                let w = &self.works[work];
+                w.kind == WKind::Human
+                    && w.desk
+                        .as_deref()
+                        .is_some_and(|item| self.desk.as_ref().is_some_and(|d| d.has_reply_for(item)))
+            }
             (Wake::CallTimeout { work }, Ev::L1Line { server, line, .. }) => {
                 let w = &self.works[work];
+                // Junk fails a call only when exactly one holds a slot (3.2);
+                // with more it is a note, which waits for the timeout (#73).
+                let alone = || {
+                    self.serves
+                        .get(server)
+                        .and_then(|s| s.cur.as_ref())
+                        .is_some_and(|p| p.slots.len() == 1)
+                };
                 w.kind == WKind::Serve
                     && self.srv(w.node) == *server
                     && match line {
-                        Line::Obj(v) => !is_protocol_object(v) || replies(v, w.re),
-                        Line::Text(_) | Line::Overlong => true,
+                        Line::Obj(v) if is_protocol_object(v) => replies(v, w.re),
+                        Line::Obj(_) | Line::Text(_) => alone(),
+                        Line::Overlong => true,
                     }
             }
             (Wake::CallTimeout { work }, Ev::L1Down { server, .. }) => {
@@ -7188,6 +7206,98 @@ mod ties {
 
     fn seen(t: &str, neuron: &str) -> (String, String) {
         (t.to_string(), neuron.to_string())
+    }
+
+    /// Junk from a `serve` process with two calls running is a note, not a
+    /// failure (3.2), so it does not end the wait of either: read at the
+    /// first call's timeout, it goes after that timeout's error (#73). With
+    /// one call running it fails that call, and goes first.
+    #[test]
+    fn junk_goes_before_a_timeout_only_when_it_fails_that_call() {
+        for (calls, junk_first) in [(2, false), (1, true)] {
+            let dir = std::env::temp_dir().join(format!("neuron-tie-junk{calls}-{}", std::process::id()));
+            std::fs::create_dir_all(&dir).expect("temp dir");
+            let path = dir.join("network.json");
+            // A serve program that is ready for two calls and answers none.
+            let program = r#"read hello; echo '{"type":"ready","v":1,"maxInflight":2}'; exec cat >/dev/null"#;
+            let text = format!(
+                r#"{{"version": 0, "name": "tie",
+  "neurons": [{{"id": "src", "source": true}}, {{"id": "a", "serve": ["/bin/sh", "-c", {}], "timeout": 300}}],
+  "links": [{{"from": "src", "to": "a"}}]}}"#,
+                json::write(&Value::Str(program.into()))
+            );
+            std::fs::write(&path, text).expect("the network");
+            let (outer, files) = crate::runner::load_network_tree(&path).expect("the network loads");
+            let input = |at| Input {
+                at,
+                source: "src".into(),
+                payload: Value::Int(1),
+                replaces: None,
+                budget: None,
+            };
+            let ats: Vec<u64> = [0, 50].into_iter().take(calls).collect();
+            let mut eng = Engine::new_real(ats.iter().map(|&at| input(at)).collect(), 60_000);
+            eng.plant(&outer, &files, Some(&dir)).expect("the network is planted");
+            assert!(eng.start_serves_err().is_none());
+            let zero = eng.t_zero;
+            for (i, at) in ats.iter().enumerate() {
+                eng.heap.push(Reverse((zero + at, i as u64, Wake::Inject(i))));
+                eng.injections += 1;
+            }
+            // Until every call holds a slot of the process.
+            let server = eng.srv(eng.nodes.iter().position(|n| n.display == "a").expect("a"));
+            let deadline = std::time::Instant::now() + Duration::from_secs(20);
+            while eng.serves[&server].cur.as_ref().map_or(0, |p| p.slots.len()) < calls {
+                assert!(std::time::Instant::now() < deadline, "the calls did not start");
+                eng.real_step();
+            }
+            let gen = eng.serves[&server].cur.as_ref().expect("up").gen;
+            let timeout = eng
+                .heap
+                .iter()
+                .find_map(|Reverse((t, _, w))| matches!(w, Wake::CallTimeout { work: 0 }).then_some(*t))
+                .expect("the first call's timeout is armed");
+            eng.real.as_ref().expect("the real host").push_at(
+                timeout,
+                host::Ev::L1Line {
+                    server,
+                    gen,
+                    line: Line::Text("not json".into()),
+                },
+            );
+            let before = eng.events.len();
+            while eng.events[before..]
+                .iter()
+                .filter(|e| e.get("code").is_some() || e.get("what").and_then(Value::as_str) == Some("junk"))
+                .count()
+                < 2
+            {
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "no junk note and error: {:?}",
+                    &eng.events[before..]
+                );
+                eng.real_step();
+            }
+            let order: Vec<String> = eng.events[before..]
+                .iter()
+                .filter_map(
+                    |e| match (e.get("code").and_then(Value::as_str), e.get("what").and_then(Value::as_str)) {
+                        (Some(code), _) => Some(code.to_string()),
+                        (None, Some("junk")) => Some("junk note".to_string()),
+                        _ => None,
+                    },
+                )
+                .collect();
+            eng.kill_leftovers();
+            let _ = std::fs::remove_dir_all(&dir);
+            let want: &[&str] = if junk_first {
+                &["junk note", "junk"]
+            } else {
+                &["timeout", "junk note"]
+            };
+            assert_eq!(&order[..2], want, "{calls} calls: {order:?}");
+        }
     }
 
     /// A call's id may be another program's by the time the run ends (#83).
