@@ -3,7 +3,10 @@
 One section per release (a tag `v0.N.P` on `main`, [decision 0029](docs/decisions/0029-release-identity.md)).
 What each release speaks is in [docs/VERSIONS.md](docs/VERSIONS.md).
 
-## Unreleased
+## v0.18.2 (2026-12-18)
+
+Format minor 0.15, unchanged; level 1 protocol 1; peer wire 2. 460 fixtures (4 new). A file or a program's output
+that repeats a key in an object is now refused (#96): none of the agent-neuron repos has one, but check yours.
 
 - **A repeated key is not JSON** (issue #96, SPEC 2): an object that names one key twice was read as its
   first, where most other readers (and so a schema validator) keep its last, so `check` passed files the
