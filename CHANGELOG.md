@@ -10,6 +10,11 @@ What each release speaks is in [docs/VERSIONS.md](docs/VERSIONS.md).
   process is left (no leader, survivor, cap place or live group). The work list's front-dropping list is
   now one type for both.
 
+- **The MCP server survives a stderr it cannot write** (issue #86): its log lines were `eprintln!`, which
+  panics when stderr is gone (a closed terminal, a closed pipe), so the server ended with 101, at its start
+  or its exit, and a read error on stdin could skip killing an open run's programs. Every line goes through
+  `host::say` now, which loses a line it cannot write and changes nothing else.
+
 ## v0.18.1 (2026-12-17)
 
 Format minor 0.15, unchanged; level 1 protocol 1 (`itemsTo` is an optional field); peer wire 2. 456 fixtures (5 new).
