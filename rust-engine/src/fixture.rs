@@ -323,18 +323,38 @@ fn prog(pv: &Value, path: &str, errs: &mut Vec<String>) -> Prog {
 /// One call entry of CONFORMANCE 5.1 on its own: what the page host's
 /// programs answer (decision 0033). `when`, `as` and `args` are refused: the
 /// program was asked about this call, so there is nothing to match.
-pub fn call_entry_of(v: &Value) -> Result<CallEntry, String> {
+/// The value is the entry's: its reply moves into the entry, not copied (a
+/// page program's answer may be large). On a refusal the value comes back
+/// whole, for the message.
+pub fn call_entry_of(mut v: Value) -> Result<CallEntry, (String, Value)> {
     let mut errs = Vec::new();
     for k in ["when", "as", "args"] {
         if v.has(k) {
             errs.push(format!("'{}' is for a script, and a program answers one call", k));
         }
     }
-    let entry = call_entry(v, "page", 0, &mut errs);
+    // The reply is lent out while the entry is read: a null stands in.
+    let reply = match &mut v {
+        Value::Obj(fields) => fields
+            .iter_mut()
+            .find(|(k, _)| k == "reply")
+            .map(|(_, r)| std::mem::replace(r, Value::Null)),
+        _ => None,
+    };
+    let mut entry = call_entry(&v, "page", 0, &mut errs);
+    if let Some(reply) = reply {
+        if errs.is_empty() {
+            entry.reply = reply;
+        } else if let Value::Obj(fields) = &mut v {
+            if let Some((_, r)) = fields.iter_mut().find(|(k, _)| k == "reply") {
+                *r = reply;
+            }
+        }
+    }
     if errs.is_empty() {
         Ok(entry)
     } else {
-        Err(errs.join("; "))
+        Err((errs.join("; "), v))
     }
 }
 

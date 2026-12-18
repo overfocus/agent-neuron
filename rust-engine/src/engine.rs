@@ -96,9 +96,18 @@ impl PVal {
     /// run's printed answers carry the whole one (9.1, `as_full`).
     fn shaped(&self) -> Value {
         match self {
+            PVal::Json(v) if json::fits_in(v, TRACE_PAYLOAD_CAP) => {
+                // Surely no longer than the cap in bytes, so in characters:
+                // whole, and not written out to be measured.
+                Obj::new().str("type", "json").set("data", v.clone()).build()
+            }
             PVal::Json(v) => {
-                let text = json::write(v);
-                if text.chars().count() > TRACE_PAYLOAD_CAP {
+                // Only the start is needed: past 4 bytes a character of the
+                // cap, the text is surely longer than the cap, and its first
+                // cap characters are the preview. A long answer is not
+                // written whole for each event that shows it.
+                let (text, whole) = json::write_upto(v, 4 * TRACE_PAYLOAD_CAP);
+                if !whole || text.chars().count() > TRACE_PAYLOAD_CAP {
                     Obj::new()
                         .str("type", "json")
                         .str("preview", cut_chars(&text, TRACE_PAYLOAD_CAP))
@@ -1209,6 +1218,7 @@ impl Engine {
             .int("procs", self.l0s.len() as i64)
             .int("procsHeld", self.l0s.held() as i64)
             .int("procGhostWrites", self.l0s.ghost_writes as i64)
+            .int("wakes", self.heap.len() as i64)
             .int("signals", self.sigs.len() as i64)
             .int("traces", self.traces.len() as i64)
             .int("traceWorks", self.trace_works.len() as i64)
@@ -1356,13 +1366,23 @@ impl Engine {
         if self.real.is_some() && !self.reporting {
             return;
         }
-        if let Some(stream) = &mut self.stream {
-            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| stream(ev.clone())));
-        }
+        // The observer only reads the event, so it may go first; then the
+        // event moves to the stream when nothing else keeps it (a copy of
+        // every event was a good part of a call's cost on the page host).
         self.observer_sees(&ev);
         self.event_count += 1;
-        if self.answer_sink.is_none() && !self.hosting {
-            self.events.push(ev);
+        let keep = self.answer_sink.is_none() && !self.hosting;
+        match (&mut self.stream, keep) {
+            (Some(stream), true) => {
+                let copy = ev.clone();
+                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| stream(copy)));
+                self.events.push(ev);
+            }
+            (Some(stream), false) => {
+                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| stream(ev)));
+            }
+            (None, true) => self.events.push(ev),
+            (None, false) => {}
         }
     }
 
@@ -4441,7 +4461,9 @@ impl Engine {
         }
         let node = self.works[work].node;
         let sig = self.works[work].sig;
-        let rec = self.sigs[&sig].clone();
+        // Of the call's signal only its instance is needed (a gathered call's
+        // payload is every input: not copied).
+        let inst = self.sigs[&sig].inst;
         self.commit_call(work);
         // The call is over: its wake-ups (timeout, a late reply) are no-ops
         // from here, and its own forward can no longer cut it.
@@ -4457,13 +4479,13 @@ impl Engine {
                 Outcome::Fail { .. } => {}
             }
         }
-        match outcome.clone() {
+        match outcome {
             Outcome::Fail { code, msg } => {
                 self.emit_fail(work, code, &msg);
             }
             Outcome::Quiet => {
                 let reply = self.reply_signal(work, sig);
-                self.emit(rec.inst, self.sig_event(reply, "quiet").build());
+                self.emit(inst, self.sig_event(reply, "quiet").build());
             }
             Outcome::Answer {
                 payload,
@@ -4484,18 +4506,18 @@ impl Engine {
                 // ones (TRACE.md).
                 // Only of the outer network: an inner neuron's answer is
                 // sealed (2.6), also when it is not `exit` and links nowhere.
-                if self.nodes[node].out.is_empty() && !self.hosting && rec.inst == 0 {
+                if self.nodes[node].out.is_empty() && !self.hosting && inst == 0 {
                     match &mut self.answer_sink {
                         Some(sink) => sink(&printed(&payload)),
                         None => self.answers.push((self.disp(node), payload.clone())),
                     }
                 }
-                self.emit(rec.inst, ev);
+                self.emit(inst, ev);
                 // The ground's deposit (4.5): the engine reads the reply's
                 // payload for the named record fields — its own bookkeeping,
                 // never a routing read — and a write is one `ground` event,
                 // emitted immediately after its answer's event.
-                self.ground_deposit(rec.inst, node, reply, &payload);
+                self.ground_deposit(inst, node, reply, &payload);
                 // The forward is a signal on the same key and must not cut
                 // the call that made it; the slot of a level 1 call frees
                 // after the forward (6.2).
@@ -4505,9 +4527,6 @@ impl Engine {
                     self.forward_answer(work, reply, &to, items_to.as_deref(), &replaces, payload);
                 }
             }
-        }
-        if let Outcome::Fail { .. } = outcome {
-            // nothing else
         }
         if self.works[work].kind == WKind::Serve {
             self.free_slot(work);
@@ -4556,9 +4575,9 @@ impl Engine {
         // `each` (2.4, 4.4): one forward per item of the answer, in the
         // array's order, each a signal of its own caused by the answer. The
         // trace is not finished while an item is still to come.
-        let items: Vec<PVal> = match (&payload, self.nodes[node].each) {
-            (PVal::Json(Value::Arr(items)), true) => items.iter().cloned().map(payload_of).collect(),
-            _ => {
+        let items: Vec<PVal> = match (payload, self.nodes[node].each) {
+            (PVal::Json(Value::Arr(items)), true) => items.into_iter().map(payload_of).collect(),
+            (payload, _) => {
                 self.forward_one(work, reply, to, replaces, payload);
                 return;
             }
@@ -4592,12 +4611,16 @@ impl Engine {
     fn forward_one(&mut self, work: usize, reply: u64, to: &Option<Vec<usize>>, replaces: &KeyThree, payload: PVal) {
         let node = self.works[work].node;
         let incoming_key = self.sigs[&self.works[work].sig].replaces.clone();
-        let rec = self.sigs[&reply].clone();
+        // The answer's own fields this needs, not a copy of it: an `each`
+        // answer's payload is every item, and a copy for each item would cost
+        // the square of their number.
+        let (hops, trace, inst, owner_call) = {
+            let rec = &self.sigs[&reply];
+            (rec.hops, rec.trace, rec.inst, rec.owner_call)
+        };
         let targets = match to {
-            Some(subset) => {
-                let named: HashSet<usize> = subset.iter().copied().collect();
-                self.nodes[node].out.iter().copied().filter(|n| named.contains(n)).collect()
-            }
+            // Outgoing links already, each once, in link order (resolve_to).
+            Some(subset) => subset.clone(),
             None => {
                 // 4.4 and 4.5: an omitted `to` routes by the draw of 4.5 when
                 // the network declares `select`, and along every link as at
@@ -4625,13 +4648,13 @@ impl Engine {
             node,
             targets,
             payload,
-            rec.hops + 1,
+            hops + 1,
             None,
             Some(reply),
             key,
-            Some(rec.trace),
-            rec.inst,
-            rec.owner_call,
+            Some(trace),
+            inst,
+            owner_call,
         );
         if self.nodes[node].gather {
             // The forwards of one answer are one emission (5.4): one gather.
@@ -4779,7 +4802,7 @@ fn script_lines(reply: &Value, re: u64) -> (Vec<Line>, bool, bool) {
     let mut crash = false;
     let mut hang = false;
     let fields = match reply {
-        Value::Obj(fields) => fields.clone(),
+        Value::Obj(fields) => fields,
         _ => return (lines, crash, hang),
     };
     let get = |k: &str| fields.iter().find(|(f, _)| f == k).map(|(_, v)| v);
@@ -5110,7 +5133,8 @@ impl Engine {
         }
         let prog = self.nodes[self.srv(node)].prog.clone();
         let entry = self.match_call_entry(&prog, work, false);
-        self.works[work].entry = Some(entry.clone());
+        let after = entry.after;
+        self.works[work].entry = Some(entry);
         self.reserve_call(work);
         self.works[work].st = WSt::Running;
         re = {
@@ -5126,7 +5150,6 @@ impl Engine {
         };
         self.works[work].re = re;
         self.effect_begun(work);
-        let after = entry.after;
         self.arm(self.now + after, Wake::L1Reply { work });
         self.arm(self.now + self.nodes[node].timeout, Wake::CallTimeout { work });
     }
@@ -5189,7 +5212,7 @@ impl Engine {
         // for that program ignores the cancel: `reply_line` discards it and
         // frees the slot (3.2), which commits the cut call.
         let gen = self.proc_of(node).map(|p| p.gen).unwrap_or(0);
-        let entry = self.works[work].entry.clone().expect("the call has an entry");
+        let entry = self.works[work].entry.as_ref().expect("the call has an entry");
         // A program with `onCancel` abandons its scheduled reply once the
         // cancel arrives: only the cancel's reply answers it (CONFORMANCE 5.1).
         if entry.on_cancel.is_some() && self.slot_cancelled(node, work) {
@@ -5408,7 +5431,15 @@ impl Engine {
         }
         match value.get("type").and_then(|v| v.as_str()).unwrap_or_default() {
             "answer" => match self.validate_reply(&value, self.works[work].node) {
-                Ok((payload, to, replaces, items_to)) => {
+                Ok((to, replaces, items_to)) => {
+                    // The line is the engine's now: its payload moves out.
+                    let payload = match value {
+                        Value::Obj(mut fields) => {
+                            let at = fields.iter().position(|(k, _)| k == "payload").expect("validated");
+                            fields.swap_remove(at).1
+                        }
+                        _ => unreachable!("an answer line is an object"),
+                    };
                     let payload = payload_of(payload);
                     self.call_replied(
                         work,
@@ -5456,7 +5487,7 @@ impl Engine {
         &self,
         value: &Value,
         node: usize,
-    ) -> Result<(Value, Option<Vec<usize>>, KeyThree, Option<Vec<Option<Vec<usize>>>>), String> {
+    ) -> Result<(Option<Vec<usize>>, KeyThree, Option<Vec<Option<Vec<usize>>>>), String> {
         let Some(payload) = value.get("payload") else {
             return Err("the answer has no payload".into());
         };
@@ -5471,9 +5502,17 @@ impl Engine {
             }
             Some(_) => return Err("replaces is neither a string nor null".into()),
         };
+        // The neuron's outgoing links by id, made once: an `itemsTo` of n
+        // items looks n ids up, and a scan of the links for each would make a
+        // reply of n items to n links cost n squared.
+        let links = if value.get("to").is_some() || value.get("itemsTo").is_some() {
+            self.out_by_id(node)
+        } else {
+            HashMap::new()
+        };
         let to = match value.get("to") {
             None => None,
-            Some(v) => Some(self.resolve_to(v, node, "to")?),
+            Some(v) => Some(Self::resolve_to(&links, v, "to")?),
         };
         // `itemsTo` (3.2, decision 0034): one `to` or `null` per item of an
         // `each` answer.
@@ -5492,45 +5531,54 @@ impl Engine {
                 for entry in entries {
                     out.push(match entry {
                         Value::Null => None,
-                        v => Some(self.resolve_to(v, node, "itemsTo")?),
+                        v => Some(Self::resolve_to(&links, v, "itemsTo")?),
                     });
                 }
                 Some(out)
             }
             Some(_) => return Err("itemsTo is an array of tos".into()),
         };
-        Ok((payload.clone(), to, replaces, items_to))
+        Ok((to, replaces, items_to))
     }
 
     /// A reply's `to`, or one entry of its `itemsTo` (3.2): neuron ids, each
     /// an outgoing link of the neuron or a counted entry (2.11) naming every
     /// copy of it that is one, each once.
-    fn resolve_to(&self, v: &Value, node: usize, what: &str) -> Result<Vec<usize>, String> {
+    /// The links named, each once, in the neuron's link order (4.4: a
+    /// forward goes along its links in their order, whatever order `to`
+    /// names them in).
+    fn resolve_to(links: &HashMap<&str, Vec<(usize, usize)>>, v: &Value, what: &str) -> Result<Vec<usize>, String> {
         let Value::Arr(items) = v else {
             return Err(format!("{what} is an array of neuron ids"));
         };
-        let mut named: Vec<usize> = Vec::new();
+        let mut named: Vec<(usize, usize)> = Vec::new();
         for item in items {
             let Some(id) = item.as_str() else {
                 return Err(format!("{what} is an array of neuron ids"));
             };
-            // One outgoing link by its id; or a counted entry's id, every
-            // copy of it the neuron links to (2.11).
-            let mut found = false;
-            for &t in &self.nodes[node].out {
-                let n = &self.nodes[t];
-                if n.display == id || n.copy_of.as_deref() == Some(id) {
-                    found = true;
-                    if !named.contains(&t) {
-                        named.push(t);
-                    }
-                }
-            }
-            if !found {
+            let Some(ts) = links.get(id) else {
                 return Err(format!("{what} names '{}', which is not an outgoing link", id));
+            };
+            named.extend_from_slice(ts);
+        }
+        named.sort_unstable();
+        named.dedup();
+        Ok(named.into_iter().map(|(_, t)| t).collect())
+    }
+
+    /// A neuron's outgoing links by id: each link under its own id, and each
+    /// copy of a counted entry under the entry's id too (2.11), in link order.
+    /// Each is (its place in the neuron's links, the neuron).
+    fn out_by_id(&self, node: usize) -> HashMap<&str, Vec<(usize, usize)>> {
+        let mut links: HashMap<&str, Vec<(usize, usize)>> = HashMap::new();
+        for (pos, &t) in self.nodes[node].out.iter().enumerate() {
+            let n = &self.nodes[t];
+            links.entry(n.display.as_str()).or_default().push((pos, t));
+            if let Some(entry) = n.copy_of.as_deref() {
+                links.entry(entry).or_default().push((pos, t));
             }
         }
-        Ok(named)
+        links
     }
 
     fn slot_index_cancelled(&self, node: usize, slot_ix: usize) -> bool {
@@ -6959,9 +7007,9 @@ impl Engine {
             let who = self.nodes[self.works[work].node].prog.clone();
             let t = self.now_t();
             let v = self.programs.as_mut().expect("checked").call(&who, &value, t);
-            match crate::fixture::call_entry_of(&v) {
+            match crate::fixture::call_entry_of(v) {
                 Ok(entry) => return entry,
-                Err(why) => self.harness_failure(format!(
+                Err((why, v)) => self.harness_failure(format!(
                     "the program of '{}' answered a call with {}: {}",
                     who,
                     crate::json::write(&v),
