@@ -5,6 +5,16 @@ What each release speaks is in [docs/VERSIONS.md](docs/VERSIONS.md).
 
 ## Unreleased
 
+- **A call costs about half as much, and an `itemsTo` answer no longer costs the square of its items** (the
+  page host's swarm, measured with `examples/page_bench.rs`; no behaviour changes, 456 fixtures as before).
+  An `each` answer of n items, each with its own `to`, looked every id up along every link and filtered every
+  link for every item: now one index of the links a reply. Payloads move from the program's reply to the
+  forwards instead of being copied at each step (the call entry, the reply line, `validate_reply`, the
+  outcome, the items), an event moves to the stream when the engine keeps no copy, and the trace's 2000-
+  character cut no longer writes a payload as JSON to measure it when it is surely shorter (and writes no
+  more than the start of one that is longer). At 800 drones, a tenth of a second a tick: 504K instructions a
+  call before, 187K now; in the WebAssembly page host under Node, 870 ms of work a second of flight before,
+  about 400 now. `stats()` also gives `wakes`, the engine's pending wake-ups.
 - **A live run lets go of its process records too** (issue #101): one record per level 0 call was kept for
   the whole run. It now goes, like the work records of v0.18.0, once its work record has and nothing of its
   process is left (no leader, survivor, cap place or live group). The work list's front-dropping list is

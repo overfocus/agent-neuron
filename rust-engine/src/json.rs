@@ -378,6 +378,104 @@ pub fn write(v: &Value) -> String {
     out
 }
 
+/// Is `write(v)` surely at most `limit` bytes? Worked out without writing
+/// it: exact for everything but a float, which counts as 40 bytes when it is
+/// 0 or of a size from 1e-5 to 1e16 (its whole decimal is shorter) and is
+/// not vouched for otherwise. False means "maybe not", never "no".
+pub fn fits_in(v: &Value, limit: usize) -> bool {
+    fn add(v: &Value, room: &mut usize) -> bool {
+        let take = |room: &mut usize, n: usize| -> bool {
+            if n > *room {
+                false
+            } else {
+                *room -= n;
+                true
+            }
+        };
+        match v {
+            Value::Null => take(room, 4),
+            Value::Bool(_) => take(room, 5),
+            Value::Int(_) => take(room, 20),
+            Value::Float(f) => {
+                let a = f.get().abs();
+                (a == 0.0 || (1e-5..1e16).contains(&a)) && take(room, 40)
+            }
+            Value::Str(s) => take(room, str_len(s)),
+            Value::Arr(items) => take(room, 1 + items.len().max(1)) && items.iter().all(|i| add(i, room)),
+            Value::Obj(entries) => {
+                take(room, 1 + entries.len().max(1)) && entries.iter().all(|(k, v)| take(room, str_len(k) + 1) && add(v, room))
+            }
+        }
+    }
+    let mut room = limit;
+    add(v, &mut room)
+}
+
+/// The bytes `write_str` writes for `s`, quotes included.
+fn str_len(s: &str) -> usize {
+    2 + s
+        .bytes()
+        .map(|b| match b {
+            b'"' | b'\\' | b'\n' | b'\r' | b'\t' | 0x08 | 0x0c => 2,
+            b if b < 0x20 => 6,
+            _ => 1,
+        })
+        .sum::<usize>()
+}
+
+/// The start of `v`'s text: all of it, or, once it passes `limit` bytes,
+/// what was written by then (stopping between items, so it is always the
+/// start of `write(v)`). True when it is all of it. The trace's preview of a
+/// long payload needs only its start (engine `PVal::shaped`).
+pub fn write_upto(v: &Value, limit: usize) -> (String, bool) {
+    let mut out = String::new();
+    let whole = write_into_upto(v, &mut out, limit);
+    (out, whole)
+}
+
+fn write_into_upto(v: &Value, out: &mut String, limit: usize) -> bool {
+    match v {
+        Value::Arr(items) => {
+            out.push('[');
+            for (i, item) in items.iter().enumerate() {
+                if out.len() > limit {
+                    return false;
+                }
+                if i > 0 {
+                    out.push(',');
+                }
+                if !write_into_upto(item, out, limit) {
+                    return false;
+                }
+            }
+            out.push(']');
+            true
+        }
+        Value::Obj(entries) => {
+            out.push('{');
+            for (i, (k, v)) in entries.iter().enumerate() {
+                if out.len() > limit {
+                    return false;
+                }
+                if i > 0 {
+                    out.push(',');
+                }
+                write_str(k, out);
+                out.push(':');
+                if !write_into_upto(v, out, limit) {
+                    return false;
+                }
+            }
+            out.push('}');
+            true
+        }
+        other => {
+            write_into(other, out);
+            true
+        }
+    }
+}
+
 fn write_into(v: &Value, out: &mut String) {
     match v {
         Value::Null => out.push_str("null"),
@@ -472,7 +570,44 @@ impl Default for Obj {
 
 #[cfg(test)]
 mod tests {
-    use super::parse;
+
+    #[test]
+    fn write_upto_is_the_start_of_the_text_and_whole_when_it_fits() {
+        let v = parse(r#"{"a":[1,2.5,"x\ny",{"b":null,"c":[true,false]}],"d":"\u00e9\u00e9\u00e9","e":[[],[[]],{}]}"#).unwrap();
+        let full = write(&v);
+        for limit in 0..full.len() + 4 {
+            let (text, whole) = write_upto(&v, limit);
+            assert!(full.starts_with(&text), "limit {limit}: {text} is not the start of {full}");
+            assert_eq!(whole, text == full, "limit {limit}");
+            if !whole {
+                assert!(text.len() > limit, "limit {limit}: stopped at {} bytes", text.len());
+            }
+        }
+        assert_eq!(write_upto(&v, full.len()), (full.clone(), true));
+        assert_eq!(write_upto(&Value::Int(7), 0), ("7".into(), true));
+    }
+
+    #[test]
+    fn fits_in_never_vouches_for_a_text_that_is_longer() {
+        let texts = [
+            r#"{"a":[1,2.5,"x\ny\u0001\"q\\",{"b":null,"c":[true,false]}],"d":"\u00e9\u00e9","e":[[],[[]],{}]}"#,
+            r#"[0.0,-0.0,1e-5,9.999e15,-123.456,0.1,1e300,1e-300,-1.7976931348623157e308]"#,
+            r#""\u0000\u001f\t""#,
+            r#"[[],{},"",0]"#,
+        ];
+        for t in texts {
+            let v = parse(t).unwrap();
+            let len = write(&v).len();
+            for limit in 0..len + 400 {
+                if fits_in(&v, limit) {
+                    assert!(len <= limit, "{t}: vouched for {limit} bytes, is {len}");
+                }
+            }
+        }
+        // It vouches for ordinary values with room to spare.
+        assert!(fits_in(&parse(r#"{"t":12,"me":[1.5,2.25,10]}"#).unwrap(), 2000));
+    }
+    use super::{fits_in, parse, write, write_upto, Value};
 
     fn nested(depth: usize, containers: &[(&str, &str)]) -> String {
         let mut text = String::new();
