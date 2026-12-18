@@ -451,6 +451,27 @@ fn desk_empty_edit_is_an_error_reply_not_a_quiet() {
 }
 
 #[test]
+fn desk_error_replies_are_json_whatever_they_quote() {
+    // An answer whose kind holds a tab (a valid escape in the request): the
+    // 400's body quotes it, and is JSON all the same (issue #89).
+    let temp = Temp::new("error-json");
+    let net = temp.write("network.json", &human_network("", false));
+    let inputs = inputs_file(&temp, &[("0", "src", "\"proposed\"")]);
+    let mut run = Run::start(&temp, &net, &inputs, &[]);
+    let (port, token) = run.desk();
+    let state = wait_items(&mut run, port, &token, 1);
+    let item = extract_id(&state, 0).expect("the item's id");
+    let r = post(port, &token, &format!("{{\"item\":\"{item}\",\"kind\":\"a\\tb\\r\"}}"));
+    assert_eq!(r.code, 400, "{}", r.body);
+    let body = rust_engine::json::parse(&r.body).unwrap_or_else(|e| panic!("not JSON ({e}): {:?}", r.body));
+    let msg = body.get("error").and_then(|v| v.as_str()).expect("an error message");
+    assert!(msg.contains("a\tb\r"), "{msg:?}");
+    // The item still waits; a proper answer settles it.
+    answer_ok(&mut run, port, &token, &item, "edit", Some("after the bad one"));
+    assert_eq!(run.out().trim(), "after the bad one");
+}
+
+#[test]
 fn desk_newer_input_withdraws_a_question() {
     // A newer input with the key (5.4) cuts the running human call: its item
     // is withdrawn, an answer to it is refused, and the newer question runs

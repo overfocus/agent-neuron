@@ -696,10 +696,7 @@ fn serve(mut stream: TcpStream, shared: Arc<Shared>, wake: impl Fn() + Send + Sy
                             .build();
                         crate::host::say(&format!("desk refused: {}", json::write(&note)));
                         drop(book);
-                        let body = format!(
-                            "{{\"error\":\"{} may not answer this item (it is not granted to them)\"}}",
-                            escape_json(&person.name)
-                        );
+                        let body = error_body(&format!("{} may not answer this item (it is not granted to them)", person.name));
                         let _ = write_csp_response(&mut stream, 403, &head, "", &body);
                         return;
                     }
@@ -713,10 +710,7 @@ fn serve(mut stream: TcpStream, shared: Arc<Shared>, wake: impl Fn() + Send + Sy
                         };
                         if let Some(None) = chosen {
                             drop(book);
-                            let body = format!(
-                                "{{\"error\":\"the item has no option '{}'\"}}",
-                                escape_json(option.as_deref().unwrap_or(""))
-                            );
+                            let body = error_body(&format!("the item has no option '{}'", option.as_deref().unwrap_or("")));
                             let _ = write_csp_response(&mut stream, 400, &head, "", &body);
                             return;
                         }
@@ -801,7 +795,7 @@ fn serve(mut stream: TcpStream, shared: Arc<Shared>, wake: impl Fn() + Send + Sy
                     ("cache-control", "no-store"),
                     ("x-content-type-options", "nosniff"),
                 ];
-                let body = format!("{{\"error\":\"{}\"}}", escape_json(&why));
+                let body = error_body(&why);
                 let _ = write_csp_response(&mut stream, 400, &head, "", &body);
             }
         }
@@ -898,16 +892,10 @@ fn answer_post(body: &[u8]) -> Result<Posted, String> {
     })
 }
 
-fn escape_json(s: &str) -> String {
-    s.chars()
-        .map(|c| match c {
-            '"' => "\\\"".to_string(),
-            '\\' => "\\\\".to_string(),
-            '\n' => "\\n".to_string(),
-            '\r' => String::new(),
-            c => c.to_string(),
-        })
-        .collect()
+/// A desk error reply's body, `{"error": msg}`: written by the JSON writer,
+/// so whatever the message holds (a name, an option, a tab), it is JSON.
+fn error_body(msg: &str) -> String {
+    json::write(&json::Obj::new().str("error", msg).build())
 }
 
 // -- The request ------------------------------------------------------------
