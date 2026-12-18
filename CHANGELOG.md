@@ -10,6 +10,10 @@ What each release speaks is in [docs/VERSIONS.md](docs/VERSIONS.md).
   process is left (no leader, survivor, cap place or live group). The work list's front-dropping list is
   now one type for both.
 
+- **The desk's error replies are always JSON** (issue #89): they were built by hand, escaping only a quote, a
+  backslash and a line feed, so a tab in an answer's `kind` (or a person's name, or an option) made a 400
+  whose body was not JSON, and the desk page showed no message. The JSON writer builds them now.
+
 ## v0.18.1 (2026-12-17)
 
 Format minor 0.15, unchanged; level 1 protocol 1 (`itemsTo` is an optional field); peer wire 2. 456 fixtures (5 new).
