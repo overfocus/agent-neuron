@@ -582,4 +582,12 @@ fn a_live_run_lets_go_of_the_work_records_of_forgotten_traces() {
     assert_eq!(get("works"), n as u64, "{}", rust_engine::json::write(&stats));
     assert!(get("held") < 40, "most records let go: {}", rust_engine::json::write(&stats));
     assert_eq!(get("ghostWrites"), 0, "{}", rust_engine::json::write(&stats));
+    // Each call was a process (level 0): its record goes too (issue #101).
+    assert_eq!(get("procs"), n as u64, "{}", rust_engine::json::write(&stats));
+    assert!(
+        get("procsHeld") < 40,
+        "most process records let go: {}",
+        rust_engine::json::write(&stats)
+    );
+    assert_eq!(get("procGhostWrites"), 0, "{}", rust_engine::json::write(&stats));
 }
