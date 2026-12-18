@@ -33,6 +33,11 @@ What each release speaks is in [docs/VERSIONS.md](docs/VERSIONS.md).
   backslash and a line feed, so a tab in an answer's `kind` (or a person's name, or an option) made a 400
   whose body was not JSON, and the desk page showed no message. The JSON writer builds them now.
 
+- **The MCP server survives a stderr it cannot write** (issue #86): its log lines were `eprintln!`, which
+  panics when stderr is gone (a closed terminal, a closed pipe), so the server ended with 101, at its start
+  or its exit, and a read error on stdin could skip killing an open run's programs. Every line goes through
+  `host::say` now, which loses a line it cannot write and changes nothing else.
+
 ## v0.18.1 (2026-12-17)
 
 Format minor 0.15, unchanged; level 1 protocol 1 (`itemsTo` is an optional field); peer wire 2. 456 fixtures (5 new).

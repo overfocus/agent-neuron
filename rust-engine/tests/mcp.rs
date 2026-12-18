@@ -1792,3 +1792,39 @@ fn the_server_leaves_when_the_client_closes() {
     let extra = c.lines.recv_timeout(Duration::from_secs(2));
     assert!(extra.is_err(), "the server said more after it left: {extra:?}");
 }
+
+/// A server whose stderr cannot be written loses its lines and nothing else
+/// (issue #86): it starts, and ends with 0 when its client goes, where an
+/// `eprintln!` on the dead stderr panicked (exit 101).
+#[test]
+fn a_dead_stderr_does_not_end_the_server_with_a_panic() {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_neuron-engine"))
+        .arg("mcp")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("the server starts");
+    // The read end of stderr closes: every write to it fails from here.
+    drop(child.stderr.take());
+    let mut stdin = child.stdin.take().expect("stdin");
+    let mut out = std::io::BufReader::new(child.stdout.take().expect("stdout"));
+    writeln!(
+        stdin,
+        r#"{{"jsonrpc":"2.0","id":1,"method":"initialize","params":{{"protocolVersion":"2025-06-18","capabilities":{{}},"clientInfo":{{"name":"t","version":"1"}}}}}}"#
+    )
+    .expect("a request");
+    let mut line = String::new();
+    out.read_line(&mut line).expect("an answer");
+    assert!(line.contains("\"result\""), "{line}");
+    drop(stdin);
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let status = loop {
+        if let Some(s) = child.try_wait().expect("wait") {
+            break s;
+        }
+        assert!(Instant::now() < deadline, "the server did not end");
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert_eq!(status.code(), Some(0), "{status:?}");
+}
