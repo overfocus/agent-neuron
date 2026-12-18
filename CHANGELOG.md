@@ -38,6 +38,10 @@ What each release speaks is in [docs/VERSIONS.md](docs/VERSIONS.md).
   or its exit, and a read error on stdin could skip killing an open run's programs. Every line goes through
   `host::say` now, which loses a line it cannot write and changes nothing else.
 
+- **A peer worker survives a stderr it cannot write**, as the MCP server does (#86): its readiness line
+  (`listening on ...`) was `eprintln!`, so a worker started with its stderr pipe already closed panicked
+  before it listened. Its lines go through `host::say` too.
+
 - **`check` says a bad id once, and nothing else of it** (issue #91): two neurons whose ids were not ids were
   one neuron `""` to the graph checks, which then reported a duplicated link ` -> ` and a cycle without
   `maxHops` the file never wrote; and an entry whose neuron file was refused hid its own bad id. The graph

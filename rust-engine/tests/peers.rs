@@ -9,6 +9,7 @@ use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
 
 static COUNTER: AtomicUsize = AtomicUsize::new(0);
 
@@ -4590,4 +4591,48 @@ fn a_crash_on_one_place_of_a_shared_serve_leaves_the_other_alone() {
     assert_eq!(count(&trace, "\"what\":\"restart\""), 1, "one restart, on the peer: {trace}");
     // Started once here, once on the peer, and once more on the peer.
     assert_eq!(std::fs::read_to_string(&log).unwrap_or_default().lines().count(), 3);
+}
+
+/// A worker whose stderr reader went away (a supervisor that closed its
+/// pipe) still serves: its log lines are lost, not a panic that ends it.
+#[test]
+fn a_peer_with_a_dead_stderr_still_serves() {
+    let temp = Temp::new("deadlog");
+    let net = temp.write("net.json", NET);
+    let inputs = temp.write("inputs.jsonl", INPUTS);
+    let home = Temp::new("deadlog-worker");
+    let port = free_port();
+    let mut child = Command::new(engine())
+        .current_dir(&home.dir)
+        .args(["peer", "--listen", &format!("127.0.0.1:{}", port), "--token", TOKEN, "--name", "b"])
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("the peer starts");
+    // The read end of stderr closes before the peer's first line: every write
+    // to it fails from here.
+    drop(child.stderr.take());
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while std::net::TcpStream::connect(("127.0.0.1", port)).is_err() {
+        if let Some(s) = child.try_wait().expect("wait") {
+            panic!("the peer ended before listening: {s:?}");
+        }
+        assert!(Instant::now() < deadline, "the peer did not listen");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let peers = temp.write("peers.json", &peers_text(port, TOKEN, "{\"worker\": \"b\"}"));
+    let out = run(
+        &temp,
+        &net,
+        &inputs,
+        &temp.path("t.json"),
+        &["--peers", peers.to_str().expect("a path")],
+        &[],
+    );
+    let alive = child.try_wait().expect("wait").is_none();
+    let _ = child.kill();
+    let _ = child.wait();
+    assert!(out.status.success(), "the peer run failed: {}", stderr(&out));
+    assert!(stdout(&out).contains("\"n\":1"), "the answer: {}", stdout(&out));
+    assert!(alive, "the peer ended");
 }
