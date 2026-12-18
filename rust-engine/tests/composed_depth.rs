@@ -195,3 +195,33 @@ fn the_binary_refuses_a_very_deep_chain_without_aborting() {
     assert_eq!(ran.status.code(), Some(1), "{err}");
     assert!(err.contains("nest deeper than the engine's limit"), "{err}");
 }
+
+/// A cycle that closes through a file the load reached first on another path
+/// (the outer file names `b` and `c`, which name each other): refused as a
+/// cycle (2.6) by load and check alike, not planted without end.
+#[test]
+fn a_cycle_through_a_file_loaded_on_another_path_is_refused() {
+    let temp = Temp::new("cycle");
+    temp.write(
+        "b.json",
+        r#"{"version":0,"neurons":[{"id":"x","network":"c.json"}],"entry":"x","exit":"x"}"#,
+    );
+    temp.write(
+        "c.json",
+        r#"{"version":0,"neurons":[{"id":"y","network":"b.json"}],"entry":"y","exit":"y"}"#,
+    );
+    let root = temp.write(
+        "network.json",
+        r#"{"version":0,"neurons":[{"id":"s","source":true},{"id":"b","network":"b.json"},{"id":"c","network":"c.json"}],"links":[{"from":"s","to":"b"},{"from":"s","to":"c"}]}"#,
+    );
+    let Err(refusal) = runner::load_network_tree(&root) else {
+        panic!("a cycle through a file loaded on another path is refused")
+    };
+    assert_eq!(refusal.len(), 1, "{refusal:?}");
+    assert!(refusal[0].contains("composed file cycle"), "{}", refusal[0]);
+    let errs = errors(&root);
+    assert!(
+        !errs.is_empty() && errs.iter().all(|e| e.contains("composed file cycle")),
+        "{errs:?}"
+    );
+}

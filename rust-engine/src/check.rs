@@ -77,6 +77,9 @@ struct Walk {
 /// `MAX_COMPOSED_DEPTH` is an error at its `network` key, and not walked.
 /// Returns how many levels of composed files lie below this one.
 fn visit(path: &Path, name: &str, composed: bool, depth: usize, out: &mut Vec<Diag>, walk: &mut Walk) -> usize {
+    // A file is walked once: one first reached on a path at the depth limit
+    // has its composed files cut off there, and they are not walked again
+    // from a shallower path (the tree already has the depth error).
     if !walk.seen.insert(path.to_path_buf()) {
         return walk.height.get(path).copied().unwrap_or(0);
     }
