@@ -5,6 +5,9 @@ What each release speaks is in [docs/VERSIONS.md](docs/VERSIONS.md).
 
 ## Unreleased
 
+- **The page host refuses a `pingEvery` under 1 ms**: 0 (or a negative number, NaN or Infinity, which
+  became 0) made a `serve` program's ping fall due at the instant it fired, and the page's first `advance`
+  never returned. `openPage` now refuses it as `run --ping` does, and the engine takes at least 1.
 - **A live run lets go of its process records too** (issue #101): one record per level 0 call was kept for
   the whole run. It now goes, like the work records of v0.18.0, once its work record has and nothing of its
   process is left (no leader, survivor, cap place or live group). The work list's front-dropping list is

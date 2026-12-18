@@ -278,3 +278,45 @@ fn a_page_that_runs_for_ever_holds_only_what_its_open_traces_need() {
     assert_eq!(held(&eng, "ghostWrites"), 0);
     assert!(held(&eng, "signals") <= 64, "{}", json::write(&eng.page_stats()));
 }
+
+/// `pingEvery` as `run --ping` takes it: whole ms, at least 1 (a ping every
+/// 0 ms would be due again at the instant it fired).
+#[test]
+fn the_page_ping_interval_is_at_least_a_millisecond() {
+    assert_eq!(Engine::page_ping_every(3_600_000.0), Ok(3_600_000));
+    assert_eq!(Engine::page_ping_every(1.0), Ok(1));
+    for bad in [0.0, 0.5, -5.0, f64::NAN, f64::INFINITY] {
+        assert!(Engine::page_ping_every(bad).is_err(), "{bad} was taken");
+    }
+}
+
+/// A page host made with a ping interval of 0 still moves on: before, its
+/// `serve` processes' pings fell due at the instant they fired, and the
+/// first advance never returned.
+#[test]
+fn a_page_host_with_no_ping_interval_still_advances() {
+    struct Quiet;
+    impl Programs for Quiet {
+        fn start(&mut self, _prog: &str, _gen: usize) -> Value {
+            json::parse("{}").unwrap()
+        }
+        fn call(&mut self, _prog: &str, _input: &Value, _t: i64) -> Value {
+            json::parse(r#"{"after":1,"reply":{"quiet":true}}"#).unwrap()
+        }
+    }
+    let file = r#"{"version":0,"name":"p","neurons":[{"id":"s","source":true},{"id":"a","serve":["a"]}],"links":[{"from":"s","to":"a"}]}"#;
+    let mut diags = Vec::new();
+    let net = rust_engine::net::expand(rust_engine::net::check_text(file, None, false, &mut diags));
+    let mut eng = Engine::paged(Box::new(Quiet), 0);
+    eng.plant(&net, &Default::default(), None).expect("it plants");
+    assert!(eng.start_serves_err().is_none());
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        eng.page_inject(json::parse(r#"{"source":"s","payload":1}"#).unwrap())
+            .expect("inject");
+        eng.advance(50);
+        let _ = tx.send(eng.page_now());
+    });
+    let now = rx.recv_timeout(std::time::Duration::from_secs(20)).expect("advance(50) returned");
+    assert_eq!(now, 50);
+}

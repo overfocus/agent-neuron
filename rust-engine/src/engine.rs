@@ -1124,8 +1124,20 @@ impl Engine {
     /// (`advance`) and fed injections as they come (`page_inject`). Like a
     /// live run it is never over and keeps no events: each goes to the stream.
     /// Plant, then `start_serves_err`, then advance.
+    /// The page's `pingEvery` (page.mjs), as `run --ping` takes it: whole
+    /// ms, at least 1. A ping every 0 ms would be due again at the instant
+    /// it fired, and the page would never get past it.
+    pub fn page_ping_every(ms: f64) -> Result<u64, String> {
+        if ms.is_finite() && ms >= 1.0 && ms <= u64::MAX as f64 {
+            Ok(ms as u64)
+        } else {
+            Err(format!("pingEvery is a number of ms, at least 1, not {ms}"))
+        }
+    }
+
+    /// The page host. `ping_every` is at least 1 (`page_ping_every`).
     pub fn paged(programs: Box<dyn Programs>, ping_every: u64) -> Engine {
-        let mut eng = Engine::new(Vec::new(), HashMap::new(), HashMap::new(), ping_every, Vec::new());
+        let mut eng = Engine::new(Vec::new(), HashMap::new(), HashMap::new(), ping_every.max(1), Vec::new());
         eng.programs = Some(programs);
         eng.live_inputs = true;
         eng.answer_sink = Some(Box::new(|_: &str| {}));
