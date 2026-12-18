@@ -101,6 +101,13 @@ pub unsafe extern "C" fn an_reply(ptr: *const u8, len: usize) {
 /// The network file's text is `len` bytes at `ptr`.
 #[no_mangle]
 pub unsafe extern "C" fn an_open(ptr: *const u8, len: usize, ping_every: f64) -> u32 {
+    let ping_every = match Engine::page_ping_every(ping_every) {
+        Ok(ms) => ms,
+        Err(why) => {
+            say(why);
+            return 1;
+        }
+    };
     let mut diags = Vec::new();
     let net = rust_engine::net::check_text(text(ptr, len), None, false, &mut diags);
     let errs: Vec<String> = diags.iter().filter(|d| d.error).map(|d| d.message.clone()).collect();
@@ -109,7 +116,7 @@ pub unsafe extern "C" fn an_open(ptr: *const u8, len: usize, ping_every: f64) ->
         return 1;
     }
     let net = rust_engine::net::expand(net);
-    let mut eng = Engine::paged(Box::new(Page), ping_every as u64);
+    let mut eng = Engine::paged(Box::new(Page), ping_every);
     eng.set_stream(Box::new(|ev: Value| {
         EVENTS.with(|e| {
             let mut e = e.borrow_mut();
