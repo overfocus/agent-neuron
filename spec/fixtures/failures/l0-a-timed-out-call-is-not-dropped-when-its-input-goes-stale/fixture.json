@@ -1,0 +1,24 @@
+{
+  "fixture": 0,
+  "description": "A level 0 call whose timeout is reported is not reported again when its input goes stale (5.4, issue #79): its program ignores the term, the second input on the key comes before the kill, and no drop, no second cancel or term follows.",
+  "notes": true,
+  "inputs": [
+    {"at":0,"source":"s","payload":1,"replaces":"k"},
+    {"at":150,"source":"s","payload":2,"replaces":"k"}
+  ],
+  "script": {
+    "a": {"calls":[{"when":1,"after":0,"ignoreTerm":true,"reply":{"hang":true}},{"when":2,"after":5,"reply":{"answer":"two"}}]},
+    "b": {"calls":[{"reply":{"quiet":true}}]}
+  },
+  "expect": [
+    {"type":"signal","t":0,"id":"#1","from":"s","to":["a"],"trace":"#1","hops":0,"replaces":"k","payload":{"type":"json","data":1}},
+    {"type":"error","t":100,"id":"#1","from":"s","to":["a"],"trace":"#1","hops":0,"neuron":"a","message":"timed out after 100 ms","code":"timeout","payload":{"type":"json","data":1}},
+    {"type":"note","t":100,"neuron":"a","what":"cancel"},
+    {"type":"note","t":100,"neuron":"a","what":"term"},
+    {"type":"signal","t":150,"id":"#2","from":"s","to":["a"],"trace":"#2","hops":0,"replaces":"k","payload":{"type":"json","data":2}},
+    {"type":"answer","t":155,"id":"#3","from":"a","to":["s"],"trace":"#2","replyTo":"#2","hops":1,"payload":{"type":"text","text":"two"}},
+    {"type":"signal","t":155,"id":"#4","from":"a","to":["b"],"trace":"#2","cause":"#3","hops":2,"replaces":"k","payload":{"type":"text","text":"two"}},
+    {"type":"quiet","t":155,"id":"#5","from":"b","to":["a"],"trace":"#2","replyTo":"#4","hops":3},
+    {"type":"note","t":2100,"neuron":"a","what":"kill"}
+  ]
+}

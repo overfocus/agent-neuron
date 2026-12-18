@@ -10,6 +10,11 @@ What each release speaks is in [docs/VERSIONS.md](docs/VERSIONS.md).
   process is left (no leader, survivor, cap place or live group). The work list's front-dropping list is
   now one type for both.
 
+- **A timed-out call is not reported again when its input goes stale** (issue #79, SPEC 5.4): a call whose
+  timeout's `error` was out, but whose program was still being stopped (a level 1 cancel unanswered, a level 0
+  program ignoring its term), was also dropped as `replaced`, with a second `cancel` (and `term`). One call
+  has one outcome: staleness now leaves it alone. 2 fixtures.
+
 ## v0.18.1 (2026-12-17)
 
 Format minor 0.15, unchanged; level 1 protocol 1 (`itemsTo` is an optional field); peer wire 2. 456 fixtures (5 new).
