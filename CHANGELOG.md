@@ -10,6 +10,11 @@ What each release speaks is in [docs/VERSIONS.md](docs/VERSIONS.md).
   process is left (no leader, survivor, cap place or live group). The work list's front-dropping list is
   now one type for both.
 
+- **`check` says a bad id once, and nothing else of it** (issue #91): two neurons whose ids were not ids were
+  one neuron `""` to the graph checks, which then reported a duplicated link ` -> ` and a cycle without
+  `maxHops` the file never wrote; and an entry whose neuron file was refused hid its own bad id. The graph
+  now passes over ends already reported, and a refused entry's id is said as an inline neuron's is.
+
 ## v0.18.1 (2026-12-17)
 
 Format minor 0.15, unchanged; level 1 protocol 1 (`itemsTo` is an optional field); peer wire 2. 456 fixtures (5 new).
