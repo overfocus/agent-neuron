@@ -3,6 +3,13 @@
 One section per release (a tag `v0.N.P` on `main`, [decision 0029](docs/decisions/0029-release-identity.md)).
 What each release speaks is in [docs/VERSIONS.md](docs/VERSIONS.md).
 
+## Unreleased
+
+- **A live run lets go of its process records too** (issue #101): one record per level 0 call was kept for
+  the whole run. It now goes, like the work records of v0.18.0, once its work record has and nothing of its
+  process is left (no leader, survivor, cap place or live group). The work list's front-dropping list is
+  now one type for both.
+
 ## v0.18.1 (2026-12-17)
 
 Format minor 0.15, unchanged; level 1 protocol 1 (`itemsTo` is an optional field); peer wire 2. 456 fixtures (5 new).

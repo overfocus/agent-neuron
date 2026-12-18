@@ -257,19 +257,25 @@ impl Work {
 /// a dropped record reads as what it was by then, done and emptied, and a
 /// write to one changes nothing (`ghost_writes` counts them; tests assert
 /// none). A run whose inputs are all known keeps every record.
-struct Works {
+struct Records<T> {
     base: usize,
-    list: std::collections::VecDeque<Work>,
-    ghost: Work,
+    list: std::collections::VecDeque<T>,
+    ghost: T,
+    /// What a let-go record reads as.
+    ghost_of: fn() -> T,
     ghost_writes: u64,
 }
 
-impl Works {
-    fn new() -> Works {
-        Works {
+/// The work records (see above).
+type Works = Records<Work>;
+
+impl<T> Records<T> {
+    fn new(ghost_of: fn() -> T) -> Records<T> {
+        Records {
             base: 0,
             list: std::collections::VecDeque::new(),
-            ghost: Work::ghost(),
+            ghost: ghost_of(),
+            ghost_of,
             ghost_writes: 0,
         }
     }
@@ -277,10 +283,10 @@ impl Works {
     fn len(&self) -> usize {
         self.base + self.list.len()
     }
-    fn push(&mut self, w: Work) {
+    fn push(&mut self, w: T) {
         self.list.push_back(w);
     }
-    fn get(&self, ix: usize) -> Option<&Work> {
+    fn get(&self, ix: usize) -> Option<&T> {
         if ix < self.base {
             Some(&self.ghost)
         } else {
@@ -288,17 +294,21 @@ impl Works {
         }
     }
     /// The records from `from` on, with their places.
-    fn from(&self, from: usize) -> impl Iterator<Item = &Work> {
+    fn from(&self, from: usize) -> impl Iterator<Item = &T> {
         self.list.iter().skip(from.saturating_sub(self.base))
     }
-    fn iter(&self) -> impl Iterator<Item = &Work> {
+    fn iter(&self) -> impl Iterator<Item = &T> {
         std::iter::repeat_n(&self.ghost, self.base).chain(self.list.iter())
     }
-    /// Let the front go up to `upto`, while `keep` says nothing still needs it.
-    fn drop_front(&mut self, upto: usize, keep: impl Fn(&Work) -> bool) {
+    /// The records still held (the let-go ones are no one's any more).
+    fn held_iter(&self) -> impl Iterator<Item = &T> {
+        self.list.iter()
+    }
+    /// Let the front go up to `upto`, while `gone` says nothing still needs it.
+    fn drop_front(&mut self, upto: usize, gone: impl Fn(&T) -> bool) {
         while self.base < upto {
             match self.list.front() {
-                Some(w) if w.done && !keep(w) => {
+                Some(w) if gone(w) => {
                     self.list.pop_front();
                     self.base += 1;
                 }
@@ -315,9 +325,9 @@ impl Works {
     }
 }
 
-impl std::ops::Index<usize> for Works {
-    type Output = Work;
-    fn index(&self, ix: usize) -> &Work {
+impl<T> std::ops::Index<usize> for Records<T> {
+    type Output = T;
+    fn index(&self, ix: usize) -> &T {
         if ix < self.base {
             &self.ghost
         } else {
@@ -326,11 +336,11 @@ impl std::ops::Index<usize> for Works {
     }
 }
 
-impl std::ops::IndexMut<usize> for Works {
-    fn index_mut(&mut self, ix: usize) -> &mut Work {
+impl<T> std::ops::IndexMut<usize> for Records<T> {
+    fn index_mut(&mut self, ix: usize) -> &mut T {
         if ix < self.base {
             self.ghost_writes += 1;
-            self.ghost = Work::ghost();
+            self.ghost = (self.ghost_of)();
             &mut self.ghost
         } else {
             &mut self.list[ix - self.base]
@@ -342,6 +352,8 @@ impl std::ops::IndexMut<usize> for Works {
 /// running in the group. On the real host, `gid` is the process group; the
 /// scripted host's flags are the script's word on the same facts.
 struct L0Proc {
+    /// Its work record's place. A let-go process record names place 0, a
+    /// let-go work record (it is let go only after its work's).
     work: usize,
     /// The leader still lives (scripted: per the script; real: no exit seen).
     leader_alive: bool,
@@ -357,6 +369,22 @@ struct L0Proc {
     /// A local process this engine started that is still on the machine: it
     /// holds one place under the engine's cap (decision 0021).
     holds: bool,
+}
+
+impl L0Proc {
+    /// What a let-go process record reads as: over, nothing of it left.
+    fn ghost() -> L0Proc {
+        L0Proc {
+            work: 0,
+            leader_alive: false,
+            survivor: false,
+            ignore_term: false,
+            gid: None,
+            killed: true,
+            remote: false,
+            holds: false,
+        }
+    }
 }
 
 /// A level 1 slot: at most `maxInflight` run at once (SPEC 3.2).
@@ -849,7 +877,9 @@ pub struct Engine {
     nodes: Vec<INode>,
     inner_inst_of: HashMap<usize, u32>, // composed node -> inner instance
     serves: HashMap<usize, Serve>,      // serve node -> the server state
-    l0s: Vec<L0Proc>,
+    /// One record per level 0 call (issue #101): let go, like the work
+    /// records, once its work record is gone and nothing of its process is.
+    l0s: Records<L0Proc>,
 
     now: u64,
     t_zero: u64,
@@ -1027,7 +1057,7 @@ impl Engine {
             nodes: Vec::new(),
             inner_inst_of: HashMap::new(),
             serves: HashMap::new(),
-            l0s: Vec::new(),
+            l0s: Records::new(L0Proc::ghost),
             now: 0,
             t_zero: 0,
             seq: 1_000_000,
@@ -1035,7 +1065,7 @@ impl Engine {
             next_id: 1,
             events: Vec::new(),
             sigs: HashMap::new(),
-            works: Works::new(),
+            works: Records::new(Work::ghost),
             groups: BTreeMap::new(),
             gathers: HashMap::new(),
             gather_of: HashMap::new(),
@@ -1176,6 +1206,9 @@ impl Engine {
             .int("works", self.works.len() as i64)
             .int("held", self.works.held() as i64)
             .int("ghostWrites", self.works.ghost_writes as i64)
+            .int("procs", self.l0s.len() as i64)
+            .int("procsHeld", self.l0s.held() as i64)
+            .int("procGhostWrites", self.l0s.ghost_writes as i64)
             .int("signals", self.sigs.len() as i64)
             .int("traces", self.traces.len() as i64)
             .int("traceWorks", self.trace_works.len() as i64)
@@ -2032,7 +2065,11 @@ impl Engine {
     /// keeps its id here, which may be a stranger's by now: asked just before
     /// the groups are signalled.
     fn l0_groups(&self) -> Vec<i32> {
-        self.l0s.iter().filter_map(|p| p.gid).filter(|g| host::group_alive(*g)).collect()
+        self.l0s
+            .held_iter()
+            .filter_map(|p| p.gid)
+            .filter(|g| host::group_alive(*g))
+            .collect()
     }
 
     /// The end of a real run (SPEC 3.2's shutdown, Appendix C): stdin closed
@@ -2918,7 +2955,16 @@ impl Engine {
     fn drop_done_works(&mut self) {
         if self.programs.is_some() || self.live_inputs {
             let traces = &self.trace_works;
-            self.works.drop_front(self.low, |w| traces.contains_key(&w.trace));
+            self.works.drop_front(self.low, |w| w.done && !traces.contains_key(&w.trace));
+            // A process record goes once its work record has (so a let-go
+            // process names a let-go work, read as done) and nothing of the
+            // process is left: no leader, no survivor, no place under the
+            // cap, no group with a member. No late outcome can name it then.
+            let works_base = self.works.base;
+            let all = self.l0s.len();
+            self.l0s.drop_front(all, |p| {
+                p.work < works_base && !p.leader_alive && !p.survivor && !p.holds && p.gid.is_none_or(|g| !host::group_alive(g))
+            });
         }
     }
 
