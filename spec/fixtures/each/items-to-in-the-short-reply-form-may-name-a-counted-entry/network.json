@@ -1,0 +1,46 @@
+{
+  "version": 0,
+  "name": "items-to-in-the-short-reply-form-may-name-a-counted-entry",
+  "description": "`itemsTo` in a scripted reply's short form (CONFORMANCE 5.1) is written on the answer line as given; an entry may name a counted entry, every copy the neuron links to (2.11, 3.2): `go` reaches w-0 and w-1, `log` only b.",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "a",
+      "serve": [
+        "neuron-a"
+      ],
+      "each": true
+    },
+    {
+      "id": "b",
+      "run": [
+        "neuron-b"
+      ]
+    },
+    {
+      "id": "w",
+      "run": [
+        "neuron-w"
+      ],
+      "count": 2
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "a"
+    },
+    {
+      "from": "a",
+      "to": "b"
+    },
+    {
+      "from": "a",
+      "to": "w",
+      "group": true
+    }
+  ]
+}

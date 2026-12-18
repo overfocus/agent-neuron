@@ -9,7 +9,8 @@ What each release speaks is in [docs/VERSIONS.md](docs/VERSIONS.md).
   level 1 reply on a neuron with `each` may give `"itemsTo"`, one entry per item, each a `to` (counted entries
   included) or `null` for the reply's own routing. A busy neuron sends each item only where it belongs. A
   wrong length, `itemsTo` without `each`, or an entry naming a neuron that is not a link is a `protocol`
-  error; an older engine ignores the field. 4 fixtures.
+  error; an older engine ignores the field. 5 fixtures. A scripted reply's short form (CONFORMANCE 5.1, page.mjs) carries
+  `itemsTo` as well as `send` does.
 
 ## v0.18.0 (2026-12-17)
 

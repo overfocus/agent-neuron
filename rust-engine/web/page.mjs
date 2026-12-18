@@ -13,7 +13,7 @@
 // `wasm`: the module's bytes, a Response (fetch), or a WebAssembly.Module. `network`: the
 // network file, as an object or its text. A call's answer is a call entry of
 // CONFORMANCE 5.1: `after` (ms the program takes) and `reply`: for a `serve`,
-// `{answer: P, to?: [ids], replaces?}`, `{quiet: true}`, `{error: "..."}`;
+// `{answer: P, to?: [ids], itemsTo?: [[ids] or null], replaces?}`, `{quiet: true}`, `{error: "..."}`;
 // for a `run`, `{answer: P}`, `{quiet: true}`, `{error: "..."}`.
 //
 // A program that throws answers `{error: <its message>}`. A program may not call back into the page

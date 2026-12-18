@@ -213,7 +213,7 @@ At level 1 (a neuron on the protocol of SPEC 3.2) the neuron writes, at `after`:
 
 | `reply` | Lines |
 |---|---|
-| `{"answer": P, "replaces"?: K or null, "to"?: [ids]}` | `{"type":"answer","re":R,"payload":P,...}` with the optional fields as given |
+| `{"answer": P, "replaces"?: K or null, "to"?: [ids], "itemsTo"?: [[ids] or null]}` | `{"type":"answer","re":R,"payload":P,...}` with the optional fields as given |
 | `{"quiet": true}` | `{"type":"quiet","re":R}` |
 | `{"error": "text"}` | `{"type":"error","re":R,"message":"text"}` |
 | `{"junk": "text"}` | the line `text` (not a JSON object with a `type`) |
