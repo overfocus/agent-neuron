@@ -87,6 +87,12 @@ pub fn load_network_tree(path: &Path) -> std::result::Result<(Network, NetFiles)
         if files.contains_key(&key) {
             continue;
         }
+        // The ancestors hold the outer file, so their count is this file's
+        // depth: stop a long chain here, before its ancestors are cloned
+        // further (the longest path is measured once the tree is loaded).
+        if ancestors.len() > net::MAX_COMPOSED_DEPTH {
+            return Err(vec![format!("{}: {}", root_key.to_string_lossy(), net::too_deep_message())]);
+        }
         let file_path = key.clone();
         let the_net = net::load(&file_path.to_string_lossy(), true)?;
         let the_dir = file_path.parent().map(Path::to_path_buf).unwrap_or_else(|| empty.clone());
@@ -102,6 +108,11 @@ pub fn load_network_tree(path: &Path) -> std::result::Result<(Network, NetFiles)
                 dir: the_dir,
             },
         );
+    }
+    // Each file was loaded once, at its shallowest depth; planting walks
+    // every path, so the limit is on the longest one.
+    if deepest_composed(&base, &root, &files) > net::MAX_COMPOSED_DEPTH {
+        return Err(vec![format!("{}: {}", root_key.to_string_lossy(), net::too_deep_message())]);
     }
     // The folds (SPEC 2.7): resolve each declaration from its own lexical
     // directory, using exactly the identity planting will use.
@@ -123,6 +134,34 @@ pub fn load_network_tree(path: &Path) -> std::result::Result<(Network, NetFiles)
 
 fn load_networks(dir: &Path, fx: &Fixture) -> std::result::Result<(Network, NetFiles), Vec<String>> {
     load_network_tree(&dir.join(&fx.network_path))
+}
+
+/// The depth of the deepest composed file on any path from the outer file, in
+/// a loaded tree (acyclic, every file present). Iterative, post-order: a
+/// file's height is one more than its tallest composed file's.
+fn deepest_composed(base: &Path, root: &Network, files: &NetFiles) -> usize {
+    let kids = |dir: &Path, net: &Network| -> Vec<PathBuf> { composed_of(net).iter().map(|d| net::composed_path(dir, d)).collect() };
+    let mut height: HashMap<PathBuf, usize> = HashMap::new();
+    let mut stack: Vec<(PathBuf, bool)> = files.keys().map(|k| (k.clone(), false)).collect();
+    while let Some((key, expanded)) = stack.pop() {
+        if height.contains_key(&key) {
+            continue;
+        }
+        let Some(file) = files.get(&key) else { continue };
+        let inner = kids(&file.dir, &file.net);
+        if expanded {
+            let h = inner.iter().map(|k| 1 + height.get(k).copied().unwrap_or(0)).max().unwrap_or(0);
+            height.insert(key, h);
+        } else {
+            stack.push((key, true));
+            stack.extend(inner.into_iter().filter(|k| !height.contains_key(k)).map(|k| (k, false)));
+        }
+    }
+    kids(base, root)
+        .iter()
+        .map(|k| 1 + height.get(k).copied().unwrap_or(0))
+        .max()
+        .unwrap_or(0)
 }
 
 fn composed_of(net: &Network) -> Vec<String> {

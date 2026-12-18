@@ -235,6 +235,17 @@ pub fn normalized_path(path: &Path) -> PathBuf {
     out
 }
 
+/// How deep composed files may nest, counted along the longest path from the
+/// outer file (a file it names directly is at depth 1). An engine limit, like
+/// the JSON nesting limit, not a SPEC rule: loading, checking and planting
+/// walk the tree, and a deeper one would exhaust the stack (#72).
+pub const MAX_COMPOSED_DEPTH: usize = 128;
+
+/// The refusal of a tree past `MAX_COMPOSED_DEPTH`.
+pub fn too_deep_message() -> String {
+    format!("composed files nest deeper than the engine's limit of {MAX_COMPOSED_DEPTH}")
+}
+
 /// The identity of a composed file, shared by loading, folds and planting.
 pub fn composed_path(dir: &Path, declared: &str) -> PathBuf {
     normalized_path(&dir.join(declared))

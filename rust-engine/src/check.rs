@@ -11,7 +11,7 @@
 // file, line and column where it can. Exit: 0 when no error, 1 when one is,
 // 2 when the usage or the file itself is wrong.
 use crate::net::{self, Diag, Scan, Span, NONE_SPAN};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 pub fn main(args: &[String]) {
@@ -44,20 +44,44 @@ pub fn tree(path: &str) -> Vec<Diag> {
 /// the requested spelling for diagnostics where that is useful.
 fn tree_at(path: &Path, name: &str) -> Vec<Diag> {
     let mut out = Vec::new();
-    let mut seen: HashSet<PathBuf> = HashSet::new();
-    let mut visiting: HashSet<PathBuf> = HashSet::new();
-    visit(path, name, false, &mut out, &mut seen, &mut visiting);
+    let mut walk = Walk::default();
+    let deepest = visit(path, name, false, 0, &mut out, &mut walk);
+    // A tree whose files each sit shallow on their first visit can still be
+    // too deep along another path: one error, on the outer file.
+    if deepest > net::MAX_COMPOSED_DEPTH && !walk.too_deep {
+        out.push(Diag {
+            error: true,
+            file: Some(name.to_string()),
+            pos: None,
+            message: net::too_deep_message(),
+        });
+    }
     out
+}
+
+/// What the walk of one tree keeps: the files visited (with, once done, the
+/// depth of their deepest composed file below them), the files on the active
+/// path, and whether the depth limit was already reported.
+#[derive(Default)]
+struct Walk {
+    seen: HashSet<PathBuf>,
+    height: HashMap<PathBuf, usize>,
+    visiting: HashSet<PathBuf>,
+    too_deep: bool,
 }
 
 /// One file: its errors and warnings, then its composed files. A file already
 /// visited is not visited again; one already on the active stack closes a
 /// composition cycle, reported at the `network` key that closes it (2.6).
-fn visit(path: &Path, name: &str, composed: bool, out: &mut Vec<Diag>, seen: &mut HashSet<PathBuf>, visiting: &mut HashSet<PathBuf>) {
-    if !seen.insert(path.to_path_buf()) {
-        return;
+/// `depth` is this file's on the path walked; a composed file past
+/// `MAX_COMPOSED_DEPTH` is an error at its `network` key, and not walked.
+/// Returns how many levels of composed files lie below this one.
+fn visit(path: &Path, name: &str, composed: bool, depth: usize, out: &mut Vec<Diag>, walk: &mut Walk) -> usize {
+    if !walk.seen.insert(path.to_path_buf()) {
+        return walk.height.get(path).copied().unwrap_or(0);
     }
-    visiting.insert(path.to_path_buf());
+    walk.visiting.insert(path.to_path_buf());
+    let mut below = 0;
     let text = match std::fs::read_to_string(path) {
         Ok(t) => t,
         Err(e) => {
@@ -67,8 +91,8 @@ fn visit(path: &Path, name: &str, composed: bool, out: &mut Vec<Diag>, seen: &mu
                 pos: None,
                 message: format!("cannot read ({})", e),
             });
-            visiting.remove(path);
-            return;
+            walk.visiting.remove(path);
+            return 0;
         }
     };
     let scan = Scan::new(&text);
@@ -133,7 +157,7 @@ fn visit(path: &Path, name: &str, composed: bool, out: &mut Vec<Diag>, seen: &mu
                 }
             }
         }
-        if visiting.contains(&inner_path) {
+        if walk.visiting.contains(&inner_path) {
             let span = neuron_spans.get(i).copied().unwrap_or(NONE_SPAN);
             out.push(Diag {
                 error: true,
@@ -143,9 +167,24 @@ fn visit(path: &Path, name: &str, composed: bool, out: &mut Vec<Diag>, seen: &mu
             });
             continue;
         }
-        visit(&inner_path, &inner_name, true, out, seen, visiting);
+        if depth + 1 > net::MAX_COMPOSED_DEPTH {
+            let span = neuron_spans.get(i).copied().unwrap_or(NONE_SPAN);
+            out.push(Diag {
+                error: true,
+                file: Some(name.to_string()),
+                pos: scan.at(span, "network"),
+                message: net::too_deep_message(),
+            });
+            walk.too_deep = true;
+            below = below.max(1);
+            continue;
+        }
+        let h = visit(&inner_path, &inner_name, true, depth + 1, out, walk);
+        below = below.max(1 + h);
     }
-    visiting.remove(path);
+    walk.visiting.remove(path);
+    walk.height.insert(path.to_path_buf(), below);
+    below
 }
 
 /// The warnings of 2.7 one file's tree carries (errors are net.rs's own).
@@ -249,7 +288,7 @@ fn warnings(net: &crate::net::Network, scan: &Scan, file: &str, dir: &Path) -> V
         // A composed file with neurons costing a unit the declaring neuron's
         // cost does not name: those calls are always refused (10.5).
         if let crate::net::Kind::Network(rel) = &n.kind {
-            let inner_units = units_of_files(&net::composed_path(dir, rel), &mut HashSet::new());
+            let inner_units = units_of_files(&net::composed_path(dir, rel), 1, &mut HashSet::new());
             if let (Some(cost), Some(units)) = (&n.opts.cost, inner_units) {
                 let lacks: Vec<String> = units.iter().filter(|u| !cost.iter().any(|(cu, _)| cu == *u)).cloned().collect();
                 if !lacks.is_empty() {
@@ -318,8 +357,9 @@ fn findable(name: &str, cwd: Option<&str>, dir: &Path) -> bool {
 /// costs: the unit names a declaring cost should name for nothing inside to
 /// be refused (10.5). A file that cannot be read or does not parse
 /// contributes nothing (its errors are reported on their own).
-fn units_of_files(path: &Path, seen: &mut HashSet<PathBuf>) -> Option<Vec<String>> {
-    if !seen.insert(path.to_path_buf()) {
+fn units_of_files(path: &Path, depth: usize, seen: &mut HashSet<PathBuf>) -> Option<Vec<String>> {
+    // Past the depth limit the tree is an error of its own (`visit`).
+    if depth > net::MAX_COMPOSED_DEPTH || !seen.insert(path.to_path_buf()) {
         return None;
     }
     let text = std::fs::read_to_string(path).ok()?;
@@ -338,7 +378,7 @@ fn units_of_files(path: &Path, seen: &mut HashSet<PathBuf>) -> Option<Vec<String
             }
         }
         if let crate::net::Kind::Network(rel) = &n.kind {
-            let more = units_of_files(&net::composed_path(&dir_of(path), rel), seen);
+            let more = units_of_files(&net::composed_path(&dir_of(path), rel), depth + 1, seen);
             if let Some(more) = more {
                 for u in more {
                     if !units.contains(&u) {

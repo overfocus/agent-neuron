@@ -39,7 +39,12 @@ of my own, written into a scratch directory outside the repository.
   output, MCP and peer wire input, so deeply nested JSON cannot abort the engine
   with a stack overflow. Numbers outside the finite `f64` range are parse errors;
   underflow to zero is accepted, and finite values always write as valid JSON.
-  A `\u` escape that is half of a surrogate pair is a parse error too. Apart from
+  A `\u` escape that is half of a surrogate pair is a parse error too. Composed
+  files nest at most 128 deep (`MAX_COMPOSED_DEPTH` in `src/net.rs`), counted
+  along the longest path from the outer file, whose direct files are at depth 1:
+  `run` refuses a deeper tree before it starts, and `check` reports it as one
+  error, so a long chain of composed files cannot abort the engine either (#72).
+  Apart from
   these limits the parser takes the grammar of RFC 8259, with only JSON's own
   whitespace around a value.
 
