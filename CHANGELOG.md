@@ -3,7 +3,9 @@
 One section per release (a tag `v0.N.P` on `main`, [decision 0029](docs/decisions/0029-release-identity.md)).
 What each release speaks is in [docs/VERSIONS.md](docs/VERSIONS.md).
 
-## Unreleased
+## v0.18.1 (2026-12-17)
+
+Format minor 0.15, unchanged; level 1 protocol 1 (`itemsTo` is an optional field); peer wire 2. 456 fixtures (5 new).
 
 - **`itemsTo`: a `to` for each item** (decision 0034, SPEC 3.2 and 4.4; no format minor, level 1 `v` stays 1): a
   level 1 reply on a neuron with `each` may give `"itemsTo"`, one entry per item, each a `to` (counted entries
