@@ -1,0 +1,11 @@
+{
+  "fixture": 0,
+  "description": "An object that names one key twice is not JSON here (2): RFC 8259 leaves it to the reader, and readers differ, so neuron a's two thresholds, each valid alone, fail check, and the engine refuses to start.",
+  "refuses": true,
+  "inputs": [
+    {"at":0,"source":"s","payload":1}
+  ],
+  "expect": [
+
+  ]
+}

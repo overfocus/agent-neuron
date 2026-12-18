@@ -1,0 +1,11 @@
+{
+  "fixture": 0,
+  "description": "A neuron's file is JSON as a network is (2, 2.10): its timeout named twice, each valid alone, is not JSON, so check refuses and the engine refuses to start.",
+  "refuses": true,
+  "inputs": [
+    {"at":0,"source":"s","payload":1}
+  ],
+  "expect": [
+
+  ]
+}

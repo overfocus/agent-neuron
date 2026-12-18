@@ -5,6 +5,13 @@ What each release speaks is in [docs/VERSIONS.md](docs/VERSIONS.md).
 
 ## Unreleased
 
+- **A repeated key is not JSON** (issue #96, SPEC 2): an object that names one key twice was read as its
+  first, where most other readers (and so a schema validator) keep its last, so `check` passed files the
+  published schema refuses. The reader refuses it now, everywhere: a network or neuron file with one is
+  refused (`not JSON (the key "version" is repeated at byte 13)`), a program's output with one is `junk`,
+  and an input line, a peer message or an MCP request with one is not JSON, as a malformed one is. A file that relied on the first of two keys
+  must drop the other. Two fixtures (`json/`); 460 fixtures.
+
 - **A call costs about half as much, and an `itemsTo` answer no longer costs the square of its items** (the
   page host's swarm, measured with `examples/page_bench.rs`; no behaviour changes, 456 fixtures as before).
   An `each` answer of n items, each with its own `to`, looked every id up along every link and filtered every

@@ -127,6 +127,14 @@ pub fn is_blank(text: &str) -> bool {
     text.as_bytes().iter().all(is_space)
 }
 
+/// Up to this many keys an object is checked for a repeated one as each key
+/// is read; past it, once, sorted, when the object ends.
+const SCAN_KEYS: usize = 16;
+
+fn repeated(key: &str, at: usize) -> String {
+    format!("the key {} is repeated at byte {}", write(&Value::Str(key.to_string())), at)
+}
+
 pub fn parse(text: &str) -> Result<Value, String> {
     let mut p = Parser {
         bytes: text.as_bytes(),
@@ -194,19 +202,37 @@ impl<'a> Parser<'a> {
             self.pos += 1;
             return Ok(Value::Obj(entries));
         }
+        // Where each key starts, for the error that names a repeated one.
+        let mut starts: Vec<usize> = Vec::new();
         loop {
             self.skip_ws();
+            let at = self.pos;
             let key = self.string()?;
+            // A repeated name is an error (SPEC 2): RFC 8259 leaves it to the
+            // reader, and readers differ (first wins, last wins), so a file or
+            // a payload must mean one thing to all of them. A small object is
+            // scanned as it is read; a large one is sorted once at its end.
+            if entries.len() < SCAN_KEYS && entries.iter().any(|(k, _)| *k == key) {
+                return Err(repeated(&key, at));
+            }
             self.skip_ws();
             self.eat(b':')?;
             self.skip_ws();
             let v = self.value(depth + 1)?;
             entries.push((key, v));
+            starts.push(at);
             self.skip_ws();
             match self.peek() {
                 Some(b',') => self.pos += 1,
                 Some(b'}') => {
                     self.pos += 1;
+                    if entries.len() > SCAN_KEYS {
+                        let mut order: Vec<usize> = (0..entries.len()).collect();
+                        order.sort_unstable_by(|&a, &b| entries[a].0.cmp(&entries[b].0).then(a.cmp(&b)));
+                        if let Some(w) = order.windows(2).find(|w| entries[w[0]].0 == entries[w[1]].0) {
+                            return Err(repeated(&entries[w[1]].0, starts[w[1]]));
+                        }
+                    }
                     return Ok(Value::Obj(entries));
                 }
                 _ => return Err(format!("expected ',' or '}}' at byte {}", self.pos)),
@@ -570,6 +596,36 @@ impl Default for Obj {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_repeated_key_is_not_json_in_a_small_object_or_a_large_one() {
+        assert_eq!(
+            parse(r#"{"a":1,"b":2,"a":3}"#).unwrap_err(),
+            r#"the key "a" is repeated at byte 13"#
+        );
+        assert!(parse(r#"{"x":{"v":1,"v":1}}"#).unwrap_err().contains(r#"the key "v" is repeated"#));
+        // The same name written two ways is one name.
+        assert!(parse(r#"{"a":1,"\u0061":2}"#).unwrap_err().contains("repeated"));
+        for n in [15usize, 16, 17, 40] {
+            let keys: Vec<String> = (0..n).map(|i| format!("\"k{i}\":{i}")).collect();
+            let fine = format!("{{{}}}", keys.join(","));
+            assert!(parse(&fine).is_ok(), "{n} distinct keys");
+            for at in [0, n / 2, n - 1] {
+                let twice = format!("{{{},\"k{at}\":0}}", keys.join(","));
+                let err = parse(&twice).unwrap_err();
+                assert!(
+                    err.starts_with(&format!("the key \"k{at}\" is repeated at byte ")),
+                    "{n} keys, k{at}: {err}"
+                );
+                let byte: usize = err.rsplit(' ').next().unwrap().parse().unwrap();
+                assert_eq!(
+                    &twice[byte..byte + 3 + at.to_string().len()],
+                    format!("\"k{at}\"").as_str(),
+                    "{n} keys, k{at}"
+                );
+            }
+        }
+    }
 
     #[test]
     fn write_upto_is_the_start_of_the_text_and_whole_when_it_fits() {
