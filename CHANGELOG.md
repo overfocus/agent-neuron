@@ -12,6 +12,13 @@ What each release speaks is in [docs/VERSIONS.md](docs/VERSIONS.md).
   and an input line, a peer message or an MCP request with one is not JSON, as a malformed one is. A file that relied on the first of two keys
   must drop the other. Two fixtures (`json/`); 460 fixtures.
 
+- **A worker whose hosted graph's engine panics ends, for its supervisor to start again** (issue #88): it stayed
+  up and listening with the graph's thread gone, so every later call answered "the graph's engine is gone" and
+  every injection was dropped without a word. Its programs still end (#85) and the calls it held still fail,
+  and then the worker says why on stderr and exits 1. `peer --network <f> --replant` plants the file again in
+  the same process instead: a new instance (its serve programs start again), and what was queued goes to it.
+  An injection the worker cannot take is said on its stderr.
+
 - **A call costs about half as much, and an `itemsTo` answer no longer costs the square of its items** (the
   page host's swarm, measured with `examples/page_bench.rs`; no behaviour changes, 456 fixtures as before).
   An `each` answer of n items, each with its own `to`, looked every id up along every link and filtered every

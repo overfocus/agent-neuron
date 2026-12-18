@@ -94,8 +94,10 @@ WIRE (peers; newline JSON over TCP; token handshake)
   worker modes
     peer                         runs programs (execute_program); --at-once => process-wide Gate (FIFO)
     peer --serve                 hosts driver's serve programs, one per connection
-    peer --network <f> [--peers] [--stream <p>] [--at-once n]
+    peer --network <f> [--peers] [--stream <p>] [--at-once n] [--replant]
                                  hosts a file: one Engine on thread "hosted-graph"; file must be callable (entry+exit) or fed (a source) or both; ground refused; neither => exit 1
+                                 engine panic (#88): its programs end, its open calls fail "the graph's engine is gone";
+                                 default the worker exits 1 for its supervisor; --replant plants the file again in-process
   driver: peers file {version,self,peers[{name,address,token}],placement{node path, counted entry, or copy range `d-0..d-9`: peer}}; a placed call is an L0Proc{remote:true}; driver timeout runs from send
   BACKSTOP_MS past a call's timeout the worker kills what nobody will report
 

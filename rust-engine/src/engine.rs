@@ -796,6 +796,7 @@ enum Step {
 /// worker process and the call enters its own composed boundary, so the
 /// outcome is 2.6's per-call rules: the inside's `exit` replied, or the
 /// inside was quiet, or it failed.
+#[derive(Debug)]
 pub enum GraphOut {
     /// The first reply of the file's `exit` (2.6 step 2): the boundary's
     /// answer, the whole payload.
@@ -6718,7 +6719,7 @@ impl Engine {
     /// Each call has the worker's backstop (`backstop_ms` past its own
     /// timeout): a call the engine failed to settle by then is cut and
     /// answered as timed out, whatever the others are doing.
-    pub fn serve_calls(&mut self, reqs: std::sync::mpsc::Receiver<HostedReq>, backstop_ms: u64) {
+    pub fn serve_calls(&mut self, reqs: &std::sync::mpsc::Receiver<HostedReq>, backstop_ms: u64) {
         self.hosting = true;
         // A refusal is about the instance, so it repeats for every call.
         let refused: Option<String> = match self.caller {
@@ -6785,8 +6786,10 @@ impl Door for RunDoor {
 
 /// A hosted file: calls and injections arrive from its connections, each
 /// open call has a backstop, and the loop does not end while a sender lives.
-struct HostedDoor {
-    reqs: std::sync::mpsc::Receiver<HostedReq>,
+struct HostedDoor<'a> {
+    /// Borrowed: what is still queued outlives this engine, for one planted
+    /// again after a panic (`peer --replant`, #88).
+    reqs: &'a std::sync::mpsc::Receiver<HostedReq>,
     backstop_ms: u64,
     /// The caller's node (`plant_hosted`).
     node: usize,
@@ -6796,7 +6799,7 @@ struct HostedDoor {
     open: Vec<OpenCall>,
 }
 
-impl Door for HostedDoor {
+impl Door for HostedDoor<'_> {
     fn take(&mut self, eng: &mut Engine) -> bool {
         use std::sync::mpsc::TryRecvError;
         let node = self.node;
@@ -6862,6 +6865,12 @@ impl Door for HostedDoor {
                     }
                     HostedReq::Call(call) => call,
                 };
+                // A panic where no input reaches one, for the tests of what a
+                // worker does after its engine panics (#88).
+                #[cfg(test)]
+                if call.payload.as_str() == Some(crate::peers::PANIC_FOR_A_TEST) {
+                    panic!("planted by a test (#88)");
+                }
                 if eng.insts[0].entry.is_none() || eng.insts[0].exit.is_none() {
                     let why = "the file has no `entry` and `exit`, so it is fed at its sources and cannot be called";
                     let _ = call.reply.send(GraphOut::Failed(Some(why.to_string())));

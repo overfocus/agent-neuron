@@ -341,11 +341,42 @@ struct Hosted {
     reqs: std::sync::mpsc::Sender<HostedReq>,
     /// Ends the engine's wait so it looks: after a call is sent, and when a
     /// cancel is in or a connection is gone. `None` when the plant refused
-    /// (nothing waits on a host then).
-    post: Option<host::Post>,
+    /// (nothing waits on a host then). Shared, and replaced when the graph is
+    /// planted again after a panic (`--replant`).
+    post: std::sync::Arc<std::sync::Mutex<Option<host::Post>>>,
     /// The file's name, for the worker's stderr cause (sealing keeps the
     /// inside out of anything the wire reports).
     net_name: String,
+}
+
+/// What a worker does when the engine of the graph it hosts panics (#88).
+/// Its programs end either way (#85), and the calls it held fail.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum OnPanic {
+    /// The worker ends, non-zero, for its supervisor to start again: a fresh
+    /// process is the only state known to be good. The default.
+    End,
+    /// `--replant`: the graph is planted again in this process, a new
+    /// instance (its serve programs start again with the next call), and the
+    /// requests still queued go to it.
+    Replant,
+}
+
+/// A request to panic, in a test's call: what the worker does after (#88).
+#[cfg(test)]
+pub const PANIC_FOR_A_TEST: &str = "panic-for-a-test";
+
+/// One engine of the instance, its calls served until the worker's requests
+/// end (`Ok`) or it panics (`Err`). Unwinding drops the engine, which ends
+/// its programs, and the calls it held, whose callers then read that the
+/// engine is gone.
+fn serve_until_done(mut eng: Engine, taken: &std::sync::mpsc::Receiver<HostedReq>) -> std::thread::Result<()> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+        eng.serve_calls(taken, BACKSTOP_MS);
+        // The worker's ending any other way than a signal (which has the
+        // host's teardown): what the instance kept running stops.
+        eng.kill_leftovers();
+    }))
 }
 
 impl Hosted {
@@ -353,19 +384,18 @@ impl Hosted {
     /// here and nothing runs yet: the serve programs start with the first
     /// call, and a file this route cannot host is an `inner` refusal of
     /// every call.
-    fn boot(g: Graph, stream: Option<crate::run::StreamSink>, at_once: Option<u64>) -> Hosted {
-        // A peers file that will not load is the instance's refusal from the
-        // first call. The placement's keys are the file's own node paths: the
-        // file is this engine's outer network.
-        let (out, mut refused) = match &g.peers {
-            None => (None, None),
-            Some(file) => match Peers::load(file) {
-                Ok(p) => (Some(p), None),
-                Err(e) => (None, Some(format!("the graph's peers: {}", e))),
-            },
-        };
-        let mut engine = None;
-        if refused.is_none() {
+    fn boot(g: Graph, stream: Option<crate::run::StreamSink>, at_once: Option<u64>, on_panic: OnPanic, name: &str) -> Hosted {
+        let net_name = g.net.name.clone();
+        // One stream for every engine the instance has (`--replant`).
+        let stream = stream.map(|s| std::sync::Arc::new(std::sync::Mutex::new(s)));
+        let plant = move || -> Result<Engine, String> {
+            // A peers file that will not load is the instance's refusal from
+            // the first call. The placement's keys are the file's own node
+            // paths: the file is this engine's outer network.
+            let out = match &g.peers {
+                None => None,
+                Some(file) => Some(Peers::load(file).map_err(|e| format!("the graph's peers: {}", e))?),
+            };
             let mut eng = Engine::new_real(Vec::new(), 10_000);
             // A person answers at a desk on their own machine; a worker's
             // surface has none (3.4), so a graph with a human neuron is
@@ -374,48 +404,66 @@ impl Hosted {
             if let Some(peers) = out {
                 eng.set_peers(peers);
             }
-            if let Some(sink) = stream {
-                eng.set_stream(sink);
+            if let Some(sink) = &stream {
+                let sink = sink.clone();
+                eng.set_stream(Box::new(move |ev: Value| {
+                    let mut f = sink.lock().unwrap_or_else(|p| p.into_inner());
+                    (*f)(ev)
+                }));
             }
             if let Some(n) = at_once {
                 eng.set_at_once(n);
             }
             match eng.plant_hosted(&g.net, &g.files, Some(&g.base)) {
-                Ok(()) => engine = Some(eng),
+                Ok(()) => Ok(eng),
                 Err(e) => {
                     eng.kill_leftovers();
-                    refused = Some(format!("cannot plant: {}", e));
+                    Err(format!("cannot plant: {}", e))
                 }
             }
-        }
+        };
         let (reqs, taken) = std::sync::mpsc::channel::<HostedReq>();
-        let post = engine.as_mut().map(|eng| eng.post_handle());
-        host::spawn_thread("hosted-graph", move || match engine {
-            Some(mut eng) => {
-                eng.serve_calls(taken, BACKSTOP_MS);
-                // The worker's ending any other way than a signal (which has
-                // the host's teardown): what the instance kept running stops.
-                eng.kill_leftovers();
-            }
-            None => {
-                let why = refused.unwrap_or_else(|| "the graph cannot be hosted".to_string());
-                for req in taken {
-                    match req {
-                        HostedReq::Call(call) => {
-                            let _ = call.reply.send(GraphOut::Failed(Some(why.clone())));
+        let mut first = plant();
+        let post = std::sync::Arc::new(std::sync::Mutex::new(first.as_mut().ok().map(|eng| eng.post_handle())));
+        let posts = post.clone();
+        let name = name.to_string();
+        host::spawn_thread("hosted-graph", move || {
+            let refused = match first {
+                Err(why) => why,
+                Ok(mut eng) => loop {
+                    if serve_until_done(eng, &taken).is_ok() {
+                        return;
+                    }
+                    if on_panic == OnPanic::End {
+                        host::say(&format!(
+                            "peer {}: the graph's engine panicked; the worker ends for its supervisor to start again",
+                            name
+                        ));
+                        std::process::exit(1);
+                    }
+                    host::say(&format!("peer {}: the graph's engine panicked; planting the graph again", name));
+                    match plant() {
+                        Ok(mut next) => {
+                            *posts.lock().unwrap_or_else(|p| p.into_inner()) = Some(next.post_handle());
+                            eng = next;
                         }
-                        HostedReq::Inject(_) => {
-                            let _ = writeln!(std::io::stderr(), "refused an injection: {}", why);
+                        Err(why) => {
+                            *posts.lock().unwrap_or_else(|p| p.into_inner()) = None;
+                            break why;
                         }
                     }
+                },
+            };
+            for req in taken {
+                match req {
+                    HostedReq::Call(call) => {
+                        let _ = call.reply.send(GraphOut::Failed(Some(refused.clone())));
+                    }
+                    HostedReq::Inject(_) => host::say(&format!("refused an injection: {}", refused)),
                 }
             }
         });
-        Hosted {
-            reqs,
-            post,
-            net_name: g.net.name.clone(),
-        }
+        Hosted { reqs, post, net_name }
     }
 
     /// One injection at a source of the file (SPEC 4.1), taken when the
@@ -424,12 +472,14 @@ impl Hosted {
     fn inject(&self, input: crate::fixture::Input) {
         if self.reqs.send(HostedReq::Inject(Box::new(input))).is_ok() {
             self.nudge();
+        } else {
+            host::say("dropped an injection: the graph's engine is gone");
         }
     }
 
     /// End the engine's wait: there is something for it beside its queue.
     fn nudge(&self) {
-        if let Some(post) = &self.post {
+        if let Some(post) = &*self.post.lock().unwrap_or_else(|p| p.into_inner()) {
             post.post(host::Ev::Nudge);
         }
     }
@@ -1680,11 +1730,17 @@ pub fn main(args: &[String]) {
     let mut stream: Option<String> = None;
     let mut at_once: Option<u64> = None;
     let mut serve_host = false;
+    let mut on_panic = OnPanic::End;
     let mut i = 0;
     while i < args.len() {
         // `--serve` takes no value; the rest are name/value pairs.
         if args[i].as_str() == "--serve" {
             serve_host = true;
+            i += 1;
+            continue;
+        }
+        if args[i].as_str() == "--replant" {
+            on_panic = OnPanic::Replant;
             i += 1;
             continue;
         }
@@ -1721,6 +1777,11 @@ pub fn main(args: &[String]) {
     if stream.is_some() && network.is_none() {
         usage();
     }
+    // Planting again is a hosted file's: a worker that hosts none has no
+    // engine of its own to plant.
+    if on_panic == OnPanic::Replant && network.is_none() {
+        usage();
+    }
     // The cap is on level 0 programs (decision 0021). A serve host starts
     // each program once, for the driver that asked, and has none to count.
     if at_once.is_some() && serve_host {
@@ -1748,7 +1809,7 @@ pub fn main(args: &[String]) {
                         None
                     }
                 });
-                Some(Hosted::boot(g, sink, at_once))
+                Some(Hosted::boot(g, sink, at_once, on_panic, &name))
             }
             Err(why) => {
                 host::say(&format!("peer {}: cannot host the network: {}", name, why));
@@ -1801,7 +1862,7 @@ fn usage() -> ! {
     host::say("usage: neuron-engine peer --listen <host:port> --token <hex> [--name <name>] [--at-once <n>]");
     host::say("       neuron-engine peer --listen <host:port> --token <hex> [--name <name>] --serve");
     host::say(
-        "       neuron-engine peer --listen <host:port> --token <hex> --network <file> [--peers <json>] [--stream <path>] [--at-once <n>]",
+        "       neuron-engine peer --listen <host:port> --token <hex> --network <file> [--peers <json>] [--stream <path>] [--at-once <n>] [--replant]",
     );
     std::process::exit(2);
 }
@@ -2666,4 +2727,42 @@ fn refuse(w: &mut TcpStream, why: &str) {
         .str("error", why)
         .build();
     let _ = write_line(w, &v);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A hosted graph planted again after its engine panicked (`--replant`,
+    /// #88): the call that was in fails, its serve state is new, and the next
+    /// call is answered by the new instance, woken by its own post.
+    #[test]
+    fn a_replanted_graph_answers_after_its_engine_panicked() {
+        let dir = std::env::temp_dir().join(format!("an-replant-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("a dir");
+        let file = dir.join("inner.json");
+        std::fs::write(
+            &file,
+            r#"{"version": 0, "name": "inner",
+              "neurons": [{"id": "entry", "run": ["/bin/cat"]},
+                          {"id": "exit", "run": ["/bin/sh", "-c", "read line; printf '{\"tagged\":%s}' \"$line\""]}],
+              "links": [{"from": "entry", "to": "exit"}], "entry": "entry", "exit": "exit"}"#,
+        )
+        .expect("the file");
+        let g = Graph::open(file.to_str().expect("a path"), None).expect("the graph");
+        let h = Hosted::boot(g, None, None, OnPanic::Replant, "t");
+        let call = |v: Value| h.call(v, 10_000, Box::new(|| false));
+        assert!(matches!(call(Value::Int(1)), GraphOut::Answer(v) if json::write(&v) == r#"{"tagged":1}"#));
+        let panicked = call(Value::Str(PANIC_FOR_A_TEST.to_string()));
+        assert!(
+            matches!(&panicked, GraphOut::Failed(Some(why)) if why == "the graph's engine is gone"),
+            "{panicked:?}"
+        );
+        let after = call(Value::Int(2));
+        assert!(
+            matches!(&after, GraphOut::Answer(v) if json::write(v) == r#"{"tagged":2}"#),
+            "{after:?}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
