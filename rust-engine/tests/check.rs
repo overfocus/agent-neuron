@@ -197,6 +197,53 @@ fn check_reports_the_graph_errors() {
     );
 }
 
+/// A bad id is said once, and nothing else is said of it (issue #91): two
+/// neurons with bad ids were one neuron "" to the graph, which then said a
+/// link " -> " was duplicated and a cycle had no maxHops; and a refused
+/// neuron file hid its entry's bad id.
+#[test]
+fn check_says_a_bad_id_once_and_nothing_else_of_it() {
+    let dir = tempfile();
+    let file = dir.path().join("net.json");
+    std::fs::write(
+        &file,
+        r#"{"version":0,"name":"n","neurons":[{"id":"s","source":true},{"id":"1a","run":["true"]},{"id":"2b","run":["true"]}],
+"links":[{"from":"s","to":"1a"},{"from":"1a","to":"2b"},{"from":"2b","to":"1a"}]}"#,
+    )
+    .unwrap();
+    let errs = err_lines(&check::tree(file.to_string_lossy().as_ref()));
+    let want = [
+        "neurons[1]: id is missing or not an id",
+        "neurons[2]: id is missing or not an id",
+        "links[0]: 'to' must be a neuron id",
+        "links[1]: 'from' must be a neuron id",
+        "links[1]: 'to' must be a neuron id",
+        "links[2]: 'from' must be a neuron id",
+        "links[2]: 'to' must be a neuron id",
+    ];
+    assert_eq!(errs, want, "{}", errs.join("\n"));
+
+    let file = dir.path().join("entry.json");
+    std::fs::write(
+        &file,
+        r#"{"version":0,"name":"n","neurons":[{"id":"s","source":true},{"id":"1a","neuron":"missing.neuron.json"}],"links":[{"from":"s","to":"1a"}]}"#,
+    )
+    .unwrap();
+    let errs = err_lines(&check::tree(file.to_string_lossy().as_ref()));
+    assert!(
+        errs.iter().any(|e| e == "the neuron file 'missing.neuron.json' is missing"),
+        "{}",
+        errs.join("\n")
+    );
+    assert_eq!(
+        errs.iter().filter(|e| e.contains("id is missing or not an id")).count(),
+        1,
+        "{}",
+        errs.join("\n")
+    );
+    assert_eq!(errs.len(), 3, "{}", errs.join("\n"));
+}
+
 /// A graph errors: a cycle in which no neuron has maxHops (2.7).
 #[test]
 fn check_reports_a_cycle_without_maxhops() {

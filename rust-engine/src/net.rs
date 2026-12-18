@@ -1528,6 +1528,7 @@ fn neuron(nv: &Value, i: usize, dir: Option<&Path>, scan: &Scan, span: Span, out
             let parent = file.parent().map(Path::to_path_buf).unwrap_or_default();
             std::path::absolute(&parent).unwrap_or(parent)
         });
+        let said_before = out.len();
         return match neuron_of_file(nv, i, dir, scan, span, out) {
             Some((inline, absolute, share)) => {
                 // The inline form is checked against its own file's settings,
@@ -1546,6 +1547,13 @@ fn neuron(nv: &Value, i: usize, dir: Option<&Path>, scan: &Scan, span: Span, out
             None => {
                 let mut node = empty_node(Kind::Run(Vec::new()));
                 node.id = nv.get("id").and_then(|v| v.as_str()).filter(|s| is_id(s)).unwrap_or("").to_string();
+                // The entry's id is said here too, as an inline neuron's is: a
+                // file refused before its neuron was read does not hide it
+                // (issue #91). Once, if reading it said it already.
+                let bad_id = format!("neurons[{}]: id is missing or not an id", i);
+                if node.id.is_empty() && !out[said_before..].iter().any(|d| d.message == bad_id) {
+                    push(span, scan, "id", &bad_id, out);
+                }
                 node.opts.max_hops = nv.get("maxHops").and_then(|v| v.as_u64());
                 // A counted entry stays counted (refused, 0), so its links
                 // are not judged a second time (2.11).
@@ -2149,11 +2157,17 @@ fn counted_rules(
 }
 
 fn check_graph(net: &Network, scan: &Scan, out: &mut Vec<Diag>) {
-    let ids: HashSet<&str> = net.nodes.iter().map(|n| n.id.as_str()).collect();
+    // A neuron or a link end that is not an id is kept as "" and was said
+    // already: the graph says nothing more of it (issue #91), where two of
+    // them read as one neuron, a duplicated link and a cycle.
+    let ids: HashSet<&str> = net.nodes.iter().map(|n| n.id.as_str()).filter(|id| !id.is_empty()).collect();
     let mut pairs: HashSet<(String, String)> = HashSet::new();
     let link_spans = scan.array_spans("links");
     for (i, l) in net.links.iter().enumerate() {
         let span = link_spans.get(i).copied().unwrap_or(NONE_SPAN);
+        if l.from.is_empty() || l.to.is_empty() {
+            continue;
+        }
         if !ids.contains(l.from.as_str()) || !ids.contains(l.to.as_str()) {
             // Point at the end the file does not have, nearest-id suggestion
             // included (2.7).
@@ -2265,7 +2279,7 @@ fn check_cycles(net: &Network, scan: &Scan, out: &mut Vec<Diag>) {
     let keep: HashSet<&str> = net
         .nodes
         .iter()
-        .filter(|n| n.opts.max_hops.is_none())
+        .filter(|n| n.opts.max_hops.is_none() && !n.id.is_empty())
         .map(|n| n.id.as_str())
         .collect();
     if !has_cycle(&keep, net) {
