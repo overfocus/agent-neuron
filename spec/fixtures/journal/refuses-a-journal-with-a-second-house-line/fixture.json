@@ -1,0 +1,9 @@
+{
+  "fixture": 0,
+  "description": "A house line after the first line is refused (SPEC 4.5.1).",
+  "refuses": true,
+  "inputs": [{"at": 0, "source": "s", "payload": 1}],
+  "journal": [{"k": "house", "v": 1, "id": "j-1", "net": "refuses-a-journal-with-a-second-house-line", "evaporate": 0.5}, {"k": "house", "v": 1, "id": "j-1", "net": "refuses-a-journal-with-a-second-house-line", "evaporate": 0.5}],
+  "expect": [
+  ]
+}

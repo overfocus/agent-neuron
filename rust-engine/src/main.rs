@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 
 fn usage() -> ! {
     eprintln!("usage: neuron-engine conform <dir> [--only <text>]");
-    eprintln!("       neuron-engine run <file> --inputs <jsonl | -> [--trace <out.json>] [--stream <path>] [--tally <path>] [--tally-every <ms>] [--ping <ms>] [--grants <json>] [--peers <json>] [--confine <json>] [--at-once <n>] [--result <path | ->] [--mount <uri>]... [--mount-root <dir>] [--mcpfs <path>]");
+    eprintln!("       neuron-engine run <file> --inputs <jsonl | -> [--trace <out.json>] [--stream <path>] [--tally <path>] [--tally-every <ms>] [--ping <ms>] [--grants <json>] [--peers <json>] [--confine <json>] [--at-once <n>] [--journal <file>] [--result <path | ->] [--mount <uri>]... [--mount-root <dir>] [--mcpfs <path>]");
     eprintln!("       neuron-engine check <file>");
     eprintln!("       neuron-engine mcp [--listen <host:port>]");
     eprintln!("       neuron-engine peer --listen <host:port> --token <hex> [--name <name>]");
@@ -153,6 +153,7 @@ fn run(args: &[String]) {
                 | "peers"
                 | "confine"
                 | "at-once"
+                | "journal"
                 | "result"
                 | "mount"
                 | "mount-root"
@@ -312,6 +313,7 @@ fn run(args: &[String]) {
         peers: get("peers"),
         confine: get("confine"),
         at_once,
+        journal: get("journal"),
     };
     let result_out = get("result");
     opts.result = result_out.is_some();
@@ -364,7 +366,7 @@ fn report(
         code = 1;
     }
     if let Some(out) = trace_out {
-        if let Err(why) = run::write_trace_checked(out, &result.events, &result.network, record) {
+        if let Err(why) = run::write_trace_checked(out, &result.events, &result.network, result.carried, record) {
             host::say(&why);
             return 1;
         }

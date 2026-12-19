@@ -12,6 +12,7 @@ pub mod fixture;
 pub mod format;
 pub mod host;
 pub mod http;
+pub mod journal;
 pub mod json;
 pub mod mcp;
 pub mod mounts;

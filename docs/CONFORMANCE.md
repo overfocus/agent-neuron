@@ -39,6 +39,8 @@ One JSON object. An engine MUST fail a fixture with an unknown top-level field.
 | `expect` | array | required | The events (SPEC 7), in order, ids normalised (3). |
 | `expectWithout` | array | none | The events with the observer removed (6). |
 | `independent` | boolean | `false` | The observer's injections only add traces of their own (6). |
+| `journal` | array | none | The lines of a carried ground (SPEC 4.5.1) handed to the run, read with the run's start at wall instant 0, so a line's `at` is already on the run's clock. A run that the lines do not agree with is refused (4.3). |
+| `expectJournal` | array | none | The lines the run appends to its journal (SPEC 4.5.2): its `run` line, then one `ground` line a write, the run's time zero at wall instant 0 (a line's `at` is its event's `t`). The house line is written at load, not appended, so it is not here. Compared in order, each whole, like events; absent: not compared. Needs `journal` (at least its house line): a fixture touches no file, the runner keeps the lines in memory. |
 
 `inputs` are the producer: each is injected into its `source` at virtual millisecond `at`
 (SPEC 4.1). The network files are ordinary network files and pass `check` (SPEC 2.7), except those of a fixture with `refuses`; a fixture's directory also holds the composed files (SPEC 2.6) and the neuron files (SPEC 2.10) its network names. Their program
@@ -144,7 +146,7 @@ is not a `ready` object, a `ready` whose `v` differs from `hello.v` or whose `ma
 not an integer of at least 1), the engine refuses to start (SPEC 3.2): it reports no run at
 all. The same holds for a network file that does not pass `check` (SPEC 2.7: a budget with a neuron
 that has no cost, say) and for an injection the engine refuses to the producer (SPEC 4.1, 10.2: one
-that raises a budget). A fixture with `"refuses": true` passes when the engine refuses and fails when it starts.
+that raises a budget). The same holds for a carried ground the engine refuses (SPEC 4.5.1: a `journal` that the network does not agree with). A fixture with `"refuses": true` passes when the engine refuses and fails when it starts.
 
 ### 4.4 Pings
 

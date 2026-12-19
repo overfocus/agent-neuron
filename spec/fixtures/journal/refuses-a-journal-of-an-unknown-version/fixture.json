@@ -1,0 +1,9 @@
+{
+  "fixture": 0,
+  "description": "A house of a version the engine does not know (2) is refused (SPEC 4.5.1).",
+  "refuses": true,
+  "inputs": [{"at": 0, "source": "s", "payload": 1}],
+  "journal": [{"k": "house", "v": 2, "id": "j-1", "net": "refuses-a-journal-of-an-unknown-version", "evaporate": 0.5}],
+  "expect": [
+  ]
+}

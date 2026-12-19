@@ -1,0 +1,9 @@
+{
+  "fixture": 0,
+  "description": "A line of a kind the engine does not know is refused (SPEC 4.5.1).",
+  "refuses": true,
+  "inputs": [{"at": 0, "source": "s", "payload": 1}],
+  "journal": [{"k": "house", "v": 1, "id": "j-1", "net": "refuses-a-journal-line-of-an-unknown-kind", "evaporate": 0.5}, {"k": "hold", "place": "x"}],
+  "expect": [
+  ]
+}

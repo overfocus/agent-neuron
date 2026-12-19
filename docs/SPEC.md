@@ -947,8 +947,11 @@ trace's failures and drops, as one object read off the trace and adding nothing 
 ### 4.5 The ground (normative)
 
 A network file MAY declare `ground` ([decision 0012](decisions/0012-the-ground.md)): the link layer's strength — a
-value kept per *place* (a place is a neuron id), a rule that deposits on places,
-and, when chosen, one-link routing for a reply that names no `to`. Without the
+value kept per *place* (a place is a string: a deposit writes the place its
+payload names, whether or not a neuron has that id, and the draw reads the
+places that are the ids of the replying neuron's link targets), a rule that
+deposits on places, and, when chosen, one-link routing for a reply that names
+no `to`. Without the
 field this section does not apply and every out-link counts 1. `ground` is
 `{deposit, evaporate, select, base, power, seed}`, every field optional. A
 composed network's inner file MUST NOT declare one; the scope question waits.
@@ -956,8 +959,8 @@ composed network's inner file MUST NOT declare one; the scope question waits.
 - **State.** A place's entry is `(v, at)`: the value and the instant of its last
   write. A place never written starts absent: an effective value of 0 at every
   instant. An entry's effective value at `t` is `v·exp(-evaporate·(t − at)/1000)`;
-  a read never changes the entry. The state lives for the run; carrying it
-  between runs is durable state (Appendix B).
+  a read never changes the entry. The state lives for the run, unless the run
+  is given a carried ground (4.5.1).
 - **Deposit.** With `deposit` declared, the engine checks every reply's payload
   for the fields `deposit.on` (a string) and `deposit.add` (a finite number).
   Both present, and `deposit.by` absent or the replying neuron: one write —
@@ -991,6 +994,72 @@ composed network's inner file MUST NOT declare one; the scope question waits.
 
   The pick is the first link, in declaration order, whose cumulative weight is
   greater than `u·total`; if rounding leaves none, the last link.
+
+### 4.5.1 A carried ground (normative)
+
+A run MAY start with a carried ground: places and their entries written by earlier runs, given to the engine
+before the plant as the lines of a journal (decision 0035; a fixture: its `journal`, CONFORMANCE 2). Without
+one this section does not apply.
+
+- **Lines.** The carried ground is a list of lines, each a JSON object with a kind `k`. The first line, and
+  only the first, is the house `{"k":"house","v":1,"id":S,"net":N,"evaporate":E}`: the format version, the
+  journal's id, the `name` of the network the ground was written for and the `evaporate` it was written under.
+  A `{"k":"run","start":W}` line (W an integer) marks a run's start in wall-clock ms since the epoch. A
+  `{"k":"ground","place":P,"v":V,"at":W}` line records a write of 4.5: the place, the value stored and the
+  write's wall instant (W an integer, ms since the epoch). Members a line does not use are ignored. A place's
+  carried entry is the last `ground` line that names it.
+- **Entries.** The run has a start instant, wall-clock ms since the epoch (a fixture's is 0). A carried entry
+  is `(v, at)` with `at` on this run's clock: the line's `at` minus the start, so an instant before the run
+  started is negative, and 4.5's ageing, `v·exp(-evaporate·(t − at)/1000)`, spans the gap between the runs.
+  An `at` after the start is read as 0: an entry never grows younger. Carried entries are the state of 4.5 at
+  the start of the run: a write ages and adds to them, a read and the draw read them, exactly as entries
+  this run wrote.
+- **Before anything.** The entries are in place before the first event. A carried ground emits no event and
+  leaves the generator alone: the seed stays a function of the network file.
+- **Refusal.** The engine refuses to start (CONFORMANCE 4.3) when it is given a carried ground and the
+  network declares no `ground`, or has no `name`; when the first line is not a house (an empty list included),
+  or a house comes later; when the house's `v` is not one the engine knows (1), its `net` is not the network's
+  `name`, or its `evaporate` is not the ground's (a house with no numeric `evaporate` agrees with no ground,
+  not even one whose `evaporate` is 0); or when a line is not an object of a kind the engine knows (`house`,
+  `run`, `ground`) or a member its kind needs is missing or not of that type: the house needs `v` (an
+  integer), `id` (a string), `net` (a string) and `evaporate` (a number); `run` needs `start` (an integer);
+  `ground` needs `place` (a string), `v` (a number) and `at` (an integer).
+- **The trace says it.** A run that carried at least one place writes their number in its trace
+  header (`carried`, TRACE.md), so a draw that read a carried place can be explained from the trace alone.
+
+### 4.5.2 The journal (normative for an engine that offers one)
+
+An engine MAY keep the lines of a carried ground in a file between runs, a journal (decision 0035; this
+engine: `--journal`, Appendix C). A fixture touches no file: its `journal` hands the lines in and its
+`expectJournal` is what the run appends (CONFORMANCE 2). A journal is a file of the lines 4.5.1 defines, one JSON
+object a line, each ended by a newline. An engine that offers one keeps these rules:
+
+- **What it needs.** The network declares a `ground` and has a `name`, or the engine refuses to start
+  (CONFORMANCE 4.3), as 4.5.1 says of a carried ground.
+- **A new journal.** A file that does not exist or is empty is a new journal: the engine writes its house line,
+  `id` a random string chosen then, and carries nothing. A journal is never overwritten by a network it
+  does not agree with (4.5.1's refusals).
+- **Load.** The engine reads the whole file, carries it as 4.5.1 says, and rewrites it whole, as the house,
+  the last `ground` line of each place in the order those lines stood, and nothing else, by writing a new
+  file and renaming it over the old one, so a failure leaves the old file. Blank lines are skipped, and a last line that
+  lacks its newline and is not JSON is a write a dying engine did not finish: it is ignored. A file left with no
+  line after that (empty, blank lines, a torn fragment) is a new journal. Any other line that is not as 4.5.1
+  says refuses the load.
+- **A run.** At the run's time zero (`t` = 0, 7.2) the engine appends a `run` line whose `start` is the wall-clock instant of
+  that time zero, before any `ground` line of the run. A carried entry is counted from that same instant
+  (4.5.1's "start"), so what the file holds ages for the whole time it was not running. A carried entry dated after that
+  instant reads as 0 there.
+- **Write-through.** Each write of 4.5 appends one `ground` line: the place, the value stored (the aged old
+  value plus the amount) and the write's wall instant, the run's `start` plus the write's `t`. The line is one
+  `write` to the file as the write happens; the engine does not wait for the disk (no `fsync`), so a journal
+  survives the process and not the power. A write that fails is said once on stderr and the run goes on: the
+  journal is beside the run, never in its way.
+- **One writer.** The engine holds an exclusive lock on the file while it runs, and refuses to start on a
+  file another engine holds. A journal's `id` is the origin of every line in it; an engine writes only
+  its own.
+- **Reading it.** A program MAY read the file while the run is up: a place's last `ground` line, aged to now
+  by 4.5's formula with the house's `evaporate`, `v·exp(-evaporate·(now − at)/1000)`, is that place's
+  effective value.
 
 ## 5. Threshold, hops and staleness (normative)
 
@@ -1804,8 +1873,9 @@ expressed, is in [decisions/0002](decisions/0002-alert-storm-mapping.md).
 - Strength: a state file keyed by instance path, adjusted by the caller. Until
   then every sender counts 1. (The in-run half is built: `ground`, decision
   0012 — deposits per place, evaporation, one-link routing for replies that
-  name no `to`. Still out: carry-over between runs, per-link strength, and the
-  caller-side file; they wait on durable run state, issue #30 item 1.)
+  name no `to`; the carry-over of the ground between runs is built too, 4.5.1 and 4.5.2,
+  decision 0035. Still out: per-link strength, the caller-side file, and carrying holds and grants
+  between runs, which wait on durable run state, issue #30 item 1.)
 - Passive and active channels (open; no field reserved); link attributes.
 - `http` authentication and headers; a `human` wait that survives a restart, several people and who may answer
   ([decision 0008](decisions/0008-human-neurons-on-a-page.md)); Wasm neurons;
@@ -1886,6 +1956,13 @@ to the text, what it leaves out and what it chose where the text is silent. Its 
   queued in arrival order, and queued means what it means at level 1 (3.2, 5.4, 10.3, 11). A network file
   cannot state that one. A call under both takes its neuron's place first and keeps it while it waits for the
   engine's; a neuron placed on a peer has its `maxInflight` held by the engine that holds its calls.
+- **The journal** (4.5.1, 4.5.2, [decision 0035](decisions/0035-the-journal-for-the-brain.md)): `run --journal <file>`
+  and `peer --network <file> --journal <file>` (the page host and MCP's `run_network` offer none). The network
+  needs a `name` and a `ground`. Time zero is taken when the run's serve programs are ready (a hosted file's,
+  at its first call), the wall clock read then: that instant is the `run` line's `start`, and entries carried
+  from the file are counted from it. The file is created owner-only; a second engine on it is refused. `peer
+  --replant` reads the file again for the engine it plants. A file the worker hosts may declare a `ground`
+  (the worker's own: 4.5's refusal is of a composed file), and every reply of it deposits, `exit`'s too. The trace header's `carried` is written by real runs.
 - **A neuron named by its own file** (2.10): read when the network file is, in the loader, so the engine itself
   never sees the `neuron` kind, nor the entry's `args`: the command it is handed is already the longer one.
 - **`may`** (2.4): checked, the fold included. The engine confines (2.9) on macOS when a run asks

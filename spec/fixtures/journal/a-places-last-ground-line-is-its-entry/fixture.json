@@ -1,0 +1,18 @@
+{
+  "fixture": 0,
+  "description": "A place's carried entry is the last ground line that names it, and a member a line does not use is ignored (SPEC 4.5.1): lines of 10 then 3 for one place, the first deposit of 1 stores 4.",
+  "inputs": [{"at": 0, "source": "s", "payload": {"n": 1}}],
+  "script": {"r": {"calls": [{"reply": {"answer": {"place": "notes/a.md", "amount": 1}}}]}, "b": {"calls": [{"reply": {"quiet": true}}]}},
+  "journal": [
+    {"k": "house", "v": 1, "id": "j-1", "net": "a-places-last-ground-line-is-its-entry", "evaporate": 0},
+    {"k": "ground", "place": "notes/a.md", "v": 10, "at": -5},
+    {"k": "ground", "place": "notes/a.md", "v": 3, "at": -4, "comment": "ignored"}
+  ],
+  "expect": [
+    {"type":"signal","t":0,"id":"#1","from":"s","to":["r"],"trace":"#1","hops":0,"payload":{"type":"json","data":{"n":1}}},
+    {"type":"answer","t":0,"id":"#2","from":"r","to":["s"],"trace":"#1","replyTo":"#1","hops":1,"payload":{"type":"json","data":{"place":"notes/a.md","amount":1}}},
+    {"type":"ground","t":0,"place":"notes/a.md","v":4,"cause":"#2"},
+    {"type":"signal","t":0,"id":"#3","from":"r","to":["b"],"trace":"#1","hops":2,"payload":{"type":"json","data":{"place":"notes/a.md","amount":1}},"cause":"#2"},
+    {"type":"quiet","t":0,"id":"#4","from":"b","to":["r"],"trace":"#1","replyTo":"#3","hops":3}
+  ]
+}

@@ -160,8 +160,8 @@ of my own, written into a scratch directory outside the repository.
 ```sh
 cargo fmt --check                                   # max_width 140 (rustfmt.toml)
 cargo clippy --all-targets -- -D warnings           # zero
-cargo test                                          # 401: unit 49, args 4, check 37, composed_identity 7, confine 24, desk 17, format 2, http 26, layout 2, live 14, mcp 34, mcp_http 8, mounts 16, peers 76, real 70, result 5, settings 8, version 2
-cargo run --manifest-path rust-engine/Cargo.toml -- conform spec/fixtures   # 462, 0, 0
+cargo test                                          # 439: unit 62, args 4, check 38, composed_depth 5, composed_identity 7, confine 24, desk 18, format 2, http 26, journal 8, layout 2, live 15, mcp 36, mcp_http 8, mounts 16, page 4, peers 78, real 71, result 5, settings 8, version 2
+cargo run --manifest-path rust-engine/Cargo.toml -- conform spec/fixtures   # 480, 0, 0
 cargo run --manifest-path rust-engine/Cargo.toml -- conform spec/probes     # 10, 0, 0
 target/debug/neuron-engine run spec/examples/alerts.network.json --inputs spec/examples/alerts.inputs.jsonl --trace alert.json
 target/debug/neuron-engine run spec/examples/alerts-python-serve.network.json --inputs spec/examples/alerts.inputs.jsonl
@@ -880,10 +880,29 @@ status is as before.
   no `traces`.
 - Covered by `tests/result.rs` (5), and two tests of `retry` in `tests/real.rs`.
 
+## The journal — `--journal <file>` (decision 0035, SPEC 4.5.1 and 4.5.2)
+
+`run <file> --journal <file>` and `peer --network <file> --journal <file>` keep the ground (SPEC 4.5) between runs.
+The network needs a `name` and a `ground`. A file that is missing or empty starts a new journal (the house line, with
+a random id); otherwise the file is checked against the network (its `name`, the ground's `evaporate`, the format
+version), rewritten as the house and the last line of each place, and its places are carried into the run, aged by
+the wall clock across the time since they were written. The run then appends a `run` line at its time zero and a
+`ground` line for each deposit, one `write` each, no `fsync`: a killed engine's journal reloads, a power cut's may
+not. The file is created owner-only and locked while the engine runs: a second engine on it is refused. A trace of a
+run that carried places says how many in its header (`carried`). On a peer, each engine the worker plants reads the
+file again, so `--replant` carries what the engine that panicked wrote, and a worker started on a journal its network
+does not agree with ends. A file a peer hosts may declare a `ground`, its own, and every reply of it deposits,
+`exit`'s too. That takes two copies of the file: the driver's, which names it as a `network` neuron and declares no
+ground (4.5 refuses one in a composed file), and the worker's, which declares one. `mcp`'s `run_network` takes no journal (a path in a tool call is a file
+written anywhere the server can write), and a run that names none is unchanged. Covered by `spec/fixtures/journal/`
+(17, on the scripted host: `expectJournal` reads the lines in memory), `tests/journal.rs` (two real runs a day apart,
+a held journal, a killed run, compaction, a missing journal, a journal of another network, a peer), one test in
+`tests/peers.rs` and one in `peers.rs` (a replanted graph).
+
 ## Where it stands, and the roadmap (2026-11-09)
 
 **Surfaces.** `conform <dir>` (the fixture runner, CONFORMANCE 8); `run <file>`
-with `--inputs`, `--trace`, `--stream`, `--tally`, `--tally-every`, `--ping`, `--grants`, `--peers`, `--confine`, `--at-once`, `--result`;
+with `--inputs`, `--trace`, `--stream`, `--tally`, `--tally-every`, `--ping`, `--grants`, `--peers`, `--confine`, `--at-once`, `--journal`, `--result`;
 `check <file>` (2.7 errors and warnings, positioned); `mcp` (five tools,
 `describe_network`, `spec://` resources, `run://` jobs, stdio JSON-RPC);
 `peer --listen` (P0/P0.5: a program worker, or `--network <file>` for a peer that
@@ -903,7 +922,7 @@ runs; `conform py/probes` 10/0/0. Sizes: 14,599 lines of `src` in 15 files,
 
 - `describe_network` does not carry `ground`: the demos' run manifest loses it.
 - The `http` failure row has no fixture (decision 0004).
-- No durable state: an open hold, the grants and the trail die with the run.
+- Durable state is the ground only (`--journal`): an open hold and the grants die with the run.
 - No presence event and no quiescence trigger: "the run settled" has no shape.
 - Peers carry `run` and `network` nodes only; there is no `cancel` message (the
   socket's shutdown plus the worker's deadline is the backstop); budgets stay

@@ -30,6 +30,8 @@ pub struct RunResult {
     /// The run-level result (decision 0022) and whether no call ended in an
     /// error or an unknown; `None` unless the run asked for one.
     pub result: Option<(Value, bool)>,
+    /// The places a carried ground gave the run (the trace header's `carried`).
+    pub carried: usize,
 }
 
 pub struct RunOpts {
@@ -48,6 +50,9 @@ pub struct RunOpts {
     pub at_once: Option<u64>,
     /// A run-level result is wanted (decision 0022, `--result`).
     pub result: bool,
+    /// A journal file (decision 0035, SPEC 4.5.2): the run starts from the ground it
+    /// holds and writes its deposits to it. Absent: the ground lives for the run.
+    pub journal: Option<String>,
 }
 
 /// The inputs file: JSONL entries `{ at, source, payload, replaces?, budget? }`
@@ -144,6 +149,10 @@ pub fn run_with_stream(file: &str, opts: &RunOpts, sink: Option<StreamSink>) -> 
     if let Some(confine) = confine {
         eng.set_confine(confine);
     }
+    if let Some(path) = &opts.journal {
+        let journal = crate::journal::Journal::open(path, &outer).map_err(|e| format!("cannot run: {e}"))?;
+        eng.use_journal(&journal).map_err(|e| format!("cannot run: {e}"))?;
+    }
     if let Err(e) = eng.plant(&outer, &files, Some(&base)) {
         return Err(format!("cannot run: {}", e));
     }
@@ -197,6 +206,7 @@ pub fn run_with_stream(file: &str, opts: &RunOpts, sink: Option<StreamSink>) -> 
         }));
         crate::host::spawn_thread("live-inputs", move || read_live_inputs(post));
     }
+    let carried = eng.carried();
     let outcome = eng.run();
     if let Some(why) = &outcome.refused {
         return Err(format!("the engine refused the run: {}", why));
@@ -218,6 +228,7 @@ pub fn run_with_stream(file: &str, opts: &RunOpts, sink: Option<StreamSink>) -> 
         events: outcome.events,
         network: outer,
         files,
+        carried,
     })
 }
 
@@ -300,9 +311,10 @@ pub fn write_trace_checked(
     out: &str,
     events: &[json::Value],
     outer: &Network,
+    carried: usize,
     written: Option<&std::sync::Arc<std::sync::Mutex<Vec<String>>>>,
 ) -> Result<(), String> {
-    write_trace_checked_inner(out, events, outer, written, false)
+    write_trace_checked_inner(out, events, outer, carried, written, false)
 }
 
 /// MCP-managed traces never replace an existing path; the CLI keeps the
@@ -311,15 +323,17 @@ pub fn write_trace_new_checked(
     out: &str,
     events: &[json::Value],
     outer: &Network,
+    carried: usize,
     written: Option<&std::sync::Arc<std::sync::Mutex<Vec<String>>>>,
 ) -> Result<(), String> {
-    write_trace_checked_inner(out, events, outer, written, true)
+    write_trace_checked_inner(out, events, outer, carried, written, true)
 }
 
 fn write_trace_checked_inner(
     out: &str,
     events: &[json::Value],
     outer: &Network,
+    carried: usize,
     written: Option<&std::sync::Arc<std::sync::Mutex<Vec<String>>>>,
     exclusive: bool,
 ) -> Result<(), String> {
@@ -329,9 +343,9 @@ fn write_trace_checked_inner(
         .unwrap_or_default();
     let demo = if outer.name.is_empty() { fallback } else { outer.name.clone() };
     if exclusive {
-        trace::write_trace_new(out, outer, &demo, events)?;
+        trace::write_trace_new(out, outer, &demo, events, carried)?;
     } else {
-        trace::write_trace(out, outer, &demo, events)?;
+        trace::write_trace(out, outer, &demo, events, carried)?;
     }
     // The header's `ids` is written with the trace; the read-back carries it
     // whole (the ids the file declares are the ids the run assigned).

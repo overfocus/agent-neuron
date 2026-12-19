@@ -193,6 +193,7 @@ wire, and events a caller can read are both changes to the wire, and neither has
 4. **Whether the hosted file may then declare a `ground`**. Recommended: not yet. 2.6 refuses it in a
    composed file, and a file that is fed and never called is no longer only composed; that wants the
    SPEC's word on what a hosted file is, which is the wire's contract commit (0013's P5).
+   *Answered by 0035 §4: a hosted file's ground is the worker's own (built in J2).*
 
 **S4c, second half, is built and merged** (2026-11-11): the `inject` line, a file that is
 called, fed or both, and `peer --network <file> --stream <path>`. Five more real-process tests in

@@ -1,0 +1,18 @@
+{
+  "fixture": 0,
+  "description": "A place is a string, not a neuron id (SPEC 4.5): two deposits on 'notes/ideas.md', which no neuron is called, write that place and the second adds to the first (evaporate 0): 2, then 2 + 3.",
+  "inputs": [{"at":0,"source":"s","payload":{"n":1}}, {"at":100,"source":"s","payload":{"n":2}}],
+  "script": {"r": {"calls":[{"when":{"n":1},"reply":{"answer":{"place":"notes/ideas.md","amount":2}}},{"when":{"n":2},"reply":{"answer":{"place":"notes/ideas.md","amount":3}}}]}, "b": {"calls":[{"reply":{"quiet":true}},{"reply":{"quiet":true}}]}},
+  "expect": [
+    {"type":"signal","t":0,"id":"#1","from":"s","to":["r"],"trace":"#1","hops":0,"payload":{"type":"json","data":{"n":1}}},
+    {"type":"answer","t":0,"id":"#2","from":"r","to":["s"],"trace":"#1","replyTo":"#1","hops":1,"payload":{"type":"json","data":{"place":"notes/ideas.md","amount":2}}},
+    {"type":"ground","t":0,"place":"notes/ideas.md","v":2,"cause":"#2"},
+    {"type":"signal","t":0,"id":"#3","from":"r","to":["b"],"trace":"#1","cause":"#2","hops":2,"payload":{"type":"json","data":{"place":"notes/ideas.md","amount":2}}},
+    {"type":"quiet","t":0,"id":"#4","from":"b","to":["r"],"trace":"#1","replyTo":"#3","hops":3},
+    {"type":"signal","t":100,"id":"#5","from":"s","to":["r"],"trace":"#5","hops":0,"payload":{"type":"json","data":{"n":2}}},
+    {"type":"answer","t":100,"id":"#6","from":"r","to":["s"],"trace":"#5","replyTo":"#5","hops":1,"payload":{"type":"json","data":{"place":"notes/ideas.md","amount":3}}},
+    {"type":"ground","t":100,"place":"notes/ideas.md","v":5,"cause":"#6"},
+    {"type":"signal","t":100,"id":"#7","from":"r","to":["b"],"trace":"#5","cause":"#6","hops":2,"payload":{"type":"json","data":{"place":"notes/ideas.md","amount":3}}},
+    {"type":"quiet","t":100,"id":"#8","from":"b","to":["r"],"trace":"#5","replyTo":"#7","hops":3}
+  ]
+}

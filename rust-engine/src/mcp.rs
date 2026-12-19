@@ -1653,7 +1653,7 @@ fn run_route(spec: &RunSpec, live: Option<Live>, trace_out: Option<PathBuf>) -> 
         let written = trace_out
             .map(|path| path.to_string_lossy().to_string())
             .ok_or_else(|| "the server's trace directory is unavailable".to_string())
-            .and_then(|out| run::write_trace_new_checked(&out, &events, &outer, None).map(|()| out));
+            .and_then(|out| run::write_trace_new_checked(&out, &events, &outer, 0, None).map(|()| out));
         match written {
             Ok(out) => {
                 if let Value::Obj(list) = &mut executed.result {

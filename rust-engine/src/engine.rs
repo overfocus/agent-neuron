@@ -991,9 +991,19 @@ pub struct Engine {
     /// The people at the desk (decision 0010), when the run names them.
     grants: Option<crate::desk::Grants>,
     /// The ground of the network that declared one, if any (SPEC 4.5,
-    /// decision 0012): 2.6 refuses a ground in a composed file, so only the
+    /// decision 0012): 4.5 refuses a ground in a composed file, so only the
     /// outer network's — instance 0 — can ever sit here.
     ground: Option<GroundState>,
+    /// A carried ground waiting for the plant (4.5.1): the journal's lines
+    /// and the run's start as a wall instant. The plant reads it into `ground`.
+    carry_in: Option<(Vec<Value>, i64)>,
+    /// The journal this run writes (4.5.2) and the wall instant of its time
+    /// zero, ms since the epoch, which the `run` line says.
+    journal: Option<(crate::journal::Journal, i64)>,
+    /// The wall instant the carried entries' `at` are counted from.
+    carry_start: i64,
+    /// The places the plant carried (the trace header's `carried`).
+    carried: usize,
     /// The peers this run dispatches to (decision 0013), when `--peers` named
     /// any: the placement is read at the plant, the wire at each call.
     confine: Option<crate::confine::Confine>,
@@ -1112,6 +1122,10 @@ impl Engine {
             wants_desk: true,
             grants: None,
             ground: None,
+            carry_in: None,
+            journal: None,
+            carry_start: 0,
+            carried: 0,
             peers: None,
             confine: None,
             inner_why: HashMap::new(),
@@ -1439,6 +1453,38 @@ impl Engine {
     // The forest of instances
     // -----------------------------------------------------------------------
 
+    /// Give the run a carried ground, as the lines of a journal and the wall
+    /// instant (ms since the epoch) the run starts at (4.5.1). Before `plant`,
+    /// which refuses what the lines do not agree with.
+    pub fn carry(&mut self, lines: Vec<Value>, start: i64) {
+        self.carry_in = Some((lines, start));
+        self.carry_start = start;
+    }
+
+    /// Start from a journal file and write to it (4.5.2): load it (checked,
+    /// compacted) and carry what it holds, counted from the wall clock now.
+    /// The plant refuses what the journal does not agree with.
+    pub fn use_journal(&mut self, journal: &crate::journal::Journal) -> Result<(), String> {
+        let lines = journal.load()?;
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis() as i64);
+        self.carry(lines, now);
+        self.set_journal(journal.clone());
+        Ok(())
+    }
+
+    /// Write the run's ground to this journal (4.5.2): the `run` line at time
+    /// zero, a `ground` line for each write. Set before the start.
+    pub fn set_journal(&mut self, journal: crate::journal::Journal) {
+        self.journal = Some((journal, 0));
+    }
+
+    /// How many places the plant carried (0 without a carried ground).
+    pub fn carried(&self) -> usize {
+        self.carried
+    }
+
     /// Load the outer network and every composed file it names. On the virtual
     /// host (conformance) an `http` neuron refuses the run as before: the
     /// fixtures have no page for the network. On the real host the run
@@ -1675,10 +1721,20 @@ impl Engine {
         // or a peer): the others there run in its process (2.10).
         let mut shared: HashMap<(&str, Option<usize>), usize> = HashMap::new();
         if inst == 0 {
-            // Only the outer network can carry a ground (4.5; 2.6 refuses a
+            // Only the outer network can carry a ground (4.5, which refuses a
             // composed one): its instance is 0 here, and the generator and
             // the per-place state start with the run.
             self.ground = net.ground.as_ref().map(GroundState::of);
+            // A carried ground (4.5.1) is in place before the first event
+            // and touches nothing else: not the generator, not an event.
+            if let Some((lines, start)) = self.carry_in.take() {
+                let ground = self
+                    .ground
+                    .as_mut()
+                    .ok_or("a carried ground, and the network declares no ground (4.5.1)")?;
+                ground.places = crate::journal::carry(&lines, &net.name, ground.evaporate, start)?;
+                self.carried = ground.places.len();
+            }
         }
         for n in net.nodes.iter() {
             let node = self.nodes.len();
@@ -1900,7 +1956,37 @@ impl Engine {
             // time is ms since time zero, and events are reported.
             self.reporting = true;
         }
+        self.time_zero_known();
         Ok(())
+    }
+
+    /// Time zero is known (`t` = 0, 7.2). A carried entry dated after it
+    /// reads as 0 there: an entry never grows younger (4.5.1). With a journal
+    /// the `run` line says the instant (4.5.2): a virtual host's zero is the
+    /// instant the carried entries were counted from (a fixture's is 0); a
+    /// real one's is the wall clock at that moment, and entries carried before
+    /// it (a hosted graph waits for its first call) are counted from it, so
+    /// they age the time between too.
+    fn time_zero_known(&mut self) {
+        let mut shift = 0;
+        if let Some((_, zero)) = &mut self.journal {
+            *zero = self.carry_start;
+            if self.real.is_some() {
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |d| d.as_millis() as i64);
+                *zero = now - (host::clock_ms().saturating_sub(self.t_zero)) as i64;
+                shift = *zero - self.carry_start;
+            }
+        }
+        if let Some(g) = self.ground.as_mut() {
+            for (_, at) in g.places.values_mut() {
+                *at = (*at - shift).min(0);
+            }
+        }
+        if let Some((journal, zero)) = &self.journal {
+            journal.append(&crate::journal::run_line(*zero));
+        }
     }
 
     fn any_serve_unready(&self) -> bool {
@@ -4713,7 +4799,7 @@ impl Engine {
     /// replying neuron, a `quiet`, or a failure: no deposit at all.
     fn ground_deposit(&mut self, inst: u32, node: usize, cause: u64, payload: &PVal) {
         if inst != 0 {
-            return; // the ground is the outer network's (4.5, 2.6)
+            return; // the ground is the outer network's (4.5)
         }
         let (on, add, by) = match self.ground.as_ref().and_then(|g| g.deposit.clone()) {
             Some(d) => (d.on, d.add, d.by),
@@ -4745,6 +4831,9 @@ impl Engine {
         // deposits nothing (4.5), leaving the last finite value untouched.
         let Some(value) = FiniteFloat::new(value) else { return };
         ground.places.insert(place.clone(), (value.get(), t));
+        if let Some((journal, zero)) = &self.journal {
+            journal.append(&crate::journal::ground_line(&place, value, zero + t));
+        }
         let ev = Obj::new()
             .str("type", "ground")
             .int("t", t)
@@ -6577,6 +6666,8 @@ impl Engine {
                 Outcome::Answer { payload, .. } => {
                     let reply = self.reply_signal(work, sig);
                     self.emit(0, self.sig_event(reply, "answer").set("payload", payload.shaped()).build());
+                    // Like every reply of the outer network, it deposits (4.5).
+                    self.ground_deposit(0, node, reply, payload);
                 }
                 Outcome::Quiet => {
                     let reply = self.reply_signal(work, sig);

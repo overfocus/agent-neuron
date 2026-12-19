@@ -219,7 +219,7 @@ fn one_run(
     networks: &(Network, NetFiles),
     with_observer: bool,
     base: &Path,
-) -> std::result::Result<(RunOutcome, Vec<Value>), RunFail> {
+) -> std::result::Result<(RunOutcome, Vec<Value>, Vec<Value>), RunFail> {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let captured = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
         let consumer_events = captured.clone();
@@ -242,6 +242,13 @@ fn one_run(
                 panic!("the conformance stream consumer fails on every event");
             }
         }));
+        if let Some(lines) = &fx.journal {
+            eng.carry(lines.clone(), 0);
+        }
+        let appended = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        if fx.expect_journal.is_some() {
+            eng.set_journal(crate::journal::Journal::memory(appended.clone()));
+        }
         eng.plant(&networks.0, &networks.1, Some(&base.to_path_buf()))
             .map_err(RunFail::Refused)?;
         if let Some(why) = eng.start_serves_err() {
@@ -259,7 +266,8 @@ fn one_run(
             )));
         }
         let streamed = captured.lock().unwrap_or_else(|p| p.into_inner()).clone();
-        Ok((outcome, streamed))
+        let appended = appended.lock().unwrap_or_else(|p| p.into_inner()).clone();
+        Ok((outcome, streamed, appended))
     }))
     .map_err(|payload| {
         RunFail::Harness(
@@ -296,7 +304,7 @@ pub fn run_fixture(_root: &Path, found: &Discovered) -> std::result::Result<(), 
 
     // The run with the scripted observer (of CONFORMANCE 6), if it has one.
     let base = found.dir.clone();
-    let (first, first_stream) = match one_run(&fx, &networks, true, &base) {
+    let (first, first_stream, first_journal) = match one_run(&fx, &networks, true, &base) {
         Ok(run) => run,
         Err(RunFail::Refused(why)) => {
             // A refusal passes exactly the fixtures that expect one (4.3).
@@ -335,11 +343,16 @@ pub fn run_fixture(_root: &Path, found: &Discovered) -> std::result::Result<(), 
     let mut expected = fx.expect.clone();
     filter_flagged(&mut expected, fx.notes, fx.finished);
     compare(&actual, &expected).map_err(|e| Result::Failed { diff: e })?;
+    if let Some(expected) = &fx.expect_journal {
+        compare(&first_journal, expected).map_err(|e| Result::Failed {
+            diff: format!("the journal lines the run appended: {}", e),
+        })?;
+    }
 
     // SPEC 8.5 / CONFORMANCE 6: the run without the observer (its rules
     // removed), when there is one, or the fixture pins two lists.
     if !fx.observer.is_empty() || fx.expect_without.is_some() {
-        let (second, second_stream) = match one_run(&fx, &networks, false, &base) {
+        let (second, second_stream, _) = match one_run(&fx, &networks, false, &base) {
             Ok(run) => run,
             Err(RunFail::Refused(why)) => {
                 return Err(Result::Failed {
@@ -658,7 +671,7 @@ mod tests {
     fn every_run_has_an_independent_live_stream() {
         let (fx, networks, base) = test_fixture("budget/removing-an-observer-changes-nothing-before-its-injection");
         for with_observer in [true, false] {
-            let (outcome, streamed) = one_run(&fx, &networks, with_observer, &base)
+            let (outcome, streamed, _) = one_run(&fx, &networks, with_observer, &base)
                 .unwrap_or_else(|_| panic!("the run succeeds with observer = {with_observer}"));
             assert!(outcome.events.iter().any(|e| e.get("type").and_then(Value::as_str) == Some("note")));
             assert!(outcome
@@ -700,7 +713,7 @@ mod tests {
     fn stream_fails_panics_on_every_event_without_changing_the_run() {
         let (fx, networks, base) = test_fixture("stream/a-failing-consumer-changes-nothing");
         assert!(fx.stream_fails);
-        let (outcome, streamed) = one_run(&fx, &networks, true, &base).unwrap_or_else(|_| panic!("consumer panics stay out of the run"));
+        let (outcome, streamed, _) = one_run(&fx, &networks, true, &base).unwrap_or_else(|_| panic!("consumer panics stay out of the run"));
         assert_eq!(outcome.refused, None);
         assert_eq!(outcome.harness, None);
         check_stream(&outcome.events, &streamed).expect("every event reaches the panicking consumer");
