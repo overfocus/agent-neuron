@@ -165,6 +165,12 @@ Sizing, honestly: P0 is a day, P1 a day or two, P2 and P3 are the real build
 each, P4 is research (the algorithm is known; making it deterministic for
 fixtures is not), P5 is a contract pass like 0012's.
 
+A graph hosted by `peer --network` stays planted between calls, and its `serve` programs keep running
+from one call to the next (`tests/peers.rs`). So a hosted graph called many times a second (each side of
+a battle, called once a tick) wants `serve` programs: a `run` program pays a process start and the 100 ms
+settle every call. A battle prototype measured about 6 ticks a second with `run` strategies and about 285
+with the same strategies as `serve` programs, with the same results (issue #108).
+
 ## Placement keys (decision 0032)
 
 The peers file's `placement` is `{key: peer name}`. A key is one of:
