@@ -10,6 +10,18 @@ The engine writes one with `neuron-engine run <file> --inputs <jsonl> --trace <o
 [decision 0023](decisions/0023-one-engine.md) deleted both. They stay as examples of the format and cannot be
 recorded again. Format name `agent-neuron-trace`, version `1`.
 
+## Compressed files
+
+A trace file or a live stream (`run --trace`, `run --stream`, `peer --stream`) whose path ends in `.gz` is
+written gzip-compressed (RFC 1952); the content is the same, byte for byte, as the plain file. Any other name is
+written plain. A reader recognises a gzip file by its first two bytes (`1f 8b`), not by its name. A compressed
+stream is flushed after every event, so a reader that stops anywhere sees every event written before: a stream
+cut mid-run (a killed engine) is a truncated gzip member, and `gzip -dc` writes what it can and then reports the
+missing end. The engine's own compressor is small and fast and does not match `gzip -9`: measured on a
+200-a-side battle stream, 1,454,612 bytes raw, 301,000 compressed (`gzip` itself: 222,946). Every reader in
+this repository takes either; for a script, `examples/trace/read.mjs` (`readTrace`, `readStream`) opens either and hands the
+object to `replay.mjs`, which stays import-free.
+
 ## Compatibility
 
 - A reader ignores top-level fields, event fields and event types it does not know.

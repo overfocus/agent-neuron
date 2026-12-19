@@ -394,5 +394,16 @@
         "(Some(_), Some(_), true) if l.from == l.to && false => push("
       ]
     ]
+  },
+  {
+    "name": "a trace or stream named .gz written plain (TRACE.md, decision 0030 step 2)",
+    "file": "src/trace.rs",
+    "edits": [
+      [
+        "path.ends_with(\".gz\")",
+        "path.ends_with(\".gzz\")"
+      ]
+    ],
+    "test": ["gzip", "gz_files_hold"]
   }
 ]

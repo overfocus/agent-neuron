@@ -1028,7 +1028,7 @@ impl Server {
         } else if uri.starts_with("trace://") {
             let path = self.trace_path_of_uri(uri)?;
             (
-                std::fs::read_to_string(&path).map_err(|e| rpc_err(-32602, format!("{path}: cannot read ({e})")))?,
+                crate::trace::read_text(&path).map_err(|e| rpc_err(-32602, e))?,
                 "application/json".to_string(),
             )
         } else if let Some(id) = uri.strip_prefix("run://") {
@@ -1775,7 +1775,7 @@ fn wait_done(ended: &(Mutex<bool>, Condvar), ms: u64) {
 /// A trace file's records: `format` and `version` checked first (a v1
 /// agent-neuron trace), then the events; the header as the file holds it.
 fn trace_records(path: &str) -> Result<(Value, Vec<Value>), String> {
-    let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: cannot read ({e})"))?;
+    let text = crate::trace::read_text(path)?;
     let v = json::parse(&text).map_err(|e| format!("{path}: not JSON ({e})"))?;
     let not_a_trace = || {
         format!(

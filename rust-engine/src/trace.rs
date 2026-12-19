@@ -176,28 +176,53 @@ pub fn build(net: &Network, demo_fallback: &str, events: &[Value], carried: usiz
 }
 
 pub fn write_trace(path: &str, net: &Network, demo_fallback: &str, events: &[Value], carried: usize) -> Result<(), String> {
-    let text = build(net, demo_fallback, events, carried);
+    let text = encoded(path, build(net, demo_fallback, events, carried));
     std::fs::write(path, text).map_err(|e| format!("{}: cannot write ({})", path, e))
+}
+
+/// Whether a trace or stream path names a gzip file (TRACE.md): by its name.
+pub fn is_gz(path: &str) -> bool {
+    path.ends_with(".gz")
+}
+
+/// The bytes a trace written to `path` holds: the text, gzipped for a `.gz` name.
+fn encoded(path: &str, text: String) -> Vec<u8> {
+    if is_gz(path) {
+        crate::gzip::gzip(text.as_bytes())
+    } else {
+        text.into_bytes()
+    }
+}
+
+/// A trace or stream file's text. A gzip file is known by its first two bytes,
+/// not its name, so a renamed one reads too.
+pub fn read_text(path: &str) -> Result<String, String> {
+    let bytes = std::fs::read(path).map_err(|e| format!("{}: cannot read ({})", path, e))?;
+    let bytes = if crate::gzip::is_gzip(&bytes) {
+        crate::gzip::gunzip(&bytes).map_err(|e| format!("{}: {}", path, e))?
+    } else {
+        bytes
+    };
+    String::from_utf8(bytes).map_err(|_| format!("{}: not UTF-8", path))
 }
 
 /// A server-managed trace: create a new owner-only file, never following or
 /// replacing an existing path. The CLI's `write_trace` above keeps its
 /// overwrite semantics.
 pub fn write_trace_new(path: &str, net: &Network, demo_fallback: &str, events: &[Value], carried: usize) -> Result<(), String> {
-    let text = build(net, demo_fallback, events, carried);
+    let text = encoded(path, build(net, demo_fallback, events, carried));
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
     options.mode(0o600);
     let mut file = options.open(path).map_err(|e| format!("{}: cannot write ({})", path, e))?;
-    file.write_all(text.as_bytes())
-        .map_err(|e| format!("{}: cannot write ({})", path, e))
+    file.write_all(&text).map_err(|e| format!("{}: cannot write ({})", path, e))
 }
 
 /// The events a trace file on disk holds, parsed back (only for the run's
 /// events-vs-trace self-check; the format's own readers do not need this).
 pub fn read_events(path: &str) -> Result<Vec<Value>, String> {
-    let text = std::fs::read_to_string(path).map_err(|e| format!("{}: cannot read ({})", path, e))?;
+    let text = read_text(path)?;
     let v = crate::json::parse(&text).map_err(|e| format!("{}: not JSON ({})", path, e))?;
     match v.get("events") {
         Some(Value::Arr(items)) => Ok(items.clone()),
@@ -208,7 +233,7 @@ pub fn read_events(path: &str) -> Result<Vec<Value>, String> {
 /// The header's `ids` field of a trace file on disk, read back (only for the
 /// run's self-check, so the written header carries the field whole).
 pub fn read_ids(path: &str) -> Result<Value, String> {
-    let text = std::fs::read_to_string(path).map_err(|e| format!("{}: cannot read ({})", path, e))?;
+    let text = read_text(path)?;
     let v = crate::json::parse(&text).map_err(|e| format!("{}: not JSON ({})", path, e))?;
     match v.get("ids") {
         Some(ids) => Ok(ids.clone()),
@@ -321,6 +346,9 @@ struct Out {
     moved: Instant,
     /// A thread is writing the backlog.
     draining: bool,
+    /// A `.gz` stream: the events go out compressed, each one decodable the
+    /// moment it is written (gzip.rs).
+    gz: Option<crate::gzip::Gz>,
 }
 
 impl Out {
@@ -389,7 +417,11 @@ impl Out {
 
 impl Stream {
     pub fn open(path: &str) -> Result<Stream, String> {
-        Stream::open_as(path, "the stream")
+        let stream = Stream::open_as(path, "the stream")?;
+        if is_gz(path) {
+            stream.out().gz = Some(crate::gzip::Gz::new());
+        }
+        Ok(stream)
     }
 
     /// A stream whose messages call it `name` (the tallies' own, 9.2).
@@ -453,6 +485,7 @@ impl Stream {
             pending: VecDeque::new(),
             moved: Instant::now(),
             draining: false,
+            gz: None,
         }))))
     }
 
@@ -468,8 +501,16 @@ impl Stream {
         if out.pending.is_empty() {
             out.moved = Instant::now();
         }
-        out.pending.extend(write(ev).as_bytes());
-        out.pending.push_back(b'\n');
+        let mut line = write(ev).into_bytes();
+        line.push(b'\n');
+        match out.gz.take() {
+            Some(mut gz) => {
+                let bytes = gz.write(&line, true);
+                out.pending.extend(bytes);
+                out.gz = Some(gz);
+            }
+            None => out.pending.extend(line),
+        }
         out.flush(STREAM_RETRY);
         if out.pending.len() > STREAM_BACKLOG {
             let why = format!("{}'s reader fell more than {} MiB behind", out.name, STREAM_BACKLOG >> 20);
@@ -551,6 +592,13 @@ impl Stream {
     fn write_rest(&self) -> Option<String> {
         let began = Instant::now();
         let mut wait = STREAM_RETRY;
+        {
+            // A `.gz` stream ends with its last block and the checksum.
+            let mut out = self.out();
+            if let Some(mut gz) = out.gz.take() {
+                out.pending.extend(gz.finish());
+            }
+        }
         loop {
             let mut out = self.out();
             wait = out.flush(wait);
