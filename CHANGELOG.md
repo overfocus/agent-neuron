@@ -3,6 +3,30 @@
 One section per release (a tag `v0.N.P` on `main`, [decision 0029](docs/decisions/0029-release-identity.md)).
 What each release speaks is in [docs/VERSIONS.md](docs/VERSIONS.md).
 
+## v0.18.3 (2026-12-18)
+
+Format minor 0.15, unchanged; level 1 protocol 1; peer wire 2. 462 fixtures (2 new). Two things that ran before
+are now refused: a network whose composed files nest deeper than 128 (#72), and a grants file with a `$schema`
+key (#98). None of the agent-neuron repos has either.
+
+- **Composed files nest at most 128 deep** (issue #72): a long chain of composed files aborted `check` and `run`
+  with a stack overflow, and an abort skips `--mount`'s cleanup. A tree deeper than 128, counted along its
+  longest path, is refused now: `run` before it starts, `check` with an error at the `network` key that crosses
+  the limit. An engine limit, like the JSON nesting limit, not a SPEC rule (rust-engine/README.md).
+- **A composition cycle through a file loaded on another path is refused** (found reviewing #72): the outer
+  file names `b` and `c`, which name each other. `check` reported it; `run` overflowed the stack planting it.
+  It is refused with the cycle message of SPEC 2.6.
+- **The desk answers before it wakes the engine** (issue #94): POST /answer wrote its 200 after waking the
+  engine, so a run that ended on that answer could exit first and close the person's connection with no
+  response. A browser saw a failed request for an answer that was taken. The reply is written first now.
+- **The grants file refuses `$schema`** (issue #98): decision 0010 gives it `version` and `people` only, and the
+  reader took a `$schema` of any value. It is now a field the grants do not know, like any other.
+- **Three engine rules pinned** (issue #99): two fixtures (`ground/select-follows-the-power`,
+  `ground/select-inside-a-composed-neuron-forwards-every-link`) and three mutants, each caught; the mutation
+  runner can name an engine test for a rule no fixture can reach (an `http` call timed out gets its `cancel`
+  note). SPEC 4.5 now says outright what it implied: a reply inside a composed neuron forwards as if no `ground`
+  were declared (2.6).
+
 ## v0.18.2 (2026-12-18)
 
 Format minor 0.15, unchanged; level 1 protocol 1; peer wire 2. 460 fixtures (4 new). A file or a program's output
