@@ -24,8 +24,8 @@
     "file": "src/engine.rs",
     "edits": [
       [
-        "            payload,\n            rec.hops + 1,\n            None,\n            Some(reply),",
-        "            payload,\n            rec.hops,\n            None,\n            Some(reply),"
+        "            payload,\n            hops + 1,\n            None,\n            Some(reply),",
+        "            payload,\n            hops,\n            None,\n            Some(reply),"
       ]
     ]
   },
@@ -216,6 +216,37 @@
       [
         "                self.desk_set_status_work(work, crate::desk::Status::TimedOut);\n                self.emit(0, self.node_note(node, \"cancel\"));",
         "                self.desk_set_status_work(work, crate::desk::Status::TimedOut);"
+      ]
+    ]
+  },
+  {
+    "name": "select drawing inside a composed neuron (SPEC 4.4, 4.5)",
+    "file": "src/engine.rs",
+    "edits": [
+      [
+        "let select = self.nodes[node].inst == 0 && self.ground.as_ref().is_some_and(|g| g.select);",
+        "let select = self.ground.as_ref().is_some_and(|g| g.select);"
+      ]
+    ]
+  },
+  {
+    "name": "a draw that ignores power (SPEC 4.5)",
+    "file": "src/engine.rs",
+    "edits": [
+      [
+        ".powf(ground.power)",
+        ".powf(1.0)"
+      ]
+    ]
+  },
+  {
+    "name": "an http call timed out without its cancel note (SPEC 6.3)",
+    "file": "src/engine.rs",
+    "test": ["http", "http_timeout_is_an_error"],
+    "edits": [
+      [
+        "            WKind::Http => {\n                self.emit(0, self.node_note(node, \"cancel\"));\n                self.cancel_http(work);",
+        "            WKind::Http => {\n                self.cancel_http(work);"
       ]
     ]
   },

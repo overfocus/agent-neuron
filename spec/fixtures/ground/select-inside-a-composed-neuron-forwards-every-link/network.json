@@ -1,0 +1,15 @@
+{
+  "version": 0,
+  "name": "select-inside-a-composed-neuron-forwards-every-link",
+  "description": "The outer network's select does not reach inside a composed neuron: its inner file declares no ground, so its replies go along every link (SPEC 4.4, 4.5).",
+  "neurons": [
+    { "id": "s", "source": true },
+    { "id": "diag", "network": "inner.network.json" },
+    { "id": "b", "run": ["neuron-b"] }
+  ],
+  "links": [
+    { "from": "s", "to": "diag" },
+    { "from": "diag", "to": "b" }
+  ],
+  "ground": { "select": true }
+}
