@@ -125,15 +125,26 @@ fn hold(path: &str) -> Result<File, String> {
             Err(std::fs::TryLockError::WouldBlock) => return Err(format!("the journal {path} is held by another engine (4.5.2)")),
             Err(e) => return Err(format!("the journal {path}: cannot lock ({e})")),
         }
-        let same = std::os::unix::fs::MetadataExt::ino(&file.metadata().map_err(|e| e.to_string())?)
-            == std::fs::metadata(path)
-                .map(|m| std::os::unix::fs::MetadataExt::ino(&m))
-                .unwrap_or(0);
-        if same {
+        if is_at(&file, path)? {
             return Ok(file);
         }
     }
     Err(format!("the journal {path} is being rewritten by another engine (4.5.2)"))
+}
+
+/// Whether the locked `file` is still the one at `path`: the inode of each.
+/// The engine runs on unix (host.rs); the page host, built for wasm32, keeps
+/// no files and never calls this, but the crate must still compile there.
+#[cfg(unix)]
+fn is_at(file: &File, path: &str) -> Result<bool, String> {
+    use std::os::unix::fs::MetadataExt;
+    let ours = file.metadata().map_err(|e| e.to_string())?.ino();
+    Ok(std::fs::metadata(path).map(|m| m.ino() == ours).unwrap_or(false))
+}
+
+#[cfg(not(unix))]
+fn is_at(_file: &File, _path: &str) -> Result<bool, String> {
+    Ok(true)
 }
 
 impl Journal {
