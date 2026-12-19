@@ -4310,6 +4310,45 @@ fn copies_are_placed_by_entry_by_range_and_by_copy() {
     );
 }
 
+/// Two counted entries paired by a group link (decision 0037), `d` placed on
+/// peer `b` and `e` on peer `c`: each copy of `d` still reaches only its own
+/// pair, so each peer is sent four calls and four answers come back.
+#[test]
+fn paired_copies_on_different_peers_reach_only_their_pair() {
+    let temp = Temp::new("paired");
+    let net = temp.write(
+        "net.json",
+        r#"{
+  "version": 0,
+  "name": "paired",
+  "neurons": [
+    {"id": "src", "description": "in", "source": true},
+    {"id": "d", "description": "echo", "run": ["/bin/cat"], "count": 4},
+    {"id": "e", "description": "echo", "run": ["/bin/cat"], "count": 4}
+  ],
+  "links": [{"from": "src", "to": "d", "group": true}, {"from": "d", "to": "e", "group": true}]
+}
+"#,
+    );
+    let inputs = temp.write("inputs.jsonl", INPUTS);
+    let (pb, pc) = (free_port(), free_port());
+    let _b = start_worker(pb, TOKEN, "b", &[], &[]);
+    let _c = start_worker(pc, TOKEN, "c", &[], &[]);
+    let (tb, tc) = (tap(pb), tap(pc));
+    let peers = temp.write("peers.json", &peers_file("a", &[("b", tb.port), ("c", tc.port)], r#"{"d": "b", "e": "c"}"#));
+    let trace = temp.path("t.json");
+    let out = run(&temp, &net, &inputs, &trace, &["--peers", peers.to_str().expect("a path")], &[]);
+    assert!(out.status.success(), "the run failed: {}", stderr(&out));
+    assert_eq!((tb.targets(), tc.targets()), (4, 4), "four copies on each peer, none more");
+    assert_eq!(count(&stdout(&out), "\"n\":1"), 4, "four answers, one from each e copy");
+    let text = std::fs::read_to_string(&trace).expect("the trace");
+    for i in 0..4 {
+        let from_d = format!("\"from\":\"d-{i}\",\"to\":[\"e-{i}\"]");
+        assert!(text.contains(&from_d), "d-{i} reaches e-{i}");
+        assert!(!text.contains(&format!("\"from\":\"d-{i}\",\"to\":[\"e-{}\"", (i + 1) % 4)), "d-{i} reaches no other copy");
+    }
+}
+
 /// What the engine says of a placement it cannot keep: the run is refused and
 /// nothing starts.
 #[test]

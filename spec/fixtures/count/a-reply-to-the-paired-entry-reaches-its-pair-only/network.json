@@ -1,7 +1,7 @@
 {
   "version": 0,
-  "name": "refuses-a-group-link-between-two-counted-entries",
-  "description": "A group link joins a counted entry to one neuron, not two counted entries (2.11).",
+  "name": "a-reply-to-the-paired-entry-reaches-its-pair-only",
+  "description": "A reply's `to` naming a counted entry that is a paired group link of the copy names that copy's pair alone: d-2's reply to `e` goes to e-2, not to e-0 or e-1 (2.11, 3.2).",
   "neurons": [
     {
       "id": "s",
@@ -25,7 +25,7 @@
       "run": [
         "neuron-e"
       ],
-      "count": 2
+      "count": 3
     }
   ],
   "links": [

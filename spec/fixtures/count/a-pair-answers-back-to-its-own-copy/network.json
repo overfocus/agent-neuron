@@ -1,0 +1,53 @@
+{
+  "version": 0,
+  "name": "a-pair-answers-back-to-its-own-copy",
+  "description": "Pairs both ways: d-i links to e-i and e-i links back to d-i, so e-i's answer is a signal to d-i alone; each of the three pairs runs on its own (2.11).",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "w",
+      "run": [
+        "neuron-w"
+      ]
+    },
+    {
+      "id": "d",
+      "run": [
+        "neuron-d"
+      ],
+      "count": 2,
+      "maxHops": 8
+    },
+    {
+      "id": "e",
+      "run": [
+        "neuron-e"
+      ],
+      "count": 2
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "w"
+    },
+    {
+      "from": "w",
+      "to": "d",
+      "group": true
+    },
+    {
+      "from": "d",
+      "to": "e",
+      "group": true
+    },
+    {
+      "from": "e",
+      "to": "d",
+      "group": true
+    }
+  ]
+}

@@ -1,0 +1,47 @@
+{
+  "version": 0,
+  "name": "refuses-a-pair-of-counted-entries-of-different-counts",
+  "description": "A group link between two counted entries pairs copy i with copy i, so the two counts MUST be equal: d has 3 copies, e has 2 (2.11).",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "w",
+      "run": [
+        "neuron-w"
+      ]
+    },
+    {
+      "id": "d",
+      "run": [
+        "neuron-d"
+      ],
+      "count": 3
+    },
+    {
+      "id": "e",
+      "run": [
+        "neuron-e"
+      ],
+      "count": 2
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "w"
+    },
+    {
+      "from": "w",
+      "to": "d",
+      "group": true
+    },
+    {
+      "from": "d",
+      "to": "e",
+      "group": true
+    }
+  ]
+}

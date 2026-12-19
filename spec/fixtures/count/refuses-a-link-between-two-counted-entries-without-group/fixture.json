@@ -1,0 +1,17 @@
+{
+  "fixture": 0,
+  "description": "A link between two counted entries without `\"group\": true` is refused, as a link to one counted entry is (2.11).",
+  "refuses": true,
+  "inputs": [
+    {
+      "at": 0,
+      "source": "s",
+      "payload": {
+        "tick": 1
+      }
+    }
+  ],
+  "expect": [
+
+  ]
+}

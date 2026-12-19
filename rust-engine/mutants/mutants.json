@@ -364,5 +364,25 @@
       ]
     ],
     "test": ["peers", "a_hosted_graph_keeps_its_ground"]
+  },
+  {
+    "name": "a paired group link joins copy i to copy i+1 (SPEC 2.11)",
+    "file": "src/net.rs",
+    "edits": [
+      [
+        "to: copy_id(&l.to, i),\n                    group: false,\n                    ..l.clone()\n                });\n            }\n        } else if let Some(&n) = counted.get(&l.from)",
+        "to: copy_id(&l.to, (i + 1) % a.min(b)),\n                    group: false,\n                    ..l.clone()\n                });\n            }\n        } else if let Some(&n) = counted.get(&l.from)"
+      ]
+    ]
+  },
+  {
+    "name": "a group link between counted entries of different counts is not refused (SPEC 2.11)",
+    "file": "src/net.rs",
+    "edits": [
+      [
+        "(Some(a), Some(b), true) if a != b => push(",
+        "(Some(a), Some(b), true) if a != b && false => push("
+      ]
+    ]
   }
 ]

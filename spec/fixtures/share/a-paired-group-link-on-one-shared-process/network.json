@@ -1,0 +1,51 @@
+{
+  "version": 0,
+  "name": "a-paired-group-link-on-one-shared-process",
+  "description": "share with paired group links: the copies of two counted entries that name one shared file are entries of one process, and d-i still reaches only e-i (2.10, 2.11).",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "w",
+      "run": [
+        "neuron-w"
+      ]
+    },
+    {
+      "id": "d",
+      "neuron": "w.neuron.json",
+      "count": 3,
+      "args": [
+        "--n",
+        "{i}"
+      ]
+    },
+    {
+      "id": "e",
+      "neuron": "w.neuron.json",
+      "count": 3,
+      "args": [
+        "--n",
+        "{i}"
+      ]
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "w"
+    },
+    {
+      "from": "w",
+      "to": "d",
+      "group": true
+    },
+    {
+      "from": "d",
+      "to": "e",
+      "group": true
+    }
+  ]
+}
