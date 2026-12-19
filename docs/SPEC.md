@@ -947,8 +947,11 @@ trace's failures and drops, as one object read off the trace and adding nothing 
 ### 4.5 The ground (normative)
 
 A network file MAY declare `ground` ([decision 0012](decisions/0012-the-ground.md)): the link layer's strength — a
-value kept per *place* (a place is a neuron id), a rule that deposits on places,
-and, when chosen, one-link routing for a reply that names no `to`. Without the
+value kept per *place* (a place is a string: a deposit writes the place its
+payload names, whether or not a neuron has that id, and the draw reads the
+places that are the ids of the replying neuron's link targets), a rule that
+deposits on places, and, when chosen, one-link routing for a reply that names
+no `to`. Without the
 field this section does not apply and every out-link counts 1. `ground` is
 `{deposit, evaporate, select, base, power, seed}`, every field optional. A
 composed network's inner file MUST NOT declare one; the scope question waits.
