@@ -2,13 +2,61 @@
 
 <img src="assets/brand/icon-256.png" width="92" align="right" alt="agent-neuron's mark: a neon-green neuron, a signal riding its axon toward the terminal bouton, on a black rounded square">
 
-Any program (a shell script, a Python file, a model call) goes inside the same wrapper, a JSON stdin/stdout contract, so they can be wired together in any shape. Instead of a central controller deciding what runs, each wrapper carries its own rules: how many inputs must agree before it acts, when work has gone stale and gets cut, how much it may spend.
+**Wire any program into a network that decides together, with no central controller.**
 
-This is an experiment at concept stage: a specification (version 0.1, draft), its conformance fixtures, one engine that runs it (in Rust, `rust-engine/`) and a set of demos. Until [decision 0023](docs/decisions/0023-one-engine.md) there were three engines (a TypeScript reference with the library it grew from, a protocol test in Python, and the Rust one); the Rust engine is now the only one. Nothing is on npm yet.
+agent-neuron puts any program (a shell script, a Python file, a model call, a person answering on a web page)
+inside the same small wrapper, a *neuron*: JSON in on stdin, JSON out on stdout. A network file wires neurons
+together in any shape. The rules live in each wrapper, not in a controller: how many inputs must agree before
+it acts, when work has gone stale and gets cut, how much it may spend, what it may touch. One engine, in Rust
+and the standard library only, runs it.
 
-The idea as a protocol, for agent and framework developers: [docs/WHITEPAPER.md](docs/WHITEPAPER.md) (a draft).
+**→ Start at [neuron.kevinferron.com](https://neuron.kevinferron.com):** a tutorial, live demos you can run in
+the browser, the architecture and the spec.
 
-**New here? Start at [neuron.kevinferron.com](https://neuron.kevinferron.com).**
+```sh
+git clone https://github.com/overfocus/agent-neuron && cd agent-neuron
+npm run demo:network   # 40 alerts, 10 slow calls instead of 40, the stale work cut; about 7 seconds
+```
+
+You need a Rust toolchain and Node 22; there is nothing to `npm install`. More in [Try it](#try-it).
+
+## What people build with it
+
+- **A team that decides how its agents run.** Quorum by `threshold`, a person's gate on the irreversible step,
+  budgets on what any agent may spend, every decision on one auditable line ([below](#a-team-decides-how-its-agents-run),
+  `npm run demo:team`).
+- **Swarms.** A thousand drones, a colony routed by a shared trail, agents that each read their own feed
+  ([swarm](https://neuron.kevinferron.com/swarm), [colony](https://neuron.kevinferron.com/colony),
+  [feed](https://neuron.kevinferron.com/feed)).
+- **The brain.** Many vaults of linked notes, each owned by one neuron: a question fans out to every vault and
+  comes back as one cited answer, and a write goes only to the vault that owns the note
+  ([neuron.kevinferron.com/brain](https://neuron.kevinferron.com/brain); salience that lasts between runs is
+  [decision 0035](docs/decisions/), being built).
+
+This is an experiment at concept stage: a specification (version 0.1, a draft), its conformance fixtures, one
+engine and a set of demos. Nothing is on npm yet. The idea as a protocol, for agent and framework developers:
+[docs/WHITEPAPER.md](docs/WHITEPAPER.md) (a draft).
+
+## Come build it
+
+Pull requests are welcome, and so are issues. The project is small enough that one good PR changes it. Ways in:
+
+- **Run a demo and tell me what confused you.** An [issue](https://github.com/overfocus/agent-neuron/issues/new)
+  with what you ran and what you expected is a real contribution.
+- **Pick up an [open issue](https://github.com/overfocus/agent-neuron/issues).** Each says what it observed,
+  what it expected and how to reproduce it.
+- **Pin a rule.** A SPEC sentence that no conformance fixture checks is a gap; a fixture written from that
+  sentence is one of the most useful PRs there is.
+- **Wrap something.** A neuron around a tool you use, or a demo built on the engine. The showcase at
+  [neuron.kevinferron.com/projects](https://neuron.kevinferron.com/projects) lists what is built on it so far; yours can join it.
+- **Write another engine.** The fixtures are the contract: an engine in another language that passes them all
+  is exactly what they are for.
+
+Fork, branch, run `npm run check` (the same gate CI runs), open the PR. For anything that changes the SPEC, open
+an issue first so we can talk it through. [CONTRIBUTING.md](CONTRIBUTING.md) has the commands, the layout and
+the rules that keep the spec and the code in step.
+
+## The site
 
 | | |
 |---|---|
