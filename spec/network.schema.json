@@ -184,7 +184,7 @@
         },
         "group": {
           "const": true,
-          "description": "One end names a counted entry: this link stands for one link per copy (SPEC 2.11, decision 0031). Absent: an end names one neuron."
+          "description": "One end names a counted entry: this link stands for one link per copy; both ends counted entries of the same count: one link per pair, copy i to copy i (SPEC 2.11, decisions 0031, 0037). Absent: an end names one neuron."
         }
       }
     },

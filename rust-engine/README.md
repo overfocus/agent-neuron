@@ -160,7 +160,7 @@ of my own, written into a scratch directory outside the repository.
 ```sh
 cargo fmt --check                                   # max_width 140 (rustfmt.toml)
 cargo clippy --all-targets -- -D warnings           # zero
-cargo test                                          # 440: unit 62, args 4, check 38, composed_depth 5, composed_identity 7, confine 24, desk 18, format 2, http 26, journal 8, layout 2, live 15, mcp 36, mcp_http 8, mounts 16, page 5, peers 78, real 71, result 5, settings 8, version 2
+cargo test                                          # 441: unit 62, args 4, check 38, composed_depth 5, composed_identity 7, confine 24, desk 18, format 2, http 26, journal 8, layout 2, live 15, mcp 36, mcp_http 8, mounts 16, page 5, peers 79, real 71, result 5, settings 8, version 2
 cargo run --manifest-path rust-engine/Cargo.toml -- conform spec/fixtures   # 485, 0, 0
 cargo run --manifest-path rust-engine/Cargo.toml -- conform spec/probes     # 10, 0, 0
 target/debug/neuron-engine run spec/examples/alerts.network.json --inputs spec/examples/alerts.inputs.jsonl --trace alert.json
@@ -699,11 +699,11 @@ array, reported once, and each item is forwarded as a signal of its own, in the 
   and URL, group links one per copy. Nothing after it knows of `count`.
 - **The rules**: `counted_rules` (copy ids are ids and free; no `entry`, `exit` or `deposit.by` names a
   counted entry; at most 100,000 copies in one file) and `check_graph` (a link to a counted entry is a
-  group link; one counted end). A refused `count` is `Some(0)` (still counted, expanded to nothing) and
+  group link; one counted end, or two of the same count, paired copy i to copy i). A refused `count` is `Some(0)` (still counted, expanded to nothing) and
   a refused `group` is `group_said` without `group`, so each refusal is one error whatever the link
   around it. A counted executable with `{i}` is looked for as copy 0's.
 - `Node.copy_of` names the entry; `describe_network` gives it as `copyOf`.
-- Covered by `spec/fixtures/count/` (19), four tests in `tests/check.rs` (each refusal on its own rule,
+- Covered by `spec/fixtures/count/` (24), four tests in `tests/check.rs` (each refusal on its own rule,
   also beside a plain link; `exit` naming a counted entry; one warning for a thousand copies), one in `tests/real.rs` (`{i}` in a real command) and one in
   `tests/mcp.rs` (describe). Not tested: `count` on an `http` neuron run for real, or on a peer.
 
@@ -725,7 +725,7 @@ network that names the file is one process.
   a `server`, is untouched. A signal line adds `as` and `args` for a node with `INode.share`.
 - **The scripted host** reads the process's script under the first entry; a call entry's `as` and `args`
   (CONFORMANCE 5.1) match on the line.
-- Covered by `spec/fixtures/share/` (18), three tests in `tests/check.rs`, one in `tests/peers.rs` (placed
+- Covered by `spec/fixtures/share/` (19), three tests in `tests/check.rs`, one in `tests/peers.rs` (placed
   apart), two in `tests/real.rs` (a real program counting its `hello`s and seeing one pid, also for the
   copies of a counted entry). Not built: the peer wire's multicast (0030 step 4).
 

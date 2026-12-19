@@ -1,6 +1,6 @@
 {
   "fixture": 0,
-  "description": "Pairs both ways: d-i links to e-i and e-i links back to d-i, so e-i's answer is a signal to d-i alone; each of the three pairs runs on its own (2.11).",
+  "description": "Pairs both ways: d-i links to e-i and e-i links back to d-i, so e-i's answer is a signal to d-i alone; each of the two pairs runs on its own (2.11).",
   "inputs": [
     {
       "at": 0,

@@ -13,7 +13,7 @@ SPEC 2.11 (decision 0031) lets a group link join a counted entry to *one neuron*
 ends. Without a paired link the network spells out every pair by hand (50 links for each pair of species)
 or routes every region through a hub that undoes the grouping, which is the work `count` exists to avoid.
 
-Checked on main `3136542` (v0.19.0 plus #0036), 480 fixtures.
+Checked on main `3136542` (v0.19.0 plus 0036), 480 fixtures; main is now v0.19.1, which changes nothing here.
 
 ## The questions
 
@@ -49,13 +49,13 @@ without it is). The cost: if all to all is wanted later, the flag then names *th
 
 **Recommend refuse.** A pair that silently stops at the shorter, or wraps, is a model that is wrong without
 a message, in a file whose point is that its shape is checkable. The two counts are written in one file next
-to each other, so the author sees the message at once. The check message is `links[i]: a group link between two
+to each other, so the author sees the message at once. The check message is `links[<n>]: a group link between two
 counted entries pairs copy i with copy i: 'd' has 3 copies, 'e' has 2 (2.11)`. Pairing by a rule other than the
 same number (neighbours on a grid, #103) is a different thing and stays later.
 
 ### 4. Does it need a new format minor?
 
-A file that has a paired link is valid by this record and was refused by engines v0.14.0 to v0.19.0. No new
+A file that has a paired link is valid by this record and was refused by engines v0.14.0 to v0.19.1. No new
 field means no field minor to raise (SPEC 2.1.1 gives each *field* a minor, `group` is 0.14).
 
 **Recommend no new minor.** An older engine reads the file, refuses it with the old message (two counted
@@ -77,6 +77,21 @@ reaches only its own copy.
 `deer-3` replies `to: ["grass"]`: that names every copy of `grass` it links to (3.2, unchanged), which is the
 one copy, `grass-3`. Naming `grass-4` is a neuron it has no link to and fails as any such reply does. **No
 rule changes**; a fixture pins it.
+
+### 7. A paired link from a counted entry to itself
+
+`{"from": "d", "to": "d", "group": true}` was refused before (two counted ends). With pairing it means `d-i` to
+`d-i`: each copy links to itself, a self-link refused only when no neuron on the cycle has `maxHops`, like any
+other. Someone writing it may well mean the copies reach *each other*, which is all to all (later). No SPEC
+sentence or fixture says which.
+
+- **Pair it** (as built): consistent with the rule, no exception; the surprise is the author's.
+- **Refuse it**: a group link whose two ends are the same counted entry is refused with a message saying all to
+  all is not built. One more refusal fixture.
+
+**Recommend refuse.** A copy linking only to itself can already be written with `maxHops` on a plain entry, and
+the reading most authors would expect (copies reach each other) is the one not built; a message is better than
+a silent self-loop. It can be lifted when all to all is decided.
 
 ## The rule (SPEC 2.11)
 
