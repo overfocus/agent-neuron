@@ -164,7 +164,7 @@
     "file": "src/engine.rs",
     "edits": [
       [
-        "        if inst != 0 {\n            return; // the ground is the outer network's (4.5, 2.6)\n        }\n",
+        "        if inst != 0 {\n            return; // the ground is the outer network's (4.5)\n        }\n",
         ""
       ]
     ]
