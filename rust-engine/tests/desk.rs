@@ -175,7 +175,12 @@ fn parse_response(raw: &[u8]) -> Response {
         .and_then(|c| c.parse::<u16>().ok())
         .unwrap_or(0);
     let body = text[head_end + 4.min(text.len())..].to_string();
-    Response { code, head, body, read_error: None }
+    Response {
+        code,
+        head,
+        body,
+        read_error: None,
+    }
 }
 
 fn get_state(port: u16, token: &str) -> Response {
