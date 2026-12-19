@@ -1,7 +1,8 @@
 # Decision record 0035: the journal, for the brain (2026-12-18)
 
-**Status: proposed, four questions answered (Kevin, 2026-12-18).** Questions 1 to 4 below are
-decided as recommended; 5 to 8 are open. Nothing here is built. This record revisits
+**Status: decided (Kevin, 2026-12-18).** Questions 1 to 4 were answered as recommended, and 5 to 8
+on the go "go with the recommendations"; the answers are at the end. Nothing here is built yet: the
+build follows section 7, J0 first. This record revisits
 [decision 0015](0015-durable-run-state.md) (the journal, decided 2026-11-10, built on `feat/durable-state` and
 never merged) for one user: the brain. It changes no engine code and no fixture.
 
@@ -318,9 +319,11 @@ signing of the journal (agreement, not authentication).
 3. **SPEC text now**: the drafts of 4.5.1 and 4.5.2 and their fixtures go in with J1 and J2.
 4. The first slice's read path: **the vault's program reads its own journal.**
 
-## Open questions for Kevin
-
-5. Per-item deposits with `each` (1b): open its record now, or after the first demo?
-6. Should the trace header say a run carried a ground (`carried`)?
-7. `--journal` requires the network's `name`: acceptable, or should the journal's id alone identify it?
-8. Delete `feat/durable-state` once J2 merges?
+5. Per-item deposits with `each` (1b): **option 1, as a record of its own** (a SPEC 4.5 change with
+   fixtures), opened after the first brain demo (J3), which deposits one note per answer and does not
+   wait for it.
+6. The trace header says a run carried a ground: **yes, an additive `carried` member** (the number of
+   carried places), so a draw that reads a carried place can be explained from the trace alone. It
+   goes into TRACE.md with J1.
+7. `--journal` requires the network's `name`: **yes** (section 3, option 2).
+8. `feat/durable-state`: **kept unmerged as the reference until J3 merges, then deleted.**
