@@ -19,11 +19,15 @@ stream is flushed after every event, so a reader that stops anywhere sees every 
 that is cut (an engine killed mid-run, or a `peer --stream` file, which never gets its trailer because a peer
 has no orderly end) is a truncated gzip member. Some `gzip` builds (Apple's, for one) lose the last buffer of
 a truncated file and print little or nothing, so read one with `readStream` in `examples/trace/read.mjs`, which
-returns every whole line before the cut. `--tally` is always written plain. A reader refuses a file that
-inflates past 1 GiB (`MAX_INFLATED`, a bomb guard) and reads every member of a concatenated file. The engine's own compressor is small and fast and does not match `gzip -9`: measured on a
-200-a-side battle stream, 1,454,612 bytes raw, 301,000 compressed (`gzip` itself: 222,946). Every reader in
-this repository takes either; for a script, `examples/trace/read.mjs` (`readTrace`, `readStream`) opens either and hands the
-object to `replay.mjs`, which stays import-free.
+returns every whole line before the cut. `--tally` is always written plain. The engine refuses a file that
+inflates past 1 GiB (`MAX_INFLATED`, a bomb guard) when a client names it (the MCP `read_trace` tool and the
+`trace://` resources); it reads back the file it has just written with no limit. A reader takes every member of
+a concatenated file, and zero bytes after the last member are padding. The engine's own compressor is small and
+fast and does not match `gzip -9`: measured on a 200-a-side battle stream, 1,454,612 bytes raw, 301,000
+compressed (`gzip` itself: 222,946). Every reader in this repository takes either; for a script,
+`examples/trace/read.mjs` (`readTrace`, `readStream`) opens either and hands the object to `replay.mjs`, which
+stays import-free. `read.mjs` holds the whole decoded text, so it fails on a file whose text passes Node's string
+limit (about 512 MB).
 
 ## Compatibility
 

@@ -195,11 +195,13 @@ fn encoded(path: &str, text: String) -> Vec<u8> {
 }
 
 /// A trace or stream file's text. A gzip file is known by its first two bytes,
-/// not its name, so a renamed one reads too.
-pub fn read_text(path: &str) -> Result<String, String> {
+/// not its name, so a renamed one reads too. A gzip file inflates to at most
+/// `max` bytes: a client's path passes `gzip::MAX_INFLATED`, the engine reading
+/// back what it wrote passes `usize::MAX`.
+pub fn read_text(path: &str, max: usize) -> Result<String, String> {
     let bytes = std::fs::read(path).map_err(|e| format!("{}: cannot read ({})", path, e))?;
     let bytes = if crate::gzip::is_gzip(&bytes) {
-        crate::gzip::gunzip(&bytes, crate::gzip::MAX_INFLATED).map_err(|e| format!("{}: {}", path, e))?
+        crate::gzip::gunzip(&bytes, max).map_err(|e| format!("{}: {}", path, e))?
     } else {
         bytes
     };
@@ -221,8 +223,8 @@ pub fn write_trace_new(path: &str, net: &Network, demo_fallback: &str, events: &
 
 /// The events a trace file on disk holds, parsed back (only for the run's
 /// events-vs-trace self-check; the format's own readers do not need this).
-pub fn read_events(path: &str) -> Result<Vec<Value>, String> {
-    let text = read_text(path)?;
+pub fn read_events(path: &str, max: usize) -> Result<Vec<Value>, String> {
+    let text = read_text(path, max)?;
     let v = crate::json::parse(&text).map_err(|e| format!("{}: not JSON ({})", path, e))?;
     match v.get("events") {
         Some(Value::Arr(items)) => Ok(items.clone()),
@@ -232,8 +234,8 @@ pub fn read_events(path: &str) -> Result<Vec<Value>, String> {
 
 /// The header's `ids` field of a trace file on disk, read back (only for the
 /// run's self-check, so the written header carries the field whole).
-pub fn read_ids(path: &str) -> Result<Value, String> {
-    let text = read_text(path)?;
+pub fn read_ids(path: &str, max: usize) -> Result<Value, String> {
+    let text = read_text(path, max)?;
     let v = crate::json::parse(&text).map_err(|e| format!("{}: not JSON ({})", path, e))?;
     match v.get("ids") {
         Some(ids) => Ok(ids.clone()),
@@ -731,5 +733,21 @@ mod tests {
             );
             assert_eq!(unsaid, None, "{name}");
         }
+    }
+
+    /// The limit on inflating is the caller's: a client's path is held to it, and
+    /// the engine's own read-back of its file (`run`'s self-check) passes none.
+    #[test]
+    fn the_inflate_limit_is_the_callers() {
+        let path = std::env::temp_dir().join(format!("neuron-limit-{}.json.gz", std::process::id()));
+        let events = r#"{"events":[{"type":"signal"}],"pad":""#.to_string() + &"x".repeat(5000) + r#""}"#;
+        std::fs::write(&path, crate::gzip::gzip(events.as_bytes())).expect("written");
+        let p = path.to_string_lossy();
+        let why = read_text(&p, 1000).expect_err("over a client's limit");
+        assert!(why.contains("1000"), "{why}");
+        assert!(read_text(&p, crate::gzip::MAX_INFLATED).is_ok());
+        assert_eq!(read_events(&p, usize::MAX).expect("no limit").len(), 1);
+        assert!(read_ids(&p, usize::MAX).is_err(), "no ids here, but not a limit error");
+        let _ = std::fs::remove_file(&path);
     }
 }

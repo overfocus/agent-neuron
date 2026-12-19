@@ -27,10 +27,12 @@ const DIST_EXTRA: [u8; 30] = [
     0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13,
 ];
 
-/// The most a reader inflates, for a file it did not write: a few kilobytes of
-/// gzip can hold gigabytes (a bomb), and `read_trace` takes any path a client
-/// names. A trace of a day's battle is well under this; a file past it is
-/// refused with the limit named, never decoded to the end.
+/// The most the engine inflates of a file a client names (`read_trace`, a
+/// `trace://` resource): a few kilobytes of gzip can hold gigabytes (a bomb).
+/// A 200-a-side battle's stream reaches this in about 4 to 11 minutes, so it is
+/// a guard for what a client points at, and never applies to the engine reading
+/// back the file it has just written (`run`'s self-check passes no limit). A
+/// file past it is refused with the limit named, never decoded to the end.
 pub const MAX_INFLATED: usize = 1 << 30;
 
 pub const MAGIC: [u8; 2] = [0x1f, 0x8b];
@@ -443,11 +445,12 @@ fn member(data: &[u8], out: &mut Vec<u8>, max: usize) -> Result<usize, String> {
 
 /// What a gzip file holds, decoded as far as it goes, and the error that
 /// stopped it (none for a whole, checked file). Every member, as `gzip -d`
-/// reads them; never more than `max` bytes.
+/// reads them; zero bytes after the last member are padding and ignored (as
+/// gzip does), any other bytes there are an error; never more than `max` bytes.
 pub fn gunzip_partial(data: &[u8], max: usize) -> (Vec<u8>, Option<String>) {
     let mut out = Vec::new();
     let mut at = 0;
-    while at < data.len() {
+    while at < data.len() && !data[at..].iter().all(|b| *b == 0) {
         match member(&data[at..], &mut out, max) {
             Ok(n) => at += n,
             Err(e) => return (out, Some(e)),
@@ -515,5 +518,14 @@ mod tests {
         assert_eq!(gunzip(&bomb, 5_000_000).expect("at the limit").len(), 5_000_000);
         let (part, why) = gunzip_partial(&bomb, 1_000_000);
         assert!(part.len() <= 1_000_000 && why.is_some());
+    }
+
+    #[test]
+    fn it_ignores_zero_padding_after_the_last_member() {
+        let mut padded = gzip(b"one\n");
+        padded.extend([0u8; 37]);
+        assert_eq!(gunzip(&padded, MAX_INFLATED).expect("reads"), b"one\n");
+        padded.push(7);
+        assert!(gunzip(&padded, MAX_INFLATED).is_err(), "other trailing bytes are an error");
     }
 }

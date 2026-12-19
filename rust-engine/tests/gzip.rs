@@ -15,9 +15,15 @@ fn temp(tag: &str) -> PathBuf {
 
 /// A run of three signals through `cat`; the trace, the stream and the files' names are the caller's.
 fn run(dir: &PathBuf, trace: &str, stream: &str) {
+    run_net(dir, r#""name":"g","#, trace, stream);
+}
+
+fn run_net(dir: &PathBuf, name: &str, trace: &str, stream: &str) {
     std::fs::write(
         dir.join("net.json"),
-        r#"{"version":0,"name":"g","neurons":[{"id":"s","source":true},{"id":"a","run":["cat"]}],"links":[{"from":"s","to":"a"}]}"#,
+        format!(
+            r#"{{"version":0,{name}"neurons":[{{"id":"s","source":true}},{{"id":"a","run":["cat"]}}],"links":[{{"from":"s","to":"a"}}]}}"#
+        ),
     )
     .expect("network");
     let inputs: String = (0..3)
@@ -114,4 +120,20 @@ fn the_node_reader_reads_gz_files() {
         return; // no node here: CI has it
     };
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stdout));
+}
+
+/// A network with no name is called after the trace file's stem, and `x.json.gz` is `x`, as `x.json` is.
+#[test]
+fn a_gz_trace_is_named_as_the_plain_one_is() {
+    let dir = temp("name");
+    run_net(&dir, "", "x.json", "y.jsonl");
+    run_net(&dir, "", "x.json.gz", "y2.jsonl");
+    let demo = |text: String| parse(&text).expect("JSON").get("demo").cloned();
+    let plain = demo(std::fs::read_to_string(dir.join("x.json")).expect("file"));
+    let gz = demo(
+        String::from_utf8(gunzip(&std::fs::read(dir.join("x.json.gz")).expect("file"), MAX_INFLATED).expect("gunzips")).expect("UTF-8"),
+    );
+    assert_eq!(plain, Some(Value::Str("x".into())));
+    assert_eq!(gz, plain);
+    let _ = std::fs::remove_dir_all(&dir);
 }

@@ -120,7 +120,13 @@ pub fn run_with_stream(file: &str, opts: &RunOpts, sink: Option<StreamSink>) -> 
             .map_err(|e| format!("cannot run: the working directory is unreadable ({})", e))?
             .join(path)
     };
-    let (outer, files) = crate::runner::load_network_tree(&absolute).map_err(|e| e.join("; "))?;
+    // The placement is read first: a `network` node placed on a peer is not
+    // read by this run (decision 0038).
+    let peers = match &opts.peers {
+        Some(p) => Some(crate::peers::Peers::load(p).map_err(|e| format!("cannot run: {e}"))?),
+        None => None,
+    };
+    let (outer, files) = crate::runner::load_network_tree_placed(&absolute, peers.as_ref()).map_err(|e| e.join("; "))?;
     // The declaring file's directory is the default working directory of its
     // neurons (SPEC 2.4); the engine plants with it.
     let base = absolute
@@ -139,8 +145,7 @@ pub fn run_with_stream(file: &str, opts: &RunOpts, sink: Option<StreamSink>) -> 
         grants.check_against(&humans).map_err(|e| format!("cannot run: {e}"))?;
         eng.set_grants(grants);
     }
-    if let Some(p) = &opts.peers {
-        let peers = crate::peers::Peers::load(p).map_err(|e| format!("cannot run: {e}"))?;
+    if let Some(peers) = peers {
         eng.set_peers(peers);
     }
     if let Some(n) = opts.at_once {
@@ -337,7 +342,8 @@ fn write_trace_checked_inner(
     written: Option<&std::sync::Arc<std::sync::Mutex<Vec<String>>>>,
     exclusive: bool,
 ) -> Result<(), String> {
-    let fallback = Path::new(out)
+    // `x.json.gz` is named as `x.json` is: the compression is not part of the name.
+    let fallback = Path::new(out.strip_suffix(".gz").unwrap_or(out))
         .file_stem()
         .map(|s| s.to_string_lossy().to_string())
         .unwrap_or_default();
@@ -349,7 +355,7 @@ fn write_trace_checked_inner(
     }
     // The header's `ids` is written with the trace; the read-back carries it
     // whole (the ids the file declares are the ids the run assigned).
-    let ids = trace::read_ids(out)?;
+    let ids = trace::read_ids(out, usize::MAX)?;
     if !ids.deep_eq(&trace::ids_value()) {
         return Err(format!(
             "the trace self-check failed: the header's ids is {}, the writer writes {}",
@@ -357,7 +363,7 @@ fn write_trace_checked_inner(
             json::write(&trace::ids_value())
         ));
     }
-    let from_trace = trace::read_events(out)?;
+    let from_trace = trace::read_events(out, usize::MAX)?;
     if from_trace.len() != events.len() {
         return Err(format!(
             "the trace self-check failed: the file holds {} events, the run reported {}",

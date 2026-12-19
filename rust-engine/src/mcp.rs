@@ -788,7 +788,8 @@ impl Server {
 
     /// The diagnostics of a network file tree, the `check` command's whole
     /// surface (same error set and wordings, relative to the server's working
-    /// directory): `ok` is the file's word, and a check that found errors is
+    /// directory; except that a missing composed file is an error here, a
+    /// warning on the command line without `--peers`, decision 0038): `ok` is the file's word, and a check that found errors is
     /// the tool's error.
     fn tool_check_network(&mut self, args: &Value) -> (Value, bool) {
         if let Some(why) = self.unknown_field("check_network", args, &["file"]) {
@@ -1028,7 +1029,7 @@ impl Server {
         } else if uri.starts_with("trace://") {
             let path = self.trace_path_of_uri(uri)?;
             (
-                crate::trace::read_text(&path).map_err(|e| rpc_err(-32602, e))?,
+                crate::trace::read_text(&path, crate::gzip::MAX_INFLATED).map_err(|e| rpc_err(-32602, e))?,
                 "application/json".to_string(),
             )
         } else if let Some(id) = uri.strip_prefix("run://") {
@@ -1775,7 +1776,7 @@ fn wait_done(ended: &(Mutex<bool>, Condvar), ms: u64) {
 /// A trace file's records: `format` and `version` checked first (a v1
 /// agent-neuron trace), then the events; the header as the file holds it.
 fn trace_records(path: &str) -> Result<(Value, Vec<Value>), String> {
-    let text = crate::trace::read_text(path)?;
+    let text = crate::trace::read_text(path, crate::gzip::MAX_INFLATED)?;
     let v = json::parse(&text).map_err(|e| format!("{path}: not JSON ({e})"))?;
     let not_a_trace = || {
         format!(

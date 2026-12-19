@@ -403,7 +403,8 @@ fn check_warns_about_costs_that_can_never_run() {
 }
 
 /// An `http` neuron is a warning for check and a refusal for run; a missing
-/// composed file is an error at the key that names it.
+/// composed file is an error at the key that names it (the library's `tree`,
+/// which the MCP tools use: they have no peers file, decision 0038).
 #[test]
 fn check_warns_http_and_errors_a_missing_composed_file() {
     let dir = tempfile();
@@ -439,6 +440,98 @@ fn check_warns_http_and_errors_a_missing_composed_file() {
         "{}",
         warns.join("\n")
     );
+}
+
+/// `check --peers` (decision 0038): a network node the peers file places is
+/// skipped (its file is the peer's), one it does not place is still missing,
+/// now an error as in a run, and a file that is there is not read for a
+/// placed node (a broken copy beside it is not reported).
+#[test]
+fn check_with_peers_skips_a_placed_network_node() {
+    let dir = tempfile();
+    let net = |name: &str, body: &str| {
+        std::fs::write(dir.path().join(name), body).unwrap();
+        dir.path().join(name).to_string_lossy().to_string()
+    };
+    let outer = net(
+        "arena.network.json",
+        r#"{"version": 0, "name": "arena", "neurons": [
+  {"id": "src", "source": true},
+  {"id": "red", "network": "red.network.json"},
+  {"id": "blue", "network": "blue.network.json"}
+], "links": [{"from": "src", "to": "red"}, {"from": "src", "to": "blue"}]}"#,
+    );
+    net("blue.network.json", r#"{"version": 0, "name": "blue", "neurons": []}"#);
+    let peers = net(
+        "peers.json",
+        r#"{"version": 0, "self": "a", "peers": [{"name": "r", "address": "127.0.0.1:1", "token": "0123456789abcdef0123456789abcdef"}], "placement": {"red": "r", "blue": "r"}}"#,
+    );
+    let one_missing = net(
+        "peers2.json",
+        r#"{"version": 0, "self": "a", "peers": [{"name": "r", "address": "127.0.0.1:1", "token": "0123456789abcdef0123456789abcdef"}], "placement": {"red": "r"}}"#,
+    );
+    let engine = env!("CARGO_BIN_EXE_neuron-engine");
+    let check = |args: &[&str]| {
+        let out = Command::new(engine).arg("check").args(args).output().unwrap();
+        (out.status.code(), String::from_utf8_lossy(&out.stdout).to_string())
+    };
+    // No peers file: both files are absent or broken, red is a warning.
+    let (code, out) = check(&[&outer]);
+    assert_eq!(code, Some(1), "blue's file is read and is broken: {out}");
+    assert!(out.contains("'red' names red.network.json, which is not here"), "{out}");
+    assert!(out.contains("a run without --peers will refuse it"), "{out}");
+    // Both placed: nothing is read, nothing is said.
+    let (code, out) = check(&[&outer, "--peers", &peers]);
+    assert_eq!(code, Some(0), "{out}");
+    assert!(out.contains("0 errors, 0 warnings"), "{out}");
+    // Only red placed: blue is read (and is broken).
+    let (code, out) = check(&[&outer, "--peers", &one_missing]);
+    assert_eq!(code, Some(1), "{out}");
+    assert!(!out.contains("red.network.json"), "{out}");
+    // An unplaced one that is not there is an error once the placement is known.
+    std::fs::remove_file(dir.path().join("blue.network.json")).unwrap();
+    let (code, out) = check(&[&outer, "--peers", &one_missing]);
+    assert_eq!(code, Some(1), "{out}");
+    assert!(out.contains("the network file 'blue.network.json' is missing"), "{out}");
+    // A peers file that does not load, or a bare flag, is a usage error.
+    let (code, _) = check(&[&outer, "--peers", "/no/such/peers.json"]);
+    assert_eq!(code, Some(2));
+    let (code, _) = check(&[&outer, "--peers"]);
+    assert_eq!(code, Some(2));
+}
+
+/// A placed node's file is not read for the cost warning either (decision
+/// 0038): a local copy whose neuron costs a unit the node's cost does not name
+/// warns without a peers file and is silent when the node is placed.
+#[test]
+fn check_with_peers_does_not_read_a_placed_nodes_file_for_costs() {
+    let dir = tempfile();
+    let write = |name: &str, body: &str| {
+        std::fs::write(dir.path().join(name), body).unwrap();
+        dir.path().join(name).to_string_lossy().to_string()
+    };
+    let outer = write(
+        "arena.network.json",
+        r#"{"version": 0, "name": "arena", "budget": {"gold": 10}, "neurons": [
+  {"id": "src", "source": true},
+  {"id": "red", "network": "red.network.json", "cost": {"gold": 1}}
+], "links": [{"from": "src", "to": "red"}]}"#,
+    );
+    write(
+        "red.network.json",
+        r#"{"version": 0, "name": "red", "budget": {"gold": 5, "gems": 5}, "neurons": [
+  {"id": "w", "run": ["/bin/cat"], "cost": {"gems": 1}}
+], "entry": "w", "exit": "w"}"#,
+    );
+    let peers = write(
+        "peers.json",
+        r#"{"version": 0, "self": "a", "peers": [{"name": "r", "address": "127.0.0.1:1", "token": "0123456789abcdef0123456789abcdef"}], "placement": {"red": "r"}}"#,
+    );
+    let engine = env!("CARGO_BIN_EXE_neuron-engine");
+    let check = |args: &[&str]| String::from_utf8_lossy(&Command::new(engine).arg("check").args(args).output().unwrap().stdout).to_string();
+    assert!(check(&[&outer]).contains("costing the unit 'gems'"), "unplaced, the copy is read");
+    let placed = check(&[&outer, "--peers", &peers]);
+    assert!(!placed.contains("gems"), "{placed}");
 }
 
 /// The composed file rules (2.6): a source inside, an exit with outgoing
