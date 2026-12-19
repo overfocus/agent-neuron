@@ -160,7 +160,7 @@ of my own, written into a scratch directory outside the repository.
 ```sh
 cargo fmt --check                                   # max_width 140 (rustfmt.toml)
 cargo clippy --all-targets -- -D warnings           # zero
-cargo test                                          # 439: unit 62, args 4, check 38, composed_depth 5, composed_identity 7, confine 24, desk 18, format 2, http 26, journal 8, layout 2, live 15, mcp 36, mcp_http 8, mounts 16, page 4, peers 78, real 71, result 5, settings 8, version 2
+cargo test                                          # 440: unit 62, args 4, check 38, composed_depth 5, composed_identity 7, confine 24, desk 18, format 2, http 26, journal 8, layout 2, live 15, mcp 36, mcp_http 8, mounts 16, page 5, peers 78, real 71, result 5, settings 8, version 2
 cargo run --manifest-path rust-engine/Cargo.toml -- conform spec/fixtures   # 480, 0, 0
 cargo run --manifest-path rust-engine/Cargo.toml -- conform spec/probes     # 10, 0, 0
 target/debug/neuron-engine run spec/examples/alerts.network.json --inputs spec/examples/alerts.inputs.jsonl --trace alert.json
@@ -569,6 +569,11 @@ both hosts and requires the same events. Because a page is never over, the page 
 the work records of forgotten traces (the `Works` list's front, read as done once let go), so its
 memory holds what the open traces need however long the page runs; `page_stats` (`stats()` in
 `page.mjs`) shows it.
+
+A journal (decision 0036): `openPage`'s `journal` option is the stored text (`''` a new journal), `carry` the same
+read-only (a second tab), `now` the wall instant of the run's start (default `Date.now()`); the page steps run time
+at the wall's rate and stores `page.journal()`, the whole text, whenever it is not `null`. `page_open_journal` and
+`page_journal_text` are the engine's side; `npm run engine:page:test` runs `web/page.test.mjs`.
 
 ## A live run — `run --inputs -` (decision 0020, S4a and S4b)
 

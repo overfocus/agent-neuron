@@ -17,6 +17,15 @@
 // `{answer: P, to?: [ids], itemsTo?: [[ids] or null], replaces?}`, `{quiet: true}`, `{error: "..."}`;
 // for a `run`, `{answer: P}`, `{quiet: true}`, `{error: "..."}`.
 //
+// A journal (decision 0036, SPEC 4.5.1, 4.5.2): the option `journal` is the text the page stored
+// ('' or null, what getItem gives on a first visit, for a new journal; absent: none kept, as before), `carry` the same text read-only (a second tab:
+// the trail is carried and nothing kept). The network needs a `name` and a `ground`. The open refuses
+// what the text does not agree with, before the page has stored anything. `page.journal()` returns the
+// whole text to store now (`localStorage.setItem(key, text)`), or null when nothing changed since the
+// last call (always null for `carry`). `now` is the wall instant of the run's start, ms since the epoch
+// (default Date.now() at the open): the page must step run time at the wall's rate
+// (`page.advance(Date.now() - now)`), or a ground line's instant is not a wall instant.
+//
 // A program that throws answers `{error: <its message>}`. A program may not call back into the page
 // (advance, inject, events, now, next, stats) while it answers: the engine is busy, and that throws.
 // The engine keeps what open traces need and lets the rest go, so `stats()` stays bounded however
@@ -25,7 +34,7 @@
 const enc = new TextEncoder();
 const dec = new TextDecoder();
 
-export async function openPage(wasm, network, programs, { pingEvery = 3_600_000 } = {}) {
+export async function openPage(wasm, network, programs, { pingEvery = 3_600_000, journal, carry, now } = {}) {
   let ex = null;
   const read = (p, n) => dec.decode(new Uint8Array(ex.memory.buffer, p, n));
   const write = (s) => {
@@ -68,10 +77,24 @@ export async function openPage(wasm, network, programs, { pingEvery = 3_600_000 
   ex = (await WebAssembly.instantiate(mod, imports)).exports;
   const out = (n) => read(ex.an_out(), n);
   const text = typeof network === 'string' ? network : JSON.stringify(network);
+  let jopts = '';
+  if (journal !== undefined || carry !== undefined) {
+    // localStorage.getItem gives null on a first visit: that is a new journal, as '' is.
+    const stored = (journal !== undefined ? journal : carry) ?? '';
+    if (journal !== undefined && carry !== undefined) throw new Error('give journal or carry, not both');
+    if (typeof stored !== 'string') throw new Error('the journal is the stored text, a string');
+    const start = now ?? Date.now();
+    if (!Number.isSafeInteger(start)) throw new Error(`now is a whole number of ms since the epoch, not ${start}`);
+    // The house of a new journal (4.5.2): 16 random bytes, hex. It identifies a journal, never a visitor.
+    const id = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('');
+    jopts = JSON.stringify({ text: stored, keep: journal !== undefined, start, id });
+  }
   {
     const [p, n] = write(text);
-    const refused = ex.an_open(p, n, pingEvery);
+    const [jp, jn] = write(jopts);
+    const refused = ex.an_open(p, n, pingEvery, jp, jn);
     ex.an_free(p, n);
+    ex.an_free(jp, jn);
     if (refused) throw new Error(`the engine refused the network: ${message()}`);
   }
   function message() {
@@ -103,6 +126,12 @@ export async function openPage(wasm, network, programs, { pingEvery = 3_600_000 
     now: () => (idle('now'), ex.an_now()),
     /** The next wake-up, ms of the run, or -1. */
     next: () => (idle('next'), ex.an_next()),
+    /** The journal's whole text to store, or null: nothing changed since the last call, or none is kept. */
+    journal() {
+      idle('journal');
+      const n = ex.an_journal();
+      return n ? out(n) : null;
+    },
     /** The module's memory, bytes: it grows and never shrinks, so a steady size means a bounded run. */
     memoryBytes: () => ex.memory.buffer.byteLength,
     /** What the engine holds now: {works, held, ghostWrites, signals, traces, traceWorks, pending}. */
