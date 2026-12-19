@@ -394,5 +394,27 @@
         "(Some(_), Some(_), true) if l.from == l.to && false => push("
       ]
     ]
+  },
+  {
+    "name": "a placed network node's file is read anyway (decision 0038)",
+    "file": "src/runner.rs",
+    "test": ["peers", "a_placed_network_node_needs_no_file_beside_the_driver"],
+    "edits": [
+      [
+        ".filter(|(id, _)| !placed(&format!(\"{prefix}{id}\")))",
+        ".filter(|_| true)"
+      ]
+    ]
+  },
+  {
+    "name": "every path to a file is walked again, placement or not (decision 0038)",
+    "file": "src/runner.rs",
+    "test": ["composed_depth", "a_deep_diamond_is_refused_quickly_with_a_peers_file"],
+    "edits": [
+      [
+        "let walks_again = relevant(&prefix);",
+        "let walks_again = true;"
+      ]
+    ]
   }
 ]

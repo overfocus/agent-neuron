@@ -790,6 +790,150 @@ fn a_graph_node_needs_a_graph_peer() {
     assert!(trace.contains("\"code\":\"inner\""), "the trace reads: {trace}");
 }
 
+// -- A network node placed on a graph peer is not read (decision 0038) ------
+
+/// The driver has no file for the placed node and still runs: the file is the
+/// peer's. Without `--peers` the same network is refused for its missing file.
+#[test]
+fn a_placed_network_node_needs_no_file_beside_the_driver() {
+    let temp = Temp::new("placed-nofile");
+    let inner = temp.write("peer-side.network.json", INNER);
+    let outer = temp.write("outer.network.json", OUTER); // names inner.network.json: not written
+    let inputs = temp.write("inputs.jsonl", INPUTS);
+
+    let alone = run(&temp, &outer, &inputs, &temp.path("alone.json"), &[], &[]);
+    assert!(!alone.status.success(), "a missing composed file refuses a run with no peers file");
+    assert!(stderr(&alone).contains("cannot read"), "stderr: {}", stderr(&alone));
+
+    let port = free_port();
+    let _peer = start_worker(port, TOKEN, "b", &[], &["--network", inner.to_str().expect("a path")]);
+    let peers = temp.write("peers.json", &peers_text(port, TOKEN, "{\"graph\": \"b\"}"));
+    let remote = run(
+        &temp,
+        &outer,
+        &inputs,
+        &temp.path("remote.json"),
+        &["--peers", peers.to_str().expect("a path")],
+        &[],
+    );
+    assert!(remote.status.success(), "the placed run failed: {}", stderr(&remote));
+    assert!(
+        stdout(&remote).contains("\"tagged\":{\"n\":1}"),
+        "the peer's graph answers: {}",
+        stdout(&remote)
+    );
+}
+
+/// What the node declares stands for it: an `effect` the driver's copy of the
+/// file lacks was a fold refusal, and is not one for a placed node.
+#[test]
+fn a_placed_nodes_declarations_are_not_folded_against_a_copy() {
+    let temp = Temp::new("placed-nofold");
+    let inner = temp.write("inner.network.json", INNER);
+    let outer = temp.write(
+        "outer.network.json",
+        &OUTER.replace("\"timeout\": 10000", "\"timeout\": 10000, \"effect\": true"),
+    );
+    let inputs = temp.write("inputs.jsonl", INPUTS);
+
+    let alone = run(&temp, &outer, &inputs, &temp.path("alone.json"), &[], &[]);
+    assert!(!alone.status.success(), "unplaced, the effect fold refuses the file");
+    assert!(stderr(&alone).contains("effect"), "stderr: {}", stderr(&alone));
+
+    let port = free_port();
+    let _peer = start_worker(port, TOKEN, "b", &[], &["--network", inner.to_str().expect("a path")]);
+    let peers = temp.write("peers.json", &peers_text(port, TOKEN, "{\"graph\": \"b\"}"));
+    let remote = run(
+        &temp,
+        &outer,
+        &inputs,
+        &temp.path("remote.json"),
+        &["--peers", peers.to_str().expect("a path")],
+        &[],
+    );
+    assert!(remote.status.success(), "the placed run failed: {}", stderr(&remote));
+    assert!(
+        stdout(&remote).contains("\"tagged\""),
+        "the peer's graph answers: {}",
+        stdout(&remote)
+    );
+}
+
+/// A placed node whose file was not read is still refused at the handshake
+/// when its peer speaks as a program peer.
+#[test]
+fn a_placed_network_node_without_a_file_still_needs_a_graph_peer() {
+    let temp = Temp::new("placed-mode");
+    let outer = temp.write("outer.network.json", OUTER);
+    let inputs = temp.write("inputs.jsonl", INPUTS);
+    let port = free_port();
+    let _peer = start_worker(port, TOKEN, "b", &[], &[]);
+    let peers = temp.write("peers.json", &peers_text(port, TOKEN, "{\"graph\": \"b\"}"));
+    let out = run(
+        &temp,
+        &outer,
+        &inputs,
+        &temp.path("trace.json"),
+        &["--peers", peers.to_str().expect("a path")],
+        &[],
+    );
+    assert!(out.status.success(), "the run itself completes: {}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+    let trace = std::fs::read_to_string(temp.path("trace.json")).expect("the trace");
+    assert!(
+        trace.contains("speaks as a program peer, and this call needs a graph peer"),
+        "the trace reads: {trace}"
+    );
+}
+
+/// A hosted graph that is itself spread: its placed inner network node has no
+/// file beside the hosted file either, and the driver has neither file.
+#[test]
+fn a_hosted_graphs_placed_network_node_needs_no_file() {
+    let temp = Temp::new("placed-nested");
+    std::fs::create_dir_all(temp.path("north")).expect("dir");
+    std::fs::create_dir_all(temp.path("east")).expect("dir");
+    let audit = temp.write("north/audit.network.json", NEST_AUDIT);
+    let review = temp.write("east/review.network.json", NEST_REVIEW); // names audit.network.json: not beside it
+    let outer = temp.write("outer.network.json", NEST_OUTER); // names review.network.json: not written
+    let inputs = temp.write("inputs.jsonl", INPUTS);
+
+    let port_n = free_port();
+    let _north = start_worker(port_n, TOKEN, "north", &[], &["--network", audit.to_str().expect("a path")]);
+    let east_peers = temp.write(
+        "east.peers.json",
+        &peers_file("east", &[("north", port_n)], "{\"audit\": \"north\"}"),
+    );
+    let port_e = free_port();
+    let _east = start_worker(
+        port_e,
+        TOKEN,
+        "east",
+        &[],
+        &[
+            "--network",
+            review.to_str().expect("a path"),
+            "--peers",
+            east_peers.to_str().expect("a path"),
+        ],
+    );
+    let peers = temp.write("peers.json", &peers_file("driver", &[("east", port_e)], "{\"review\": \"east\"}"));
+    let remote = run(
+        &temp,
+        &outer,
+        &inputs,
+        &temp.path("remote.json"),
+        &["--peers", peers.to_str().expect("a path")],
+        &[],
+    );
+    assert!(remote.status.success(), "the nested run failed: {}", stderr(&remote));
+    assert!(
+        stdout(&remote).contains("\"signed\":{\"audited\":{\"wrapped\":{\"n\":1}}}"),
+        "the graph did not nest: {}",
+        stdout(&remote)
+    );
+}
+
 // -- The composed boundary of one hosted instance (finding 3, 0014) ----------
 
 /// A program of `tests/progs/`, as the suites use it (the peers tests need

@@ -332,7 +332,7 @@ npm run demo:network        # the alert storm from its file, summarised from the
 ```
 
 `check` validates the file against the schema and reports what a schema cannot
-(an unknown id, with the nearest id, a missing composed file, a cycle without
+(an unknown id, with the nearest id, a missing composed file (a warning when `check` is given no `--peers` file: the node may be placed on a peer), a cycle without
 `maxHops`, a budget or cost that is not a whole number or names an unknown unit), with line and column. `run` injects the timed inputs into the
 file's sources (one JSON object per line: `at` in ms, `source`, `payload`,
 optional `replaces`, optional `budget` to lower that trace's budget), runs every neuron as a process, forwards answers along

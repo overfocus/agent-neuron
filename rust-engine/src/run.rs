@@ -120,7 +120,13 @@ pub fn run_with_stream(file: &str, opts: &RunOpts, sink: Option<StreamSink>) -> 
             .map_err(|e| format!("cannot run: the working directory is unreadable ({})", e))?
             .join(path)
     };
-    let (outer, files) = crate::runner::load_network_tree(&absolute).map_err(|e| e.join("; "))?;
+    // The placement is read first: a `network` node placed on a peer is not
+    // read by this run (decision 0038).
+    let peers = match &opts.peers {
+        Some(p) => Some(crate::peers::Peers::load(p).map_err(|e| format!("cannot run: {e}"))?),
+        None => None,
+    };
+    let (outer, files) = crate::runner::load_network_tree_placed(&absolute, peers.as_ref()).map_err(|e| e.join("; "))?;
     // The declaring file's directory is the default working directory of its
     // neurons (SPEC 2.4); the engine plants with it.
     let base = absolute
@@ -139,8 +145,7 @@ pub fn run_with_stream(file: &str, opts: &RunOpts, sink: Option<StreamSink>) -> 
         grants.check_against(&humans).map_err(|e| format!("cannot run: {e}"))?;
         eng.set_grants(grants);
     }
-    if let Some(p) = &opts.peers {
-        let peers = crate::peers::Peers::load(p).map_err(|e| format!("cannot run: {e}"))?;
+    if let Some(peers) = peers {
         eng.set_peers(peers);
     }
     if let Some(n) = opts.at_once {

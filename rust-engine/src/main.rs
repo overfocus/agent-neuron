@@ -20,7 +20,7 @@ use std::path::{Path, PathBuf};
 fn usage() -> ! {
     eprintln!("usage: neuron-engine conform <dir> [--only <text>]");
     eprintln!("       neuron-engine run <file> --inputs <jsonl | -> [--trace <out.json>] [--stream <path>] [--tally <path>] [--tally-every <ms>] [--ping <ms>] [--grants <json>] [--peers <json>] [--confine <json>] [--at-once <n>] [--journal <file>] [--result <path | ->] [--mount <uri>]... [--mount-root <dir>] [--mcpfs <path>]");
-    eprintln!("       neuron-engine check <file>");
+    eprintln!("       neuron-engine check <file> [--peers <json>]");
     eprintln!("       neuron-engine mcp [--listen <host:port>]");
     eprintln!("       neuron-engine peer --listen <host:port> --token <hex> [--name <name>]");
     eprintln!("       neuron-engine --version");
