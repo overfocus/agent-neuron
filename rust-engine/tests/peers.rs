@@ -4643,9 +4643,9 @@ fn a_peer_with_a_dead_stderr_still_serves() {
 #[test]
 fn a_hosted_graph_keeps_its_ground_in_a_journal() {
     let temp = Temp::new("graph-journal");
-    // The deposit is the reply of `entry`: an `exit` reply is the call's answer
-    // and takes no deposit (the composed exit's path).
-    // The driver's copy of the file declares no ground (2.6 refuses one in a
+    // The simplest vault: one program that is both `entry` and `exit`; its
+    // reply is the call's answer and deposits like any reply of the outer network.
+    // The driver's copy of the file declares no ground (4.5 refuses one in a
     // composed file); the worker's, which is its own network, does.
     temp.write("inner.network.json", INNER);
     let inner = temp.write(
@@ -4654,12 +4654,11 @@ fn a_hosted_graph_keeps_its_ground_in_a_journal() {
   "version": 0,
   "name": "vault",
   "neurons": [
-    {"id": "entry", "description": "read", "run": ["/bin/sh", "-c", "read line; printf '{\"place\":\"notes/a.md\",\"amount\":1}'"]},
-    {"id": "exit", "description": "out", "run": ["/bin/cat"]}
+    {"id": "vault", "description": "read", "run": ["/bin/sh", "-c", "read line; printf '{\"place\":\"notes/a.md\",\"amount\":1}'"]}
   ],
-  "links": [{"from": "entry", "to": "exit"}],
-  "entry": "entry",
-  "exit": "exit",
+  "links": [],
+  "entry": "vault",
+  "exit": "vault",
   "ground": {"deposit": {"on": "place", "add": "amount"}, "evaporate": 0}
 }
 "#,
@@ -4667,6 +4666,7 @@ fn a_hosted_graph_keeps_its_ground_in_a_journal() {
     let outer = temp.write("outer.network.json", OUTER);
     let inputs = temp.write("inputs.jsonl", INPUTS);
     let journal = temp.path("vault.journal");
+    let stream = temp.path("vault.stream");
     for expected in ["1", "2"] {
         let port = free_port();
         let _peer = start_worker(
@@ -4679,6 +4679,8 @@ fn a_hosted_graph_keeps_its_ground_in_a_journal() {
                 inner.to_str().expect("a path"),
                 "--journal",
                 journal.to_str().expect("a path"),
+                "--stream",
+                stream.to_str().expect("a path"),
             ],
         );
         let peers = temp.write("peers.json", &peers_text(port, TOKEN, "{\"graph\": \"b\"}"));
@@ -4691,6 +4693,8 @@ fn a_hosted_graph_keeps_its_ground_in_a_journal() {
             &[],
         );
         assert!(remote.status.success(), "the peer run failed: {}", stderr(&remote));
+        // The deposit is an event of the worker's stream, like any outer reply.
+        stream_until(&stream, "ground", 1);
         drop(_peer);
         // The worker is gone (its lock with it) before the file is read; the
         // second worker's file holds the first's deposit, compacted, and its own.

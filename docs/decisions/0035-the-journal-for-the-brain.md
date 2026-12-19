@@ -4,7 +4,9 @@
 on the go "go with the recommendations"; the answers are at the end. Built so far: J0 and J1
 (`feat/journal-j0-j1`, 2026-12-18); SPEC 4.5.1 took the line reading, the extra refusals (the members each
 line kind needs), the definition of a run's start instant and the trace sentence from the draft in section 5,
-and its `carried` is written when a run carried at least one place. The rest follows section 7. This record revisits
+and its `carried` is written when a run carried at least one place. J2 (the journal file, `feat/journal-j2`) is built too, with these departures: a hosted file may declare its own `ground`
+(decision 0020 question 4, answered here; the driver's copy declares none), a deposit by a hosted file's `exit` neuron
+is written like any other reply's, and MCP's `run_network` offers no journal. The rest follows section 7. This record revisits
 [decision 0015](0015-durable-run-state.md) (the journal, decided 2026-11-10, built on `feat/durable-state` and
 never merged) for one user: the brain. The record itself changes no engine code and no fixture.
 

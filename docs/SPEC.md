@@ -1960,8 +1960,7 @@ to the text, what it leaves out and what it chose where the text is silent. Its 
   at its first call), the wall clock read then: that instant is the `run` line's `start`, and entries carried
   from the file are counted from it. The file is created owner-only; a second engine on it is refused. `peer
   --replant` reads the file again for the engine it plants. A file the worker hosts may declare a `ground`
-  (the worker's own, 2.6's refusal is of a composed one); only the replies of its other neurons deposit, since
-  `exit`'s reply is the call's answer (2.6). The trace header's `carried` is written by real runs.
+  (the worker's own, 2.6's refusal is of a composed one), and every reply of it deposits, `exit`'s too. The trace header's `carried` is written by real runs.
 - **A neuron named by its own file** (2.10): read when the network file is, in the loader, so the engine itself
   never sees the `neuron` kind, nor the entry's `args`: the command it is handed is already the longer one.
 - **`may`** (2.4): checked, the fold included. The engine confines (2.9) on macOS when a run asks

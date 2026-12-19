@@ -242,10 +242,7 @@
   {
     "name": "an http call timed out without its cancel note (SPEC 6.3)",
     "file": "src/engine.rs",
-    "test": [
-      "http",
-      "http_timeout_is_an_error"
-    ],
+    "test": ["http", "http_timeout_is_an_error"],
     "edits": [
       [
         "            WKind::Http => {\n                self.emit(0, self.node_note(node, \"cancel\"));\n                self.cancel_http(work);",
@@ -322,10 +319,7 @@
         "if let Err(e) = Ok::<(), std::io::Error>(drop(text)) {"
       ]
     ],
-    "test": [
-      "journal",
-      "a_second_run_carries"
-    ]
+    "test": ["journal", "a_second_run_carries"]
   },
   {
     "name": "a held journal not refused (SPEC 4.5.2)",
@@ -336,10 +330,7 @@
         "Err(std::fs::TryLockError::WouldBlock) => Ok(file),"
       ]
     ],
-    "test": [
-      "journal",
-      "held"
-    ]
+    "test": ["journal", "held"]
   },
   {
     "name": "a journal's compaction keeps every line (SPEC 4.5.2)",
@@ -350,9 +341,17 @@
         "place(l).is_some()"
       ]
     ],
-    "test": [
-      "journal",
-      "one_line_per_place"
-    ]
+    "test": ["journal", "one_line_per_place"]
+  },
+  {
+    "name": "a hosted file's exit reply deposits nothing (SPEC 4.5)",
+    "file": "src/engine.rs",
+    "edits": [
+      [
+        "self.ground_deposit(0, node, reply, payload);",
+        "let _ = node;"
+      ]
+    ],
+    "test": ["peers", "a_hosted_graph_keeps_its_ground"]
   }
 ]

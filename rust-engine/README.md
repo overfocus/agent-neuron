@@ -891,8 +891,9 @@ the wall clock across the time since they were written. The run then appends a `
 not. The file is created owner-only and locked while the engine runs: a second engine on it is refused. A trace of a
 run that carried places says how many in its header (`carried`). On a peer, each engine the worker plants reads the
 file again, so `--replant` carries what the engine that panicked wrote, and a worker started on a journal its network
-does not agree with ends. A file a peer hosts may declare a `ground`, its own; only the replies of its other neurons
-deposit (`exit`'s is the call's answer). `mcp`'s `run_network` takes no journal (a path in a tool call is a file
+does not agree with ends. A file a peer hosts may declare a `ground`, its own, and every reply of it deposits,
+`exit`'s too. That takes two copies of the file: the driver's, which names it as a `network` neuron and declares no
+ground (4.5 refuses one in a composed file), and the worker's, which declares one. `mcp`'s `run_network` takes no journal (a path in a tool call is a file
 written anywhere the server can write), and a run that names none is unchanged. Covered by `spec/fixtures/journal/`
 (17, on the scripted host: `expectJournal` reads the lines in memory), `tests/journal.rs` (two real runs a day apart,
 a held journal, a killed run, compaction, a missing journal, a journal of another network, a peer), one test in

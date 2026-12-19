@@ -6659,6 +6659,8 @@ impl Engine {
                 Outcome::Answer { payload, .. } => {
                     let reply = self.reply_signal(work, sig);
                     self.emit(0, self.sig_event(reply, "answer").set("payload", payload.shaped()).build());
+                    // Like every reply of the outer network, it deposits (4.5).
+                    self.ground_deposit(0, node, reply, payload);
                 }
                 Outcome::Quiet => {
                     let reply = self.reply_signal(work, sig);
