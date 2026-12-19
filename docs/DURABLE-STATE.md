@@ -11,6 +11,10 @@ the customer's rules needs, as the substrate's control plane, persistence that
 survives the process that produced it. Companion note: [MULTIPLAYER.md](MULTIPLAYER.md),
 whose build order this one makes concrete for #30 item 1.
 
+**Note, 2026-12-18:** [decision 0035](decisions/0035-the-journal-for-the-brain.md) (proposed) revisits the journal for the
+brain: the identity below rests on a peer agreement that was never built, and the carried trail should age by the
+wall clock between runs.
+
 **Note, 2026-11-12:** [decision 0023](decisions/0023-one-engine.md) has since deleted the TypeScript library,
 the TypeScript reference engine and the Python engine, and moved `py/probes` to `spec/probes`. Where the text below
 names them (`src/`, `py/`, vitest, the mutants), it describes the tree it was written against.
