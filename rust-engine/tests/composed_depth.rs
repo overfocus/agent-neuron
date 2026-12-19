@@ -338,7 +338,9 @@ fn a_cycle_through_placed_nodes_is_not_one() {
         "network.json",
         r#"{"version":0,"neurons":[{"id":"s","source":true},{"id":"x","network":"a.json"},{"id":"y","network":"b.json"}],"links":[{"from":"s","to":"x"},{"from":"s","to":"y"}]}"#,
     );
-    let err = runner::load_network_tree(&root).err().expect("a cycle");
+    let Err(err) = runner::load_network_tree(&root) else {
+        panic!("a cycle")
+    };
     assert!(err[0].contains("composed file cycle"), "{err:?}");
     let peers = peers_placing(&temp, &["x/go", "y/go"]);
     let (_, files) = runner::load_network_tree_placed(&root, Some(&peers)).expect("nothing recurses locally");
