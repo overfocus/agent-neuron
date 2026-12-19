@@ -1031,7 +1031,7 @@ one this section does not apply.
 
 An engine MAY keep the lines of a carried ground in a file between runs, a journal (decision 0035; this
 engine: `--journal`, Appendix C). A fixture touches no file: its `journal` hands the lines in and its
-`expectJournal` is what the run appends (CONFORMANCE 2). A journal is a file of the lines of 4.5.1, one JSON
+`expectJournal` is what the run appends (CONFORMANCE 2). A journal is a file of the lines 4.5.1 defines, one JSON
 object a line, each ended by a newline. An engine that offers one keeps these rules:
 
 - **What it needs.** The network declares a `ground` and has a `name`, or the engine refuses to start
@@ -1044,13 +1044,14 @@ object a line, each ended by a newline. An engine that offers one keeps these ru
   file and renaming it over the old one, so a failure leaves the old file. A last line that lacks its newline
   and is not JSON is a write a dying engine did not finish: it is ignored. Any other line that is not as 4.5.1
   says refuses the load.
-- **A run.** At the run's time zero the engine appends `{"k":"run","start":W}`, W the wall-clock instant of
-  that time zero, ms since the epoch, before any `ground` line of the run.
-- **Write-through.** Each write of 4.5 appends one line, `{"k":"ground","place":P,"v":V,"at":W}`: the place, the
-  value stored (the aged old value plus the amount) and the write's wall instant, the run's `start` plus the
-  write's `t`. The line is one `write` to the file as the write happens; the engine does not wait for the
-  disk (no `fsync`), so a journal survives the process and not the power. A write that fails is said once on
-  stderr and the run goes on: the journal is beside the run, never in its way.
+- **A run.** At the run's time zero the engine appends a `run` line whose `start` is the wall-clock instant of
+  that time zero, before any `ground` line of the run. A carried entry is counted from that same instant
+  (4.5.1's "start"), so what the file holds ages for the whole time it was not running.
+- **Write-through.** Each write of 4.5 appends one `ground` line: the place, the value stored (the aged old
+  value plus the amount) and the write's wall instant, the run's `start` plus the write's `t`. The line is one
+  `write` to the file as the write happens; the engine does not wait for the disk (no `fsync`), so a journal
+  survives the process and not the power. A write that fails is said once on stderr and the run goes on: the
+  journal is beside the run, never in its way.
 - **One writer.** The engine holds an exclusive lock on the file while it runs, and refuses to start on a
   file another engine holds. A journal's `id` is the origin of every line in it; an engine writes only
   its own.
@@ -1953,6 +1954,14 @@ to the text, what it leaves out and what it chose where the text is silent. Its 
   queued in arrival order, and queued means what it means at level 1 (3.2, 5.4, 10.3, 11). A network file
   cannot state that one. A call under both takes its neuron's place first and keeps it while it waits for the
   engine's; a neuron placed on a peer has its `maxInflight` held by the engine that holds its calls.
+- **The journal** (4.5.1, 4.5.2, [decision 0035](decisions/0035-the-journal-for-the-brain.md)): `run --journal <file>`
+  and `peer --network <file> --journal <file>` (the page host and MCP's `run_network` offer none). The network
+  needs a `name` and a `ground`. Time zero is taken when the run's serve programs are ready (a hosted file's,
+  at its first call), the wall clock read then: that instant is the `run` line's `start`, and entries carried
+  from the file are counted from it. The file is created owner-only; a second engine on it is refused. `peer
+  --replant` reads the file again for the engine it plants. A file the worker hosts may declare a `ground`
+  (the worker's own, 2.6's refusal is of a composed one); only the replies of its other neurons deposit, since
+  `exit`'s reply is the call's answer (2.6). The trace header's `carried` is written by real runs.
 - **A neuron named by its own file** (2.10): read when the network file is, in the loader, so the engine itself
   never sees the `neuron` kind, nor the entry's `args`: the command it is handed is already the longer one.
 - **`may`** (2.4): checked, the fold included. The engine confines (2.9) on macOS when a run asks

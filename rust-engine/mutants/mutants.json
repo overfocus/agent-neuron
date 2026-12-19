@@ -292,5 +292,67 @@
         "places.entry(place.to_string()).or_insert((v, at.saturating_sub(start).min(0)));"
       ]
     ]
+  },
+  {
+    "name": "a journal's ground line stamped with the run's start, not the write's instant (SPEC 4.5.2)",
+    "file": "src/engine.rs",
+    "edits": [
+      [
+        "ground_line(&place, value, zero + t)",
+        "ground_line(&place, value, *zero)"
+      ]
+    ]
+  },
+  {
+    "name": "a run's `run` line not written (SPEC 4.5.2)",
+    "file": "src/engine.rs",
+    "edits": [
+      [
+        "journal.append(&crate::journal::run_line(*zero));",
+        "let _ = zero;"
+      ]
+    ]
+  },
+  {
+    "name": "a journal's write-through dropped (SPEC 4.5.2)",
+    "file": "src/journal.rs",
+    "edits": [
+      [
+        "if let Err(e) = f.write_all(text.as_bytes()) {",
+        "if let Err(e) = Ok::<(), std::io::Error>(drop(text)) {"
+      ]
+    ],
+    "test": [
+      "journal",
+      "a_second_run_carries"
+    ]
+  },
+  {
+    "name": "a held journal not refused (SPEC 4.5.2)",
+    "file": "src/journal.rs",
+    "edits": [
+      [
+        "Err(std::fs::TryLockError::WouldBlock) => Err(format!(\"the journal {path} is held by another engine (4.5.2)\")),",
+        "Err(std::fs::TryLockError::WouldBlock) => Ok(file),"
+      ]
+    ],
+    "test": [
+      "journal",
+      "held"
+    ]
+  },
+  {
+    "name": "a journal's compaction keeps every line (SPEC 4.5.2)",
+    "file": "src/journal.rs",
+    "edits": [
+      [
+        "place(l).is_some_and(|p| last[&p] == *i)",
+        "place(l).is_some()"
+      ]
+    ],
+    "test": [
+      "journal",
+      "one_line_per_place"
+    ]
   }
 ]
