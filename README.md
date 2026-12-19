@@ -30,8 +30,9 @@ You need a Rust toolchain and Node 22; there is nothing to `npm install`. More i
   [feed](https://neuron.kevinferron.com/feed)).
 - **The brain.** Many vaults of linked notes, each owned by one neuron: a question fans out to every vault and
   comes back as one cited answer, and a write goes only to the vault that owns the note
-  ([neuron.kevinferron.com/brain](https://neuron.kevinferron.com/brain); salience that lasts between runs is
-  [decision 0035](docs/decisions/), being built).
+  ([neuron.kevinferron.com/brain](https://neuron.kevinferron.com/brain)). Salience lasts between runs: each vault
+  keeps its trail in a journal (`--journal`, [decision 0035](docs/decisions/0035-the-journal-for-the-brain.md)),
+  per vault for now; a trail shared between peers is not built yet.
 
 This is an experiment at concept stage: a specification (version 0.1, a draft), its conformance fixtures, one
 engine and a set of demos. Nothing is on npm yet. The idea as a protocol, for agent and framework developers:
@@ -495,9 +496,10 @@ All of these are up for debate; experiments should inform them.
   neuron's private rating of its neighbours?
 - What happens to a weak connection: it loses priority, it is muted and can
   recover, or it is cut and the network tries new ones?
-- Where do strengths live between runs: in a file that can be read and
-  edited, or in each neuron's wrapper configuration, so a neuron brings its
-  habits with it?
+- Where do strengths live between runs: partly answered. The ground's
+  trail lives in a journal file the engine keeps, one line per deposit, that
+  a program can read ([decision 0035](docs/decisions/0035-the-journal-for-the-brain.md));
+  whether a neuron should bring its own habits with it is still open.
 
 **Channels**
 
