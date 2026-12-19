@@ -817,7 +817,11 @@ fn a_placed_network_node_needs_no_file_beside_the_driver() {
         &[],
     );
     assert!(remote.status.success(), "the placed run failed: {}", stderr(&remote));
-    assert!(stdout(&remote).contains("\"tagged\":{\"n\":1}"), "the peer's graph answers: {}", stdout(&remote));
+    assert!(
+        stdout(&remote).contains("\"tagged\":{\"n\":1}"),
+        "the peer's graph answers: {}",
+        stdout(&remote)
+    );
 }
 
 /// What the node declares stands for it: an `effect` the driver's copy of the
@@ -826,7 +830,10 @@ fn a_placed_network_node_needs_no_file_beside_the_driver() {
 fn a_placed_nodes_declarations_are_not_folded_against_a_copy() {
     let temp = Temp::new("placed-nofold");
     let inner = temp.write("inner.network.json", INNER);
-    let outer = temp.write("outer.network.json", &OUTER.replace("\"timeout\": 10000", "\"timeout\": 10000, \"effect\": true"));
+    let outer = temp.write(
+        "outer.network.json",
+        &OUTER.replace("\"timeout\": 10000", "\"timeout\": 10000, \"effect\": true"),
+    );
     let inputs = temp.write("inputs.jsonl", INPUTS);
 
     let alone = run(&temp, &outer, &inputs, &temp.path("alone.json"), &[], &[]);
@@ -845,7 +852,11 @@ fn a_placed_nodes_declarations_are_not_folded_against_a_copy() {
         &[],
     );
     assert!(remote.status.success(), "the placed run failed: {}", stderr(&remote));
-    assert!(stdout(&remote).contains("\"tagged\""), "the peer's graph answers: {}", stdout(&remote));
+    assert!(
+        stdout(&remote).contains("\"tagged\""),
+        "the peer's graph answers: {}",
+        stdout(&remote)
+    );
 }
 
 /// A placed node whose file was not read is still refused at the handshake
@@ -869,7 +880,10 @@ fn a_placed_network_node_without_a_file_still_needs_a_graph_peer() {
     assert!(out.status.success(), "the run itself completes: {}", stderr(&out));
     assert_eq!(stdout(&out), "");
     let trace = std::fs::read_to_string(temp.path("trace.json")).expect("the trace");
-    assert!(trace.contains("speaks as a program peer, and this call needs a graph peer"), "the trace reads: {trace}");
+    assert!(
+        trace.contains("speaks as a program peer, and this call needs a graph peer"),
+        "the trace reads: {trace}"
+    );
 }
 
 /// A hosted graph that is itself spread: its placed inner network node has no
@@ -886,14 +900,22 @@ fn a_hosted_graphs_placed_network_node_needs_no_file() {
 
     let port_n = free_port();
     let _north = start_worker(port_n, TOKEN, "north", &[], &["--network", audit.to_str().expect("a path")]);
-    let east_peers = temp.write("east.peers.json", &peers_file("east", &[("north", port_n)], "{\"audit\": \"north\"}"));
+    let east_peers = temp.write(
+        "east.peers.json",
+        &peers_file("east", &[("north", port_n)], "{\"audit\": \"north\"}"),
+    );
     let port_e = free_port();
     let _east = start_worker(
         port_e,
         TOKEN,
         "east",
         &[],
-        &["--network", review.to_str().expect("a path"), "--peers", east_peers.to_str().expect("a path")],
+        &[
+            "--network",
+            review.to_str().expect("a path"),
+            "--peers",
+            east_peers.to_str().expect("a path"),
+        ],
     );
     let peers = temp.write("peers.json", &peers_file("driver", &[("east", port_e)], "{\"review\": \"east\"}"));
     let remote = run(

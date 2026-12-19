@@ -69,10 +69,7 @@ pub fn load_network_tree(path: &Path) -> std::result::Result<(Network, NetFiles)
 /// folded, its file is the peer's, and its declared `may` and `effect` stand
 /// for it. `Peers` is the argument (not a set of ids) so "placed" is exactly
 /// what planting asks, `Peers::place` on the node's path in the tree.
-pub fn load_network_tree_placed(
-    path: &Path,
-    peers: Option<&crate::peers::Peers>,
-) -> std::result::Result<(Network, NetFiles), Vec<String>> {
+pub fn load_network_tree_placed(path: &Path, peers: Option<&crate::peers::Peers>) -> std::result::Result<(Network, NetFiles), Vec<String>> {
     let placed = |node_path: &str| peers.is_some_and(|p| p.place(node_path, false).is_some());
     let root_key = net::normalized_path(path);
     let root = net::load(&root_key.to_string_lossy(), false)?;
@@ -108,7 +105,10 @@ pub fn load_network_tree_placed(
             if peers.is_some() {
                 let mut nested = ancestors;
                 nested.push(key.clone());
-                for (id, name) in composed_of(&seen.net).into_iter().filter(|(id, _)| !placed(&format!("{prefix}{id}"))) {
+                for (id, name) in composed_of(&seen.net)
+                    .into_iter()
+                    .filter(|(id, _)| !placed(&format!("{prefix}{id}")))
+                {
                     queue.push((seen.dir.clone(), name, nested.clone(), format!("{prefix}{id}/")));
                 }
             }
@@ -125,7 +125,10 @@ pub fn load_network_tree_placed(
         let the_dir = file_path.parent().map(Path::to_path_buf).unwrap_or_else(|| empty.clone());
         let mut nested = ancestors;
         nested.push(key.clone());
-        for (id, name) in composed_of(&the_net).into_iter().filter(|(id, _)| !placed(&format!("{prefix}{id}"))) {
+        for (id, name) in composed_of(&the_net)
+            .into_iter()
+            .filter(|(id, _)| !placed(&format!("{prefix}{id}")))
+        {
             queue.push((the_dir.clone(), name, nested.clone(), format!("{prefix}{id}/")));
         }
         files.insert(
@@ -149,7 +152,9 @@ pub fn load_network_tree_placed(
         for n in &network.nodes {
             let net::Kind::Network(rel) = &n.kind else { continue };
             let here = format!("{prefix}{}", n.id);
-            let Some(inner) = files.get(&net::composed_path(dir, rel)).filter(|_| !placed(&here)) else { continue };
+            let Some(inner) = files.get(&net::composed_path(dir, rel)).filter(|_| !placed(&here)) else {
+                continue;
+            };
             if let Some(why) = net::may_fold_error(n, &inner.net).or_else(|| net::effect_fold_error(n, &inner.net)) {
                 return Some(why);
             }
@@ -179,7 +184,10 @@ fn load_networks(dir: &Path, fx: &Fixture) -> std::result::Result<(Network, NetF
 fn deepest_composed(root_key: &Path, root: &Network, files: &NetFiles) -> std::result::Result<usize, String> {
     let base = root_key.parent().map(Path::to_path_buf).unwrap_or_else(|| PathBuf::from("."));
     let kids = |dir: &Path, net: &Network| -> Vec<(PathBuf, String)> {
-        composed_of(net).into_iter().map(|(_, d)| (net::composed_path(dir, &d), d)).collect()
+        composed_of(net)
+            .into_iter()
+            .map(|(_, d)| (net::composed_path(dir, &d), d))
+            .collect()
     };
     let mut height: HashMap<PathBuf, usize> = HashMap::new();
     // The files on the path being walked: expanded, not yet given a height.
