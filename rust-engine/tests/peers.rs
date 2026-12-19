@@ -4335,7 +4335,10 @@ fn paired_copies_on_different_peers_reach_only_their_pair() {
     let _b = start_worker(pb, TOKEN, "b", &[], &[]);
     let _c = start_worker(pc, TOKEN, "c", &[], &[]);
     let (tb, tc) = (tap(pb), tap(pc));
-    let peers = temp.write("peers.json", &peers_file("a", &[("b", tb.port), ("c", tc.port)], r#"{"d": "b", "e": "c"}"#));
+    let peers = temp.write(
+        "peers.json",
+        &peers_file("a", &[("b", tb.port), ("c", tc.port)], r#"{"d": "b", "e": "c"}"#),
+    );
     let trace = temp.path("t.json");
     let out = run(&temp, &net, &inputs, &trace, &["--peers", peers.to_str().expect("a path")], &[]);
     assert!(out.status.success(), "the run failed: {}", stderr(&out));
@@ -4345,7 +4348,10 @@ fn paired_copies_on_different_peers_reach_only_their_pair() {
     for i in 0..4 {
         let from_d = format!("\"from\":\"d-{i}\",\"to\":[\"e-{i}\"]");
         assert!(text.contains(&from_d), "d-{i} reaches e-{i}");
-        assert!(!text.contains(&format!("\"from\":\"d-{i}\",\"to\":[\"e-{}\"", (i + 1) % 4)), "d-{i} reaches no other copy");
+        assert!(
+            !text.contains(&format!("\"from\":\"d-{i}\",\"to\":[\"e-{}\"", (i + 1) % 4)),
+            "d-{i} reaches no other copy"
+        );
     }
 }
 
