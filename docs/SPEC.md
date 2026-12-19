@@ -1024,8 +1024,36 @@ one this section does not apply.
 - **The trace says it.** A run that carried a ground writes the number of carried places in its trace
   header (`carried`, TRACE.md), so a draw that read a carried place can be explained from the trace alone.
 
-The file that holds the lines between runs, and what a run appends to it, are not part of this text yet
-(decision 0035, step J2).
+### 4.5.2 The journal (normative for an engine that offers one)
+
+An engine MAY keep the lines of a carried ground in a file between runs, a journal (decision 0035; this
+engine: `--journal`, Appendix C). A fixture touches no file: its `journal` hands the lines in and its
+`expectJournal` is what the run appends (CONFORMANCE 2). A journal is a file of the lines of 4.5.1, one JSON
+object a line, each ended by a newline. An engine that offers one keeps these rules:
+
+- **What it needs.** The network declares a `ground` and has a `name`, or the engine refuses to start
+  (CONFORMANCE 4.3), as 4.5.1 says of a carried ground.
+- **A new journal.** A file that does not exist or is empty is a new journal: the engine writes its house line,
+  `id` a random string chosen then, and carries nothing. A journal is never overwritten by a network it
+  does not agree with (4.5.1's refusals).
+- **Load.** The engine reads the whole file, carries it as 4.5.1 says, and rewrites it whole, as the house,
+  the last `ground` line of each place in the order those lines stood, and nothing else, by writing a new
+  file and renaming it over the old one, so a failure leaves the old file. A last line that lacks its newline
+  and is not JSON is a write a dying engine did not finish: it is ignored. Any other line that is not as 4.5.1
+  says refuses the load.
+- **A run.** At the run's time zero the engine appends `{"k":"run","start":W}`, W the wall-clock instant of
+  that time zero, ms since the epoch, before any `ground` line of the run.
+- **Write-through.** Each write of 4.5 appends one line, `{"k":"ground","place":P,"v":V,"at":W}`: the place, the
+  value stored (the aged old value plus the amount) and the write's wall instant, the run's `start` plus the
+  write's `t`. The line is one `write` to the file as the write happens; the engine does not wait for the
+  disk (no `fsync`), so a journal survives the process and not the power. A write that fails is said once on
+  stderr and the run goes on: the journal is beside the run, never in its way.
+- **One writer.** The engine holds an exclusive lock on the file while it runs, and refuses to start on a
+  file another engine holds. A journal's `id` is the origin of every line in it; an engine writes only
+  its own.
+- **Reading it.** A program MAY read the file while the run is up: a place's last `ground` line, aged to now
+  by 4.5's formula with the house's `evaporate`, `v·exp(-evaporate·(now − at)/1000)`, is that place's
+  effective value.
 
 ## 5. Threshold, hops and staleness (normative)
 

@@ -997,6 +997,11 @@ pub struct Engine {
     /// A carried ground waiting for the plant (4.5.1): the journal's lines
     /// and the run's start as a wall instant. The plant reads it into `ground`.
     carry_in: Option<(Vec<Value>, i64)>,
+    /// The journal this run writes (4.5.2) and the wall instant of its time
+    /// zero, ms since the epoch, which the `run` line says.
+    journal: Option<(crate::journal::Journal, i64)>,
+    /// The wall instant the carried entries' `at` are counted from.
+    carry_start: i64,
     /// The places the plant carried (the trace header's `carried`).
     carried: usize,
     /// The peers this run dispatches to (decision 0013), when `--peers` named
@@ -1118,6 +1123,8 @@ impl Engine {
             grants: None,
             ground: None,
             carry_in: None,
+            journal: None,
+            carry_start: 0,
             carried: 0,
             peers: None,
             confine: None,
@@ -1458,6 +1465,26 @@ impl Engine {
     /// which refuses what the lines do not agree with.
     pub fn carry(&mut self, lines: Vec<Value>, start: i64) {
         self.carry_in = Some((lines, start));
+        self.carry_start = start;
+    }
+
+    /// Start from a journal file and write to it (4.5.2): load it (checked,
+    /// compacted) and carry what it holds, counted from the wall clock now.
+    /// The plant refuses what the journal does not agree with.
+    pub fn use_journal(&mut self, journal: &crate::journal::Journal) -> Result<(), String> {
+        let lines = journal.load()?;
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis() as i64);
+        self.carry(lines, now);
+        self.set_journal(journal.clone());
+        Ok(())
+    }
+
+    /// Write the run's ground to this journal (4.5.2): the `run` line at time
+    /// zero, a `ground` line for each write. Set before the start.
+    pub fn set_journal(&mut self, journal: crate::journal::Journal) {
+        self.journal = Some((journal, 0));
     }
 
     /// How many places the plant carried (0 without a carried ground).
@@ -1929,7 +1956,30 @@ impl Engine {
             // time is ms since time zero, and events are reported.
             self.reporting = true;
         }
+        self.journal_begins();
         Ok(())
+    }
+
+    /// Time zero is known: say it in the journal (4.5.2). A virtual host's
+    /// zero is the instant the carried entries were counted from (a fixture's
+    /// is 0); a real one's is the wall clock at that moment, and entries
+    /// carried before it (a hosted graph waits for its first call) are
+    /// counted from it, so they age the time between too.
+    fn journal_begins(&mut self) {
+        let Some((journal, zero)) = &mut self.journal else { return };
+        *zero = self.carry_start;
+        if self.real.is_some() {
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_millis() as i64);
+            *zero = now - (host::clock_ms().saturating_sub(self.t_zero)) as i64;
+            if let Some(g) = self.ground.as_mut() {
+                for (_, at) in g.places.values_mut() {
+                    *at -= *zero - self.carry_start;
+                }
+            }
+        }
+        journal.append(&crate::journal::run_line(*zero));
     }
 
     fn any_serve_unready(&self) -> bool {
@@ -4774,6 +4824,9 @@ impl Engine {
         // deposits nothing (4.5), leaving the last finite value untouched.
         let Some(value) = FiniteFloat::new(value) else { return };
         ground.places.insert(place.clone(), (value.get(), t));
+        if let Some((journal, zero)) = &self.journal {
+            journal.append(&crate::journal::ground_line(&place, value, zero + t));
+        }
         let ev = Obj::new()
             .str("type", "ground")
             .int("t", t)

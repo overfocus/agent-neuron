@@ -50,6 +50,9 @@ pub struct RunOpts {
     pub at_once: Option<u64>,
     /// A run-level result is wanted (decision 0022, `--result`).
     pub result: bool,
+    /// A journal file (decision 0035, SPEC 4.5.2): the run starts from the ground it
+    /// holds and writes its deposits to it. Absent: the ground lives for the run.
+    pub journal: Option<String>,
 }
 
 /// The inputs file: JSONL entries `{ at, source, payload, replaces?, budget? }`
@@ -145,6 +148,10 @@ pub fn run_with_stream(file: &str, opts: &RunOpts, sink: Option<StreamSink>) -> 
     }
     if let Some(confine) = confine {
         eng.set_confine(confine);
+    }
+    if let Some(path) = &opts.journal {
+        let journal = crate::journal::Journal::open(path, &outer).map_err(|e| format!("cannot run: {e}"))?;
+        eng.use_journal(&journal).map_err(|e| format!("cannot run: {e}"))?;
     }
     if let Err(e) = eng.plant(&outer, &files, Some(&base)) {
         return Err(format!("cannot run: {}", e));

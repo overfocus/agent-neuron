@@ -1,0 +1,317 @@
+{
+  "fixture": 0,
+  "description": "Each write of 4.5 appends one journal line (SPEC 4.5.2): the run's `run` line first, then a `ground` line with the value stored and `at` the write's instant, and a reply that deposits nothing appends nothing. A new journal carries nothing.",
+  "inputs": [
+    {
+      "at": 0,
+      "source": "s",
+      "payload": {
+        "n": 1
+      }
+    },
+    {
+      "at": 2000,
+      "source": "s",
+      "payload": {
+        "n": 2
+      }
+    },
+    {
+      "at": 3000,
+      "source": "s",
+      "payload": {
+        "n": 3
+      }
+    }
+  ],
+  "script": {
+    "r": {
+      "calls": [
+        {
+          "reply": {
+            "answer": {
+              "place": "notes/a.md",
+              "amount": 1
+            }
+          }
+        },
+        {
+          "reply": {
+            "answer": {
+              "place": "notes/a.md",
+              "amount": 1
+            }
+          }
+        },
+        {
+          "reply": {
+            "answer": {
+              "note": "no deposit here"
+            }
+          }
+        }
+      ]
+    },
+    "b": {
+      "calls": [
+        {
+          "reply": {
+            "quiet": true
+          }
+        },
+        {
+          "reply": {
+            "quiet": true
+          }
+        },
+        {
+          "reply": {
+            "quiet": true
+          }
+        }
+      ]
+    }
+  },
+  "journal": [
+    {
+      "k": "house",
+      "v": 1,
+      "id": "j-1",
+      "net": "a-deposit-appends-one-journal-line",
+      "evaporate": 0
+    }
+  ],
+  "expect": [
+    {
+      "type": "signal",
+      "t": 0,
+      "id": "#1",
+      "from": "s",
+      "to": [
+        "r"
+      ],
+      "trace": "#1",
+      "hops": 0,
+      "payload": {
+        "type": "json",
+        "data": {
+          "n": 1
+        }
+      }
+    },
+    {
+      "type": "answer",
+      "t": 0,
+      "id": "#2",
+      "from": "r",
+      "to": [
+        "s"
+      ],
+      "trace": "#1",
+      "replyTo": "#1",
+      "hops": 1,
+      "payload": {
+        "type": "json",
+        "data": {
+          "place": "notes/a.md",
+          "amount": 1
+        }
+      }
+    },
+    {
+      "type": "ground",
+      "t": 0,
+      "place": "notes/a.md",
+      "v": 1,
+      "cause": "#2"
+    },
+    {
+      "type": "signal",
+      "t": 0,
+      "id": "#3",
+      "from": "r",
+      "to": [
+        "b"
+      ],
+      "trace": "#1",
+      "hops": 2,
+      "payload": {
+        "type": "json",
+        "data": {
+          "place": "notes/a.md",
+          "amount": 1
+        }
+      },
+      "cause": "#2"
+    },
+    {
+      "type": "quiet",
+      "t": 0,
+      "id": "#4",
+      "from": "b",
+      "to": [
+        "r"
+      ],
+      "trace": "#1",
+      "replyTo": "#3",
+      "hops": 3
+    },
+    {
+      "type": "signal",
+      "t": 2000,
+      "id": "#5",
+      "from": "s",
+      "to": [
+        "r"
+      ],
+      "trace": "#5",
+      "hops": 0,
+      "payload": {
+        "type": "json",
+        "data": {
+          "n": 2
+        }
+      }
+    },
+    {
+      "type": "answer",
+      "t": 2000,
+      "id": "#6",
+      "from": "r",
+      "to": [
+        "s"
+      ],
+      "trace": "#5",
+      "replyTo": "#5",
+      "hops": 1,
+      "payload": {
+        "type": "json",
+        "data": {
+          "place": "notes/a.md",
+          "amount": 1
+        }
+      }
+    },
+    {
+      "type": "ground",
+      "t": 2000,
+      "place": "notes/a.md",
+      "v": 2,
+      "cause": "#6"
+    },
+    {
+      "type": "signal",
+      "t": 2000,
+      "id": "#7",
+      "from": "r",
+      "to": [
+        "b"
+      ],
+      "trace": "#5",
+      "hops": 2,
+      "payload": {
+        "type": "json",
+        "data": {
+          "place": "notes/a.md",
+          "amount": 1
+        }
+      },
+      "cause": "#6"
+    },
+    {
+      "type": "quiet",
+      "t": 2000,
+      "id": "#8",
+      "from": "b",
+      "to": [
+        "r"
+      ],
+      "trace": "#5",
+      "replyTo": "#7",
+      "hops": 3
+    },
+    {
+      "type": "signal",
+      "t": 3000,
+      "id": "#9",
+      "from": "s",
+      "to": [
+        "r"
+      ],
+      "trace": "#9",
+      "hops": 0,
+      "payload": {
+        "type": "json",
+        "data": {
+          "n": 3
+        }
+      }
+    },
+    {
+      "type": "answer",
+      "t": 3000,
+      "id": "#10",
+      "from": "r",
+      "to": [
+        "s"
+      ],
+      "trace": "#9",
+      "replyTo": "#9",
+      "hops": 1,
+      "payload": {
+        "type": "json",
+        "data": {
+          "note": "no deposit here"
+        }
+      }
+    },
+    {
+      "type": "signal",
+      "t": 3000,
+      "id": "#11",
+      "from": "r",
+      "to": [
+        "b"
+      ],
+      "trace": "#9",
+      "hops": 2,
+      "payload": {
+        "type": "json",
+        "data": {
+          "note": "no deposit here"
+        }
+      },
+      "cause": "#10"
+    },
+    {
+      "type": "quiet",
+      "t": 3000,
+      "id": "#12",
+      "from": "b",
+      "to": [
+        "r"
+      ],
+      "trace": "#9",
+      "replyTo": "#11",
+      "hops": 3
+    }
+  ],
+  "expectJournal": [
+    {
+      "k": "run",
+      "start": 0
+    },
+    {
+      "k": "ground",
+      "place": "notes/a.md",
+      "v": 1,
+      "at": 0
+    },
+    {
+      "k": "ground",
+      "place": "notes/a.md",
+      "v": 2,
+      "at": 2000
+    }
+  ]
+}
