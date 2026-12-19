@@ -1,9 +1,9 @@
 # Decision record 0036: the journal on the page (2026-12-19)
 
-**Status: proposed.** Kevin decides; nothing here is built. This record revisits one line of
-[decision 0035](0035-the-journal-for-the-brain.md) (section 2: the page host "keeps no files: not offered there";
-"a journal in the page host" under what it does not build) for the site's /brain section. It changes no engine
-code, no SPEC text and no fixture.
+**Status: decided (Kevin, 2026-12-19): every recommendation, as answered at the end.** This record revisits
+one line of [decision 0035](0035-the-journal-for-the-brain.md) (section 2: the page host "keeps no files: not
+offered there"; "a journal in the page host" under what it does not build) for the site's /brain section. P0 is
+built (#105, main ddcf33e); P1 to P3 follow section 9.
 
 Checked on main `77f4ea0` (v0.19.0).
 
@@ -149,7 +149,9 @@ One thing the page differs in from 0035's brain: there each vault is a peer with
 vaults are neurons of one network (the page host refuses composed files), with one ground and one journal, so a
 place must name its vault (`vault-a/notes/tides.md`).
 
-## Open questions for Kevin
+## Kevin's answers (2026-12-19)
+
+All seven as recommended:
 
 1. The API: `page.journal()` returning the whole text to store (recommended), a drain of lines, or a callback?
 2. The rules: the engine's, unchanged, with compaction and the house made functions of lines (recommended)?
@@ -158,3 +160,8 @@ place must name its vault (`vault-a/notes/tides.md`).
 5. Size: a page budget (256 KB) and quota failures said once, no engine limit (recommended)?
 6. SPEC: Appendix C only (recommended)?
 7. P0 (the broken WebAssembly build, and its check in `npm run check`) merges first, on its own (recommended)?
+
+Answered: 1. `page.journal()` returns the whole text to store. 2. The engine's rules, unchanged; compaction and
+the house become functions of lines. 3. `Date.now()` at the open, the page stepping run time at the wall's rate.
+4. A second tab carries read-only and keeps nothing, under a Web Lock. 5. A page budget of 256 KB, quota failures
+said once, no engine limit. 6. Appendix C only. 7. P0 merged first, on its own (#105).
