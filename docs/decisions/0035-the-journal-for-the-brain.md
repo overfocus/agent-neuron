@@ -1,6 +1,7 @@
 # Decision record 0035: the journal, for the brain (2026-12-18)
 
-**Status: proposed.** Kevin decides; nothing here is built. This record revisits
+**Status: proposed, four questions answered (Kevin, 2026-12-18).** Questions 1 to 4 below are
+decided as recommended; 5 to 8 are open. Nothing here is built. This record revisits
 [decision 0015](0015-durable-run-state.md) (the journal, decided 2026-11-10, built on `feat/durable-state` and
 never merged) for one user: the brain. It changes no engine code and no fixture.
 
@@ -310,13 +311,15 @@ note text in the journal; select over history (0015 answer 5); keyed places and 
 program-facing ground read in the protocol (1c option 2); a journal in the page host; pruning; encryption or
 signing of the journal (agreement, not authentication).
 
+## Answered (Kevin, 2026-12-18)
+
+1. Evaporation across the gap between runs (1d): **age by the wall clock.**
+2. A journal written under another `evaporate`: **refuse it.**
+3. **SPEC text now**: the drafts of 4.5.1 and 4.5.2 and their fixtures go in with J1 and J2.
+4. The first slice's read path: **the vault's program reads its own journal.**
+
 ## Open questions for Kevin
 
-1. Evaporation across the gap between runs (1d): age by the wall clock (recommended), or freeze?
-2. A journal written under another `evaporate`: refuse (recommended), or re-read it at the new rate?
-3. SPEC text now (recommended), or keep the journal a side surface until P3?
-4. The first slice's read path: the vault's program reads its own journal (recommended), or a protocol read
-   first?
 5. Per-item deposits with `each` (1b): open its record now, or after the first demo?
 6. Should the trace header say a run carried a ground (`carried`)?
 7. `--journal` requires the network's `name`: acceptable, or should the journal's id alone identify it?
