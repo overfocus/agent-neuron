@@ -1,7 +1,6 @@
 # Decision record 0038: a network node placed on a graph peer (2026-12-19)
 
-**Status: proposed.** Kevin decides. Issue #107. Nothing is built; each option below names what it would
-change.
+**Status: decided (Kevin, 2026-12-19): every recommendation.** Issue #107. Building on `docs/decision-0038`.
 
 ## The need
 
@@ -96,4 +95,5 @@ starts is part of the contract of `run --peers`.
 
 ## Kevin's answers
 
-(Not yet answered.)
+Kevin, 2026-12-19: question 1, A (a placed network node's file is not read; its declared `may` and
+`effect` stand for it; B stays a later step); questions 2 to 4 as recommended.
