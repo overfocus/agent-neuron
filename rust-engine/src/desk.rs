@@ -132,7 +132,9 @@ impl Grants {
             return Err("the grants are not an object".into());
         }
         for k in v.keys() {
-            if !matches!(k, "$schema" | "version" | "people") {
+            // Only what the SPEC gives the grants file (decision 0010): no
+            // `$schema`, which only network and neuron files carry (#98).
+            if !matches!(k, "version" | "people") {
                 return Err(format!("the grants have a field '{k}' they do not know"));
             }
         }
@@ -1519,5 +1521,29 @@ fn mix_fallback(buf: &mut [u8]) {
     for b in buf.iter_mut() {
         seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
         *b = (seed >> 33) as u8;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Grants;
+
+    const PERSON: &str = r#"{ "id": "kit", "name": "Kit", "roles": ["reviewer"], "answers": ["r1"] }"#;
+
+    #[test]
+    fn grants_with_only_version_and_people_parse() {
+        let text = format!(r#"{{"version": 0, "people": [{PERSON}]}}"#);
+        assert!(Grants::parse(&text).is_ok());
+    }
+
+    /// The SPEC gives the grants file `version` and `people` only (decision
+    /// 0010): a `$schema`, of any value, is a field it does not know (#98).
+    #[test]
+    fn grants_refuse_a_schema_key() {
+        for schema in ["123", r#""grants.schema.json""#] {
+            let text = format!(r#"{{"$schema": {schema}, "version": 0, "people": [{PERSON}]}}"#);
+            let err = Grants::parse(&text).err().unwrap_or_default();
+            assert_eq!(err, "the grants have a field '$schema' they do not know");
+        }
     }
 }
