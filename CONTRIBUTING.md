@@ -73,7 +73,7 @@ The engine's own commands, with `neuron-engine` standing for
 
 ```sh
 neuron-engine check <file>                 # validates a network file (schema and SPEC 2.7 findings, with line and column)
-neuron-engine run <file> --inputs <jsonl | -> [--trace out.json] [--stream path] [--result path | -]
+neuron-engine run <file> --inputs <jsonl | -> [--trace out.json[.gz]] [--stream path[.gz]] [--result path | -]
                                            # runs it; prints the answers of neurons with no outgoing links
 neuron-engine conform spec/fixtures [--only <text>]   # pass/fail/pending per fixture, non-zero exit on a failure (docs/CONFORMANCE.md)
 neuron-engine mcp                          # the MCP server on stdio
@@ -90,10 +90,10 @@ Every flag is in [rust-engine/README.md](rust-engine/README.md).
 | The specification, version 0.1 ([docs/SPEC.md](docs/SPEC.md)), its decisions (`docs/decisions/`) and the closed schemas (`spec/network.schema.json`, `spec/neuron.schema.json`) | `docs/`, `spec/` | the fixtures; `rust-engine/tests/check.rs` (`check` over the schema's rules and the examples) |
 | The conformance fixtures, SPEC section 8 ([docs/CONFORMANCE.md](docs/CONFORMANCE.md)): one directory each, network file, scripted inputs and replies, expected events | `spec/fixtures/` | `neuron-engine conform spec/fixtures` |
 | The probes: ten more fixtures, written while the Python engine was built from the text, kept apart from the contract | `spec/probes/` | `neuron-engine conform spec/probes` |
-| The engine: `engine.rs` (the simulation: routing, threshold, staleness, levels 0 and 1, composed neurons, budgets, effects), `runner.rs` and `fixture.rs` (the conformance runner), `host.rs` and `run.rs` (real processes, `run`), `net.rs` and `check.rs` (loading and validating), `settings.rs`, `trace.rs`, `result.rs`, `http.rs`, `desk.rs` (the page for `human` neurons), `mcp.rs`, `peers.rs`, `confine.rs` and `proxy.rs`, `json.rs`, `journal.rs` (a carried ground, the journal file; its compaction is a function of the text, which the page host calls too, decision 0036), `main.rs` (the CLI) | `rust-engine/src/` | `rust-engine/tests/` (real processes, ports and pages; helper programs in `tests/progs/`) |
+| The engine: `engine.rs` (the simulation: routing, threshold, staleness, levels 0 and 1, composed neurons, budgets, effects), `runner.rs` and `fixture.rs` (the conformance runner), `host.rs` and `run.rs` (real processes, `run`), `net.rs` and `check.rs` (loading and validating), `settings.rs`, `trace.rs`, `result.rs`, `http.rs`, `desk.rs` (the page for `human` neurons), `mcp.rs`, `peers.rs`, `confine.rs` and `proxy.rs`, `json.rs`, `gzip.rs` (the `.gz` of `--trace` and `--stream`: its own writer and reader, no dependency), `journal.rs` (a carried ground, the journal file; its compaction is a function of the text, which the page host calls too, decision 0036), `main.rs` (the CLI) | `rust-engine/src/` | `rust-engine/tests/` (real processes, ports and pages; helper programs in `tests/progs/`) |
 | Example networks and their neuron programs: the alert storm and its variants, `diagnosis` (composed), `notify` (an effect) | `spec/examples/`, with the storm's shell detectors and data in `examples/alerts/` | run by hand, and by `npm run demo:network` |
 | The demos (list in [docs/DEMOS.md](docs/DEMOS.md)) | `examples/network.mjs`, `examples/human/`, `examples/team/` with `examples/team-demo.mjs`, `examples/p2p/` | none: run by hand |
-| The trace format ([docs/TRACE.md](docs/TRACE.md)): the replay module and five recordings of the deleted library's demos | `examples/trace/replay.mjs`, `traces/` | none |
+| The trace format ([docs/TRACE.md](docs/TRACE.md)): the replay module and five recordings of the deleted library's demos | `examples/trace/replay.mjs`, `examples/trace/read.mjs` (opens plain or `.gz` files), `traces/` | `examples/trace/read.test.mjs`, run by `rust-engine/tests/gzip.rs` |
 
 ## Principles
 

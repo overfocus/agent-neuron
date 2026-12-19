@@ -1906,7 +1906,7 @@ fn usage() -> ! {
     host::say("usage: neuron-engine peer --listen <host:port> --token <hex> [--name <name>] [--at-once <n>]");
     host::say("       neuron-engine peer --listen <host:port> --token <hex> [--name <name>] --serve");
     host::say(
-        "       neuron-engine peer --listen <host:port> --token <hex> --network <file> [--peers <json>] [--stream <path>] [--journal <file>] [--at-once <n>] [--replant]",
+        "       neuron-engine peer --listen <host:port> --token <hex> --network <file> [--peers <json>] [--stream <path[.gz]>] [--journal <file>] [--at-once <n>] [--replant]",
     );
     std::process::exit(2);
 }

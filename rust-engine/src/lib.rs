@@ -10,6 +10,7 @@ pub mod desk;
 pub mod engine;
 pub mod fixture;
 pub mod format;
+pub mod gzip;
 pub mod host;
 pub mod http;
 pub mod journal;

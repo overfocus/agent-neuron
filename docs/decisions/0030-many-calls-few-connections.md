@@ -2,7 +2,7 @@
 
 **Status: decided (Kevin, 2026-12-16: "yes" to accepting it and starting step 1). Step 1 built; step 3
 built (`share`, 2026-12-16, with 0031 step 5's first half, Kevin having authorized the build); step 4
-built (2026-12-17, Kevin having authorized the build); step 2 not yet.** Kevin asked what a network of a thousand drones flying
+built (2026-12-17, Kevin having authorized the build); step 2 deferred (Kevin, 2026-12-19: the record is compressed instead (`.gz`), about 4.8x by the engine's writer (system gzip gets 6.5x) on a 200-a-side battle, against an estimated 14 to 50% for step 2, which would change SPEC 7.2 and about 300 fixtures).** Kevin asked what a network of a thousand drones flying
 programmed formations would need, then for a prototype (agent-neuron-demos `swarm`), then for solutions that
 also serve the mesh sidecar (`agent-neuron-mesh/DESIGN.md`, local), with efficiency, manageability and scale
 all counted.
@@ -65,6 +65,14 @@ so the mesh sidecar carries one stream per pair of machines whatever the swarm's
   The stream was 63 MB for 24 s, still over step 2's aim.
 
 ### 2. The trace refers, it does not copy
+
+**Deferred (Kevin, 2026-12-19, issue #109): step 2 is not built; the record is compressed instead.** Building
+it changes SPEC 7.2's event shapes and about 300 of the 486 conformance fixtures (the runner compares every
+field of every event), for an estimated 14% to 50% of the record. Gzip alone shrank a real 200-a-side battle
+stream from 1,454,612 bytes to 222,946 (6.5x) with no change to the contract. So a `--trace` or `--stream` path
+ending in `.gz` is written gzip-compressed, the content unchanged (TRACE.md "Compressed files"); the engine's own
+compressor makes it 301,000 bytes (4.8x, 35 ms for the stream), and every reader in the repository reads either.
+The text below stays as the design if the record must shrink further.
 
 - A call's events (`error`, `answer`, `quiet`, the call's notes) carry the signal's `id`, not its `to` and
   payload again; the `signal` event already has both. TRACE gains a minor (`trace` 1 to 1.1 in the contract,

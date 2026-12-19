@@ -91,7 +91,8 @@ of my own, written into a scratch directory outside the repository.
   tree; the values name the family's schemes (the TypeScript recorder's ids
   were random UUIDs, the TypeScript reference engine's were numbered per scope: decision
   0001).
-- The live stream (`--stream <path>`): a file or a pipe fed one event per line
+- The live stream (`--stream <path>`): a file or a pipe fed one event per line (gzip-compressed when the path
+  ends in `.gz`, as is a `--trace` path: `rust-engine/src/gzip.rs`, TRACE.md)
   as they happen, never holding the run up. A pipe with no reader is off,
   with one message on stderr (9.1), and the run is untouched by it. What a
   full pipe does not take is kept and written as the reader resumes, so its

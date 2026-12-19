@@ -1959,7 +1959,8 @@ to the text, what it leaves out and what it chose where the text is silent. Its 
 - **Observers** (section 9): the conformance runner scripts one, with the `inject` note. On a real run an
   observer is a program outside the engine: it reads the live stream and injects through a live producer (below).
 - **The live stream** (9.1): the `sink` of `run_with_stream` (`rust-engine/src/run.rs`) and `run --stream <path>`
-  (a file, or a pipe). A consumer that fails never changes the run.
+  (a file, or a pipe). A consumer that fails never changes the run. A `--trace` or `--stream` path that ends in
+  `.gz` is written gzip-compressed, the content unchanged (TRACE.md, decision 0030 step 2).
 - **Tallies** (9.2): `run --tally <path> [--tally-every <ms>]` (`rust-engine/src/tally.rs`), worked out from the
   same events.
 - **A run-level result** (4.4): written when asked (`run --result <path | ->`,
