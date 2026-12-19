@@ -364,7 +364,7 @@ fn report(
         code = 1;
     }
     if let Some(out) = trace_out {
-        if let Err(why) = run::write_trace_checked(out, &result.events, &result.network, record) {
+        if let Err(why) = run::write_trace_checked(out, &result.events, &result.network, result.carried, record) {
             host::say(&why);
             return 1;
         }

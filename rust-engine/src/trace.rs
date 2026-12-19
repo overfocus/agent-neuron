@@ -120,7 +120,7 @@ pub fn link_value(l: &crate::net::Link) -> Value {
 /// The trace file, per format v1 (docs/TRACE.md) and SPEC 7.1: the header
 /// first, then neurons, links, events (one per line, so diffs read well), and
 /// the demo's `summary` (the engine writes `{}`).
-pub fn build(net: &Network, demo_fallback: &str, events: &[Value]) -> String {
+pub fn build(net: &Network, demo_fallback: &str, events: &[Value], carried: usize) -> String {
     let demo = if net.name.is_empty() {
         demo_fallback.to_string()
     } else {
@@ -140,6 +140,11 @@ pub fn build(net: &Network, demo_fallback: &str, events: &[Value]) -> String {
     ];
     if let Some(budget) = &net.budget {
         lines.push(kv("budget", &units_value(budget)));
+    }
+    // The places a carried ground gave the run (SPEC 4.5.1): additive, and
+    // absent when there was none.
+    if carried > 0 {
+        lines.push(kv("carried", &Value::Int(carried as i64)));
     }
     // A neuron's `description` is never empty in a trace: the file's own
     // words, or `<kind> neuron` (SPEC 7.1).
@@ -170,16 +175,16 @@ pub fn build(net: &Network, demo_fallback: &str, events: &[Value]) -> String {
     out
 }
 
-pub fn write_trace(path: &str, net: &Network, demo_fallback: &str, events: &[Value]) -> Result<(), String> {
-    let text = build(net, demo_fallback, events);
+pub fn write_trace(path: &str, net: &Network, demo_fallback: &str, events: &[Value], carried: usize) -> Result<(), String> {
+    let text = build(net, demo_fallback, events, carried);
     std::fs::write(path, text).map_err(|e| format!("{}: cannot write ({})", path, e))
 }
 
 /// A server-managed trace: create a new owner-only file, never following or
 /// replacing an existing path. The CLI's `write_trace` above keeps its
 /// overwrite semantics.
-pub fn write_trace_new(path: &str, net: &Network, demo_fallback: &str, events: &[Value]) -> Result<(), String> {
-    let text = build(net, demo_fallback, events);
+pub fn write_trace_new(path: &str, net: &Network, demo_fallback: &str, events: &[Value], carried: usize) -> Result<(), String> {
+    let text = build(net, demo_fallback, events, carried);
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
@@ -568,6 +573,20 @@ impl Stream {
 mod tests {
     use super::*;
     use std::io::Read;
+
+    /// The header says how many places a carried ground gave the run, and
+    /// says nothing when there was none (SPEC 4.5.1, TRACE.md).
+    #[test]
+    fn the_header_carries_the_number_of_carried_places() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../spec/fixtures/journal/a-carried-entry-ages-from-before-the-start/network.json"
+        );
+        let net = crate::net::load(path, false).expect("the network loads");
+        let header = |carried| crate::json::parse(&build(&net, "x", &[], carried)).expect("a trace is JSON");
+        assert_eq!(header(3).get("carried"), Some(&Value::Int(3)));
+        assert!(!header(0).has("carried"));
+    }
 
     /// A stream on a pipe whose reader has it open, with `events` of 2 KB
     /// emitted and none read; and the text the reader is owed.

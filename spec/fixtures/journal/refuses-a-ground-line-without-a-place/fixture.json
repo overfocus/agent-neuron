@@ -1,0 +1,9 @@
+{
+  "fixture": 0,
+  "description": "A ground line that lacks a member its kind needs (the place) is refused (SPEC 4.5.1).",
+  "refuses": true,
+  "inputs": [{"at": 0, "source": "s", "payload": 1}],
+  "journal": [{"k": "house", "v": 1, "id": "j-1", "net": "refuses-a-ground-line-without-a-place", "evaporate": 0.5}, {"k": "ground", "v": 1, "at": 0}],
+  "expect": [
+  ]
+}

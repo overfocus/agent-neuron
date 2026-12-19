@@ -959,8 +959,8 @@ composed network's inner file MUST NOT declare one; the scope question waits.
 - **State.** A place's entry is `(v, at)`: the value and the instant of its last
   write. A place never written starts absent: an effective value of 0 at every
   instant. An entry's effective value at `t` is `v·exp(-evaporate·(t − at)/1000)`;
-  a read never changes the entry. The state lives for the run; carrying it
-  between runs is durable state (Appendix B).
+  a read never changes the entry. The state lives for the run, unless the run
+  is given a carried ground (4.5.1).
 - **Deposit.** With `deposit` declared, the engine checks every reply's payload
   for the fields `deposit.on` (a string) and `deposit.add` (a finite number).
   Both present, and `deposit.by` absent or the replying neuron: one write —
@@ -992,6 +992,38 @@ composed network's inner file MUST NOT declare one; the scope question waits.
 
   The pick is the first link, in declaration order, whose cumulative weight is
   greater than `u·total`; if rounding leaves none, the last link.
+
+### 4.5.1 A carried ground (normative)
+
+A run MAY start with a carried ground: places and their entries written by earlier runs, given to the engine
+before the plant as the lines of a journal (decision 0035; a fixture: its `journal`, CONFORMANCE 2). Without
+one this section does not apply.
+
+- **Lines.** The carried ground is a list of lines, each a JSON object with a kind `k`. The first line, and
+  only the first, is the house `{"k":"house","v":1,"id":S,"net":N,"evaporate":E}`: the format version, the
+  journal's id, the `name` of the network the ground was written for and the `evaporate` it was written under.
+  A `{"k":"run","start":W}` line (W an integer) marks a run's start in wall-clock ms since the epoch. A
+  `{"k":"ground","place":P,"v":V,"at":W}` line records a write of 4.5: the place, the value stored and the
+  write's wall instant (W an integer, ms since the epoch). Members a line does not use are ignored. A place's
+  carried entry is the last `ground` line that names it.
+- **Entries.** The run has a start instant, wall-clock ms since the epoch (a fixture's is 0). A carried entry
+  is `(v, at)` with `at` on this run's clock: the line's `at` minus the start, so an instant before the run
+  started is negative, and 4.5's ageing, `v·exp(-evaporate·(t − at)/1000)`, spans the gap between the runs.
+  An `at` after the start is read as 0: an entry never grows younger. Carried entries are the state of 4.5 at
+  the start of the run: a write ages and adds to them, a read and the draw read them, exactly as entries
+  this run wrote.
+- **Before anything.** The entries are in place before the first event. A carried ground emits no event and
+  leaves the generator alone: the seed stays a function of the network file.
+- **Refusal.** The engine refuses to start (CONFORMANCE 4.3) when it is given a carried ground and the
+  network declares no `ground`, or has no `name`; when the first line is not a house (an empty list included),
+  or a house comes later; when the house's `v` is not one the engine knows (1), its `net` is not the network's
+  `name`, or its `evaporate` is not the ground's; or when a line is not an object of a kind the engine knows
+  (`house`, `run`, `ground`) or lacks a member its kind needs.
+- **The trace says it.** A run that carried a ground writes the number of carried places in its trace
+  header (`carried`, TRACE.md), so a draw that read a carried place can be explained from the trace alone.
+
+The file that holds the lines between runs, and what a run appends to it, are not part of this text yet
+(decision 0035, step J2).
 
 ## 5. Threshold, hops and staleness (normative)
 

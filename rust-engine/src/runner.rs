@@ -242,6 +242,9 @@ fn one_run(
                 panic!("the conformance stream consumer fails on every event");
             }
         }));
+        if let Some(lines) = &fx.journal {
+            eng.carry(lines.clone(), 0);
+        }
         eng.plant(&networks.0, &networks.1, Some(&base.to_path_buf()))
             .map_err(RunFail::Refused)?;
         if let Some(why) = eng.start_serves_err() {

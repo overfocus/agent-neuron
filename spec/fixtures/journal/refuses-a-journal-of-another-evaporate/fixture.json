@@ -1,0 +1,9 @@
+{
+  "fixture": 0,
+  "description": "A house whose `evaporate` is not the ground's (0.5) is refused (SPEC 4.5.1): every stored value was aged at its rate.",
+  "refuses": true,
+  "inputs": [{"at": 0, "source": "s", "payload": 1}],
+  "journal": [{"k": "house", "v": 1, "id": "j-1", "net": "refuses-a-journal-of-another-evaporate", "evaporate": 0.25}],
+  "expect": [
+  ]
+}

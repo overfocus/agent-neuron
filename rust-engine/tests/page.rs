@@ -148,7 +148,8 @@ fn fixtures(dir: &Path, out: &mut Vec<PathBuf>) {
 
 /// Can the page host run this fixture? It asks programs: no person, no
 /// composed file, no shared process; and the runner's two-run rules and
-/// failing stream are the runner's, not the host's.
+/// failing stream are the runner's, not the host's. The page host carries no
+/// ground (decision 0035: it keeps no files), so a `journal` fixture is not its.
 ///
 /// One fixture is not the page host's by design: its scripted run is over at a
 /// kill (6.2 rule 6) and so never restarts the process that crashed, while the
@@ -160,6 +161,7 @@ fn hostable(dir: &Path, fx: &fixture::Fixture, raw: &Value) -> bool {
         && fx.pending.is_none()
         && !fx.refuses
         && fx.observer.is_empty()
+        && fx.journal.is_none()
         && fx.expect_without.is_none()
         && !fx.stream_fails
         && !json::write(raw).contains("\"as\"")

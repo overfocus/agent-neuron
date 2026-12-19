@@ -1,0 +1,14 @@
+{
+  "fixture": 0,
+  "description": "A carried entry at -86400000 ms (a day before the run's start) ages across the gap (SPEC 4.5.1): at evaporate 0.00001 the first deposit, 1 at t 0, stores 10\u00b7exp(-0.864) + 1.",
+  "inputs": [{"at": 0, "source": "s", "payload": {"n": 1}}],
+  "script": {"r": {"calls": [{"reply": {"answer": {"place": "notes/a.md", "amount": 1}}}]}, "b": {"calls": [{"reply": {"quiet": true}}]}},
+  "journal": [{"k": "house", "v": 1, "id": "j-1", "net": "a-carried-entry-ages-from-before-the-start", "evaporate": 1e-05}, {"k": "run", "start": -86400000}, {"k": "ground", "place": "notes/a.md", "v": 10, "at": -86400000}],
+  "expect": [
+    {"type":"signal","t":0,"id":"#1","from":"s","to":["r"],"trace":"#1","hops":0,"payload":{"type":"json","data":{"n":1}}},
+    {"type":"answer","t":0,"id":"#2","from":"r","to":["s"],"trace":"#1","replyTo":"#1","hops":1,"payload":{"type":"json","data":{"place":"notes/a.md","amount":1}}},
+    {"type":"ground","t":0,"place":"notes/a.md","v":5.214728147759176,"cause":"#2"},
+    {"type":"signal","t":0,"id":"#3","from":"r","to":["b"],"trace":"#1","hops":2,"payload":{"type":"json","data":{"place":"notes/a.md","amount":1}},"cause":"#2"},
+    {"type":"quiet","t":0,"id":"#4","from":"b","to":["r"],"trace":"#1","replyTo":"#3","hops":3}
+  ]
+}

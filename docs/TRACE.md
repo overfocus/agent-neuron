@@ -46,6 +46,7 @@ engine       optional: the name of the engine that wrote it; absent in the recor
 parameters   (the alerts recordings only) { threshold }: the setting this run was recorded with
 budget       optional, from engines following docs/SPEC.md: the network file's `budget`, units to whole-number ceilings
 ids          optional: how the event ids were assigned, keyed by id kind; the engine always writes {"signal":"run-numbered","trace":"run-numbered"} (SPEC Appendix C)
+carried      optional, additive: the number of places a carried ground gave the run (SPEC 4.5.1, decision 0035); absent when the run carried none
 neurons      [ ... ]   declared up front, including neurons that never send
 links        [ ... ]   the connections, declared up front, so the network can be drawn before any traffic
 events       [ ... ]   in the order the network reported them

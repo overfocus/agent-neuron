@@ -1,0 +1,11 @@
+{
+  "fixture": 0,
+  "description": "A carried -5 on b1, the only link: its weight is max(0, 1 - 5) = 0, the total weight is 0 and the reply is reported and forwards nothing (SPEC 4.5.1, 4.5).",
+  "inputs": [{"at": 0, "source": "s", "payload": 1}],
+  "script": {"r": {"calls": [{"reply": {"answer": 1}}]}},
+  "journal": [{"k": "house", "v": 1, "id": "j-1", "net": "a-carried-dead-trail-forwards-nothing", "evaporate": 0}, {"k": "run", "start": 0}, {"k": "ground", "place": "b1", "v": -5, "at": 0}],
+  "expect": [
+    {"type":"signal","t":0,"id":"#1","from":"s","to":["r"],"trace":"#1","hops":0,"payload":{"type":"json","data":1}},
+    {"type":"answer","t":0,"id":"#2","from":"r","to":["s"],"trace":"#1","replyTo":"#1","hops":1,"payload":{"type":"json","data":1}}
+  ]
+}

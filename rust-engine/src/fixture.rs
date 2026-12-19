@@ -67,6 +67,8 @@ pub struct Fixture {
     pub expect: Vec<Value>,
     pub expect_without: Option<Vec<Value>>,
     pub independent: bool,
+    /// The carried ground's lines (4.5.1), read with the run starting at wall instant 0.
+    pub journal: Option<Vec<Value>>,
 }
 
 pub fn load(path: &str) -> Result<Fixture, Vec<String>> {
@@ -98,6 +100,7 @@ fn from_json(v: &Value) -> Result<Fixture, Vec<String>> {
                 | "expect"
                 | "expectWithout"
                 | "independent"
+                | "journal"
         ) {
             errs.push(format!("unknown top-level field '{}'", k));
         }
@@ -192,6 +195,14 @@ fn from_json(v: &Value) -> Result<Fixture, Vec<String>> {
             None
         }
     };
+    let journal = match v.get("journal") {
+        None => None,
+        Some(Value::Arr(items)) => Some(items.clone()),
+        Some(_) => {
+            errs.push("journal is an array".into());
+            None
+        }
+    };
     if !errs.is_empty() {
         return Err(errs);
     }
@@ -210,6 +221,7 @@ fn from_json(v: &Value) -> Result<Fixture, Vec<String>> {
         expect,
         expect_without,
         independent,
+        journal,
     })
 }
 

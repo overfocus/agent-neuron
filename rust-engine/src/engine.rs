@@ -994,6 +994,11 @@ pub struct Engine {
     /// decision 0012): 2.6 refuses a ground in a composed file, so only the
     /// outer network's — instance 0 — can ever sit here.
     ground: Option<GroundState>,
+    /// A carried ground waiting for the plant (4.5.1): the journal's lines
+    /// and the run's start as a wall instant. The plant reads it into `ground`.
+    carry_in: Option<(Vec<Value>, i64)>,
+    /// The places the plant carried (the trace header's `carried`).
+    carried: usize,
     /// The peers this run dispatches to (decision 0013), when `--peers` named
     /// any: the placement is read at the plant, the wire at each call.
     confine: Option<crate::confine::Confine>,
@@ -1112,6 +1117,8 @@ impl Engine {
             wants_desk: true,
             grants: None,
             ground: None,
+            carry_in: None,
+            carried: 0,
             peers: None,
             confine: None,
             inner_why: HashMap::new(),
@@ -1446,6 +1453,18 @@ impl Engine {
     /// std-only engine has no TLS. A `human` neuron runs for real: the desk
     /// of decision 0008 is opened here, one page for the run, on 127.0.0.1
     /// only, and the run's stderr carries its address.
+    /// Give the run a carried ground, as the lines of a journal and the wall
+    /// instant (ms since the epoch) the run starts at (4.5.1). Before `plant`,
+    /// which refuses what the lines do not agree with.
+    pub fn carry(&mut self, lines: Vec<Value>, start: i64) {
+        self.carry_in = Some((lines, start));
+    }
+
+    /// How many places the plant carried (0 without a carried ground).
+    pub fn carried(&self) -> usize {
+        self.carried
+    }
+
     pub fn plant(&mut self, outer: &Network, files: &NetFiles, base: Option<&PathBuf>) -> Result<(), String> {
         // The normalized lexical declaring directory governs default cwd too.
         // An absent or empty base means the current directory, as before.
@@ -1679,6 +1698,16 @@ impl Engine {
             // composed one): its instance is 0 here, and the generator and
             // the per-place state start with the run.
             self.ground = net.ground.as_ref().map(GroundState::of);
+            // A carried ground (4.5.1) is in place before the first event
+            // and touches nothing else: not the generator, not an event.
+            if let Some((lines, start)) = self.carry_in.take() {
+                let ground = self
+                    .ground
+                    .as_mut()
+                    .ok_or("a carried ground, and the network declares no ground (4.5.1)")?;
+                ground.places = crate::journal::carry(&lines, &net.name, ground.evaporate, start)?;
+                self.carried = ground.places.len();
+            }
         }
         for n in net.nodes.iter() {
             let node = self.nodes.len();

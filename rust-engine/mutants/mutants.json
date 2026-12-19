@@ -218,5 +218,35 @@
         "                self.desk_set_status_work(work, crate::desk::Status::TimedOut);"
       ]
     ]
+  },
+  {
+    "name": "a carried entry's negative at set to 0 (SPEC 4.5.1)",
+    "file": "src/journal.rs",
+    "edits": [
+      [
+        "at.saturating_sub(start).min(0)",
+        "at.saturating_sub(start).min(0) * 0"
+      ]
+    ]
+  },
+  {
+    "name": "a carried at after the start not clamped (SPEC 4.5.1)",
+    "file": "src/journal.rs",
+    "edits": [
+      [
+        "at.saturating_sub(start).min(0)",
+        "at.saturating_sub(start)"
+      ]
+    ]
+  },
+  {
+    "name": "a carried ground's evaporate not checked (SPEC 4.5.1)",
+    "file": "src/journal.rs",
+    "edits": [
+      [
+        "Some(Value::Int(n)) if *n as f64 == evaporate => {}",
+        "_ => {}"
+      ]
+    ]
   }
 ]
