@@ -1,0 +1,114 @@
+{
+  "fixture": 0,
+  "description": "share with paired group links: the copies of two counted entries that name one shared file are entries of one process, and d-i still reaches only e-i (2.10, 2.11).",
+  "inputs": [
+    {
+      "at": 0,
+      "source": "s",
+      "payload": 1
+    }
+  ],
+  "script": {
+    "w": {
+      "calls": [
+        {
+          "after": 5,
+          "reply": {
+            "answer": {
+              "go": 1
+            }
+          }
+        }
+      ]
+    },
+    "d-0": {
+      "starts": [
+        {
+          "maxInflight": 6
+        }
+      ],
+      "calls": [
+        {
+          "as": "d-0",
+          "args": [
+            "--n",
+            "0"
+          ],
+          "after": 10,
+          "reply": {
+            "answer": "d-0"
+          }
+        },
+        {
+          "as": "e-0",
+          "args": [
+            "--n",
+            "0"
+          ],
+          "after": 5,
+          "reply": {
+            "answer": "e-0"
+          }
+        },
+        {
+          "as": "d-1",
+          "args": [
+            "--n",
+            "1"
+          ],
+          "after": 20,
+          "reply": {
+            "answer": "d-1"
+          }
+        },
+        {
+          "as": "e-1",
+          "args": [
+            "--n",
+            "1"
+          ],
+          "after": 5,
+          "reply": {
+            "answer": "e-1"
+          }
+        },
+        {
+          "as": "d-2",
+          "args": [
+            "--n",
+            "2"
+          ],
+          "after": 30,
+          "reply": {
+            "answer": "d-2"
+          }
+        },
+        {
+          "as": "e-2",
+          "args": [
+            "--n",
+            "2"
+          ],
+          "after": 5,
+          "reply": {
+            "answer": "e-2"
+          }
+        }
+      ]
+    }
+  },
+  "expect": [
+    {"type":"signal","t":0,"id":"#1","from":"s","to":["w"],"trace":"#1","hops":0,"payload":{"type":"json","data":1}},
+    {"type":"answer","t":5,"id":"#2","from":"w","to":["s"],"trace":"#1","replyTo":"#1","hops":1,"payload":{"type":"json","data":{"go":1}}},
+    {"type":"signal","t":5,"id":"#3","from":"w","to":["d-0","d-1","d-2"],"trace":"#1","cause":"#2","hops":2,"payload":{"type":"json","data":{"go":1}}},
+    {"type":"answer","t":15,"id":"#4","from":"d-0","to":["w"],"trace":"#1","replyTo":"#3","hops":3,"payload":{"type":"text","text":"d-0"}},
+    {"type":"signal","t":15,"id":"#5","from":"d-0","to":["e-0"],"trace":"#1","cause":"#4","hops":4,"payload":{"type":"text","text":"d-0"}},
+    {"type":"answer","t":20,"id":"#6","from":"e-0","to":["d-0"],"trace":"#1","replyTo":"#5","hops":5,"payload":{"type":"text","text":"e-0"}},
+    {"type":"answer","t":25,"id":"#7","from":"d-1","to":["w"],"trace":"#1","replyTo":"#3","hops":3,"payload":{"type":"text","text":"d-1"}},
+    {"type":"signal","t":25,"id":"#8","from":"d-1","to":["e-1"],"trace":"#1","cause":"#7","hops":4,"payload":{"type":"text","text":"d-1"}},
+    {"type":"answer","t":30,"id":"#9","from":"e-1","to":["d-1"],"trace":"#1","replyTo":"#8","hops":5,"payload":{"type":"text","text":"e-1"}},
+    {"type":"answer","t":35,"id":"#10","from":"d-2","to":["w"],"trace":"#1","replyTo":"#3","hops":3,"payload":{"type":"text","text":"d-2"}},
+    {"type":"signal","t":35,"id":"#11","from":"d-2","to":["e-2"],"trace":"#1","cause":"#10","hops":4,"payload":{"type":"text","text":"d-2"}},
+    {"type":"answer","t":40,"id":"#12","from":"e-2","to":["d-2"],"trace":"#1","replyTo":"#11","hops":5,"payload":{"type":"text","text":"e-2"}}
+  ]
+}

@@ -1,0 +1,47 @@
+{
+  "version": 0,
+  "name": "a-group-link-between-two-counted-entries-pairs-copies",
+  "description": "A group link between two counted entries of one count is one link per copy pair, copy i to copy i, in copy order: d-i reaches e-i and no other copy of e (2.11).",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "w",
+      "run": [
+        "neuron-w"
+      ]
+    },
+    {
+      "id": "d",
+      "run": [
+        "neuron-d"
+      ],
+      "count": 3
+    },
+    {
+      "id": "e",
+      "run": [
+        "neuron-e"
+      ],
+      "count": 3
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "w"
+    },
+    {
+      "from": "w",
+      "to": "d",
+      "group": true
+    },
+    {
+      "from": "d",
+      "to": "e",
+      "group": true
+    }
+  ]
+}

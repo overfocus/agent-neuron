@@ -1,0 +1,115 @@
+{
+  "fixture": 0,
+  "description": "Pairs both ways: d-i links to e-i and e-i links back to d-i, so e-i's answer is a signal to d-i alone; each of the two pairs runs on its own (2.11).",
+  "inputs": [
+    {
+      "at": 0,
+      "source": "s",
+      "payload": {
+        "tick": 1
+      }
+    }
+  ],
+  "script": {
+    "w": {
+      "calls": [
+        {
+          "after": 5,
+          "reply": {
+            "answer": {
+              "go": 1
+            }
+          }
+        }
+      ]
+    },
+    "d-0": {
+      "calls": [
+        {
+          "when": {
+            "go": 1
+          },
+          "after": 10,
+          "reply": {
+            "answer": {
+              "d": 0
+            }
+          }
+        },
+        {
+          "when": {
+            "e": 0
+          },
+          "after": 5,
+          "reply": {
+            "quiet": true
+          }
+        }
+      ]
+    },
+    "d-1": {
+      "calls": [
+        {
+          "when": {
+            "go": 1
+          },
+          "after": 40,
+          "reply": {
+            "answer": {
+              "d": 1
+            }
+          }
+        },
+        {
+          "when": {
+            "e": 1
+          },
+          "after": 5,
+          "reply": {
+            "quiet": true
+          }
+        }
+      ]
+    },
+    "e-0": {
+      "calls": [
+        {
+          "after": 5,
+          "reply": {
+            "answer": {
+              "e": 0
+            }
+          }
+        }
+      ]
+    },
+    "e-1": {
+      "calls": [
+        {
+          "after": 5,
+          "reply": {
+            "answer": {
+              "e": 1
+            }
+          }
+        }
+      ]
+    }
+  },
+  "expect": [
+    {"type":"signal","t":0,"id":"#1","from":"s","to":["w"],"trace":"#1","hops":0,"payload":{"type":"json","data":{"tick":1}}},
+    {"type":"answer","t":5,"id":"#2","from":"w","to":["s"],"trace":"#1","replyTo":"#1","hops":1,"payload":{"type":"json","data":{"go":1}}},
+    {"type":"signal","t":5,"id":"#3","from":"w","to":["d-0","d-1"],"trace":"#1","cause":"#2","hops":2,"payload":{"type":"json","data":{"go":1}}},
+    {"type":"answer","t":15,"id":"#4","from":"d-0","to":["w"],"trace":"#1","replyTo":"#3","hops":3,"payload":{"type":"json","data":{"d":0}}},
+    {"type":"signal","t":15,"id":"#5","from":"d-0","to":["e-0"],"trace":"#1","cause":"#4","hops":4,"payload":{"type":"json","data":{"d":0}}},
+    {"type":"answer","t":20,"id":"#6","from":"e-0","to":["d-0"],"trace":"#1","replyTo":"#5","hops":5,"payload":{"type":"json","data":{"e":0}}},
+    {"type":"signal","t":20,"id":"#7","from":"e-0","to":["d-0"],"trace":"#1","cause":"#6","hops":6,"payload":{"type":"json","data":{"e":0}}},
+    {"type":"quiet","t":25,"id":"#8","from":"d-0","to":["e-0"],"trace":"#1","replyTo":"#7","hops":7},
+    {"type":"answer","t":45,"id":"#9","from":"d-1","to":["w"],"trace":"#1","replyTo":"#3","hops":3,"payload":{"type":"json","data":{"d":1}}},
+    {"type":"signal","t":45,"id":"#10","from":"d-1","to":["e-1"],"trace":"#1","cause":"#9","hops":4,"payload":{"type":"json","data":{"d":1}}},
+    {"type":"answer","t":50,"id":"#11","from":"e-1","to":["d-1"],"trace":"#1","replyTo":"#10","hops":5,"payload":{"type":"json","data":{"e":1}}},
+    {"type":"signal","t":50,"id":"#12","from":"e-1","to":["d-1"],"trace":"#1","cause":"#11","hops":6,"payload":{"type":"json","data":{"e":1}}},
+    {"type":"quiet","t":55,"id":"#13","from":"d-1","to":["e-1"],"trace":"#1","replyTo":"#12","hops":7},
+    {"type":"finished","t":55,"trace":"#1","status":"done"}
+  ]
+}

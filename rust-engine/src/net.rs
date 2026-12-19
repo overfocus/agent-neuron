@@ -651,7 +651,17 @@ pub fn expand(net: Network) -> Network {
             links.push(l);
             continue;
         }
-        if let Some(&n) = counted.get(&l.from) {
+        if let (Some(&a), Some(&b)) = (counted.get(&l.from), counted.get(&l.to)) {
+            // Two counted ends of one count: copy i to copy i (2.11, decision 0037).
+            for i in 0..a.min(b) {
+                links.push(Link {
+                    from: copy_id(&l.from, i),
+                    to: copy_id(&l.to, i),
+                    group: false,
+                    ..l.clone()
+                });
+            }
+        } else if let Some(&n) = counted.get(&l.from) {
             for i in 0..n {
                 links.push(Link {
                     from: copy_id(&l.from, i),
@@ -2200,23 +2210,35 @@ fn check_graph(net: &Network, scan: &Scan, out: &mut Vec<Diag>) {
             );
             continue;
         }
-        // A group link (2.11): exactly one end names a counted entry, and a
+        // A group link (2.11): one end names a counted entry (or both, of one count: pairs), and a
         // link to or from a counted entry is a group link.
         let count_of = |id: &str| net.node(id).and_then(|n| n.opts.count);
         // A refused `count` (0) or `group` was said already.
         match (count_of(&l.from), count_of(&l.to), l.group_said) {
             (Some(0), _, _) | (_, Some(0), _) => {}
-            (Some(_), Some(_), _) => push(
+            // A counted entry paired with itself would link each copy only to itself; all to all is not built (decision 0037).
+            (Some(_), Some(_), true) if l.from == l.to => push(
+                span,
+                scan,
+                "to",
+                &format!(
+                    "links[{}]: a group link from '{}' to itself pairs each copy with itself only; copies reaching each other (all to all) is not built (2.11)",
+                    i, l.from
+                ),
+                out,
+            ),
+            // Two counted ends are pairs, copy i to copy i, when their counts are equal.
+            (Some(a), Some(b), true) if a != b => push(
                 span,
                 scan,
                 "from",
                 &format!(
-                    "links[{}]: a group link joins a counted entry to one neuron, not two counted entries (2.11)",
-                    i
+                    "links[{}]: a group link between two counted entries pairs copy i with copy i: '{}' has {} copies, '{}' has {} (2.11)",
+                    i, l.from, a, l.to, b
                 ),
                 out,
             ),
-            (Some(c), None, false) | (None, Some(c), false) => {
+            (Some(c), _, false) | (None, Some(c), false) => {
                 let id = if count_of(&l.from).is_some() { &l.from } else { &l.to };
                 push(
                     span,

@@ -1,0 +1,15 @@
+{
+  "fixture": 0,
+  "description": "A group link from a counted entry to itself is refused: paired, each copy would link to itself alone, and copies that reach each other are not built (2.11).",
+  "refuses": true,
+  "inputs": [
+    {
+      "at": 0,
+      "source": "s",
+      "payload": {
+        "tick": 1
+      }
+    }
+  ],
+  "expect": []
+}

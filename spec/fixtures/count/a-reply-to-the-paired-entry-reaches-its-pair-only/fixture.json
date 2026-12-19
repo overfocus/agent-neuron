@@ -1,0 +1,83 @@
+{
+  "fixture": 0,
+  "description": "A reply's `to` naming a counted entry that is a paired group link of the copy names that copy's pair alone: d-2's reply to `e` goes to e-2, not to e-0 or e-1 (2.11, 3.2).",
+  "inputs": [
+    {
+      "at": 0,
+      "source": "s",
+      "payload": {
+        "tick": 1
+      }
+    }
+  ],
+  "script": {
+    "w": {
+      "calls": [
+        {
+          "after": 5,
+          "reply": {
+            "answer": {
+              "go": 1
+            }
+          }
+        }
+      ]
+    },
+    "d-0": {
+      "calls": [
+        {
+          "after": 10,
+          "reply": {
+            "quiet": true
+          }
+        }
+      ]
+    },
+    "d-1": {
+      "calls": [
+        {
+          "after": 20,
+          "reply": {
+            "quiet": true
+          }
+        }
+      ]
+    },
+    "d-2": {
+      "calls": [
+        {
+          "after": 30,
+          "reply": {
+            "answer": {
+              "d": 2
+            },
+            "to": [
+              "e"
+            ]
+          }
+        }
+      ]
+    },
+    "e-2": {
+      "calls": [
+        {
+          "after": 5,
+          "reply": {
+            "quiet": true
+          }
+        }
+      ]
+    }
+  },
+  "expect": [
+    {"type":"signal","t":0,"id":"#1","from":"s","to":["w"],"trace":"#1","hops":0,"payload":{"type":"json","data":{"tick":1}}},
+    {"type":"answer","t":5,"id":"#2","from":"w","to":["s"],"trace":"#1","replyTo":"#1","hops":1,"payload":{"type":"json","data":{"go":1}}},
+    {"type":"signal","t":5,"id":"#3","from":"w","to":["d-0","d-1","d-2"],"trace":"#1","cause":"#2","hops":2,"payload":{"type":"json","data":{"go":1}}},
+    {"type":"quiet","t":15,"id":"#4","from":"d-0","to":["w"],"trace":"#1","replyTo":"#3","hops":3},
+    {"type":"quiet","t":25,"id":"#5","from":"d-1","to":["w"],"trace":"#1","replyTo":"#3","hops":3},
+    {"type":"answer","t":35,"id":"#6","from":"d-2","to":["w"],"trace":"#1","replyTo":"#3","hops":3,"payload":{"type":"json","data":{"d":2}}},
+    {"type":"signal","t":35,"id":"#7","from":"d-2","to":["e-2"],"trace":"#1","cause":"#6","hops":4,"payload":{"type":"json","data":{"d":2}}},
+    {"type":"quiet","t":40,"id":"#8","from":"e-2","to":["d-2"],"trace":"#1","replyTo":"#7","hops":5},
+    {"type":"finished","t":40,"trace":"#1","status":"done"}
+  ]
+}

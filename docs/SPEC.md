@@ -497,7 +497,7 @@ neuron's file, a `retry` with a `wait`, with more `times` than the file's, or ov
 that is not `true`, one on a `human`, `source` or `network` neuron, one with a `threshold` above 1, or one in a neuron's own
 file (2.4, 2.10) (errors); a `count` that is not an integer from 1 to 100000, one on a `source`, `human` or `network`
 neuron, or one in a neuron's own file (2.4, 2.10); a link to or from a counted entry without `"group": true`, a `group`
-that is not `true`, a group link with no counted end or with two, a copy id that is not an id (over 64 characters), an id
+that is not `true`, a group link with no counted end, one between two counted entries of different counts or from a counted entry to itself (2.11), a copy id that is not an id (over 64 characters), an id
 that is also a copy's, a composed file's `entry` or `exit` or the ground's `deposit.by` naming a counted entry, and
 counted entries declaring more than 100000 neurons in one file (2.11) (errors); each refusal of `count` or `group` is
 said once: a refused one still marks its entry counted, or its link a group link, to the rules after it; a settings file of a neuron that lists `env` names that cannot be read, or with a line that is not
@@ -707,8 +707,19 @@ else of the entry changes: each copy has the entry's `cwd`, `env`, `timeout`, `m
 
 A link whose `from` or `to` names a counted entry MUST say `"group": true`, and is one link per copy, in
 copy order, where it stands among the links: `{"from": "w", "to": "d", "group": true}` is `w -> d-0`,
-`w -> d-1`, and on. One end of a group link names a counted entry, and the other names one neuron. A
-copy's id is not written anywhere in the file (a link, a composed file's `entry` or `exit`, the
+`w -> d-1`, and on. One end of a group link names a counted entry, and the other names one neuron, or
+a counted entry of the same count: then the link is *paired*, one link for each number *i*, from copy *i*
+of `from` to copy *i* of `to`, in copy order (`{"from": "deer", "to": "grass", "group": true}` with both
+counted 3 is `deer-0 -> grass-0`, `deer-1 -> grass-1`, `deer-2 -> grass-2`: no copy is linked to a copy
+of another number). A paired link needs no field beyond `group`: two counted ends of one count mean no
+other thing, and two counted ends of different counts are refused, never paired as far as the shorter
+reaches. A group link from a counted entry to itself is refused: paired, it would link each copy to itself
+alone, and copies that reach each other are not built (decision 0037). Each end is still one entry, so a link back from `to` to `from` is its own paired link, and
+the copies of two entries that name one shared file (2.10) are paired the same way. A paired link
+joins copies and nothing else: a copy has no link to a copy of another number, so a reply's `to` (3.2) naming
+the other entry reaches the one copy of it the neuron links to. Where the copies run is the
+peers file's, as for any copy (decision 0032): a pair may be on two peers, and the link crosses as any
+link does. A copy's id is not written anywhere in the file (a link, a composed file's `entry` or `exit`, the
 ground's `deposit.by`): the file names the entry, and none of those three may name a counted entry,
 since each names one neuron. Outside the file a copy is named by its id: a reply's `to`, and a peers
 file that places one copy. A reply's `to` may also name the entry: that is every copy of it the neuron
@@ -1486,7 +1497,7 @@ with and without it, a composed neuron, narrowing from a neuron's file, and each
 return in one call with `from`, a quiet, failing or `hops`-dropped target not waited for, `within` and a `late` return,
 an input that is not a return, the items of one `each` answer (with a key too), the level 1 line, `gather` on an entry
 that names a neuron's file, and each refusal), and `count` (`count/`: an entry as its copies in order, a group link
-each way with gather, `count` on an entry that names a neuron's file, a reply naming one copy, and the refusals a
+each way with gather, a group link between two counted entries of one count (copy i to copy i, a reply, a link back, a shared file, and the refusals of two counts and of no `group`), `count` on an entry that names a neuron's file, a reply naming one copy, and the refusals a
 network file can show alone; `exit` naming a counted entry, which needs a composed file, is the engine's own test),
 and `share` (`share/`: two entries that are one process and each see their own `as`, `args` on each entry's lines,
 `maxInflight` across the entries, a crash that fails the open calls of both, a reply `to` read against the entry the call was for, one entry cancelled alone, two instances of a composed file, a counted entry on a shared file, a
@@ -1899,8 +1910,10 @@ expressed, is in [decisions/0002](decisions/0002-alert-storm-mapping.md).
   answer's items; a bound on how many items one answer may forward. (The join for them is `gather`, 5.5.)
 - Gather, later ([decision 0031](decisions/0031-large-swarms.md)): a gather across traces or by a key; one
   that delivers in batches before it closes; `gather` in a neuron's own file (2.10).
-- Count, later ([decision 0031](decisions/0031-large-swarms.md)): a group link between two counted entries (one
-  to one, or all to all); `count` on a `network` neuron.
+- Count, later ([decision 0031](decisions/0031-large-swarms.md), [0037](decisions/0037-a-group-link-between-counted-entries.md)): a group link
+  between two counted entries that joins every copy to every copy (all to all), or pairs copies of different
+  counts, or pairs them by a rule other than the same number (a grid's neighbours, #103); more copies added to
+  a counted entry in a running network (#104); `count` on a `network` neuron.
 - Share, later ([decision 0030](decisions/0030-many-calls-few-connections.md)): entries that differ in `timeout` (a process-wide limit and a call's limit apart); `share` for a `run`
   neuron; `hello` naming every entry.
 - Retry, later ([decision 0022](decisions/0022-what-a-swarm-needs.md)): a wait that grows, a retry that
