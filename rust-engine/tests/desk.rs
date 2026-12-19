@@ -136,6 +136,8 @@ struct Response {
     code: u16,
     head: String,
     body: String,
+    /// What ended the read when it was not a clean close: a timeout, a reset.
+    read_error: Option<String>,
 }
 
 /// One request, `Connection: close`; the response's status, head and body.
@@ -146,14 +148,20 @@ fn request(port: u16, head: &str) -> Response {
     stream.write_all(head.as_bytes()).expect("the request's write");
     let mut raw = Vec::new();
     let mut buf = [0u8; 4096];
+    let mut read_error = None;
     loop {
         match stream.read(&mut buf) {
             Ok(0) => break,
             Ok(n) => raw.extend_from_slice(&buf[..n]),
-            Err(_) => break,
+            Err(e) => {
+                read_error = Some(format!("{:?}: {e}", e.kind()));
+                break;
+            }
         }
     }
-    parse_response(&raw)
+    let mut r = parse_response(&raw);
+    r.read_error = read_error;
+    r
 }
 
 fn parse_response(raw: &[u8]) -> Response {
@@ -167,7 +175,7 @@ fn parse_response(raw: &[u8]) -> Response {
         .and_then(|c| c.parse::<u16>().ok())
         .unwrap_or(0);
     let body = text[head_end + 4.min(text.len())..].to_string();
-    Response { code, head, body }
+    Response { code, head, body, read_error: None }
 }
 
 fn get_state(port: u16, token: &str) -> Response {
@@ -293,7 +301,11 @@ fn answer_ok(run: &mut Run, port: u16, token: &str, item: &str, kind: &str, text
         None => format!("{{\"item\":\"{item}\",\"kind\":\"{kind}\"}}"),
     };
     let r = post(port, token, &body);
-    assert_eq!(r.code, 200, "{}", r.body);
+    assert_eq!(
+        r.code, 200,
+        "body {:?}, read ended with {:?}, head {:?}",
+        r.body, r.read_error, r.head
+    );
     let status = run.wait();
     assert!(status.success(), "stderr: {}", run.err());
 }

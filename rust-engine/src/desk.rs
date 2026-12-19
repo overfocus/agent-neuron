@@ -766,14 +766,20 @@ fn serve(mut stream: TcpStream, shared: Arc<Shared>, wake: impl Fn() + Send + Sy
                             text: text.clone(),
                         });
                         book.set_status(&id, Status::Answered);
-                        drop(book);
-                        wake();
+                        // The 200 goes out before the book is released and
+                        // the engine woken: the engine can take this answer,
+                        // settle the run and exit the process the moment it
+                        // sees it, which would drop the person's connection
+                        // with no response. The reply is a few bytes, so
+                        // holding the lock for the write is brief.
                         let head = [
                             ("content-type", "application/json; charset=utf-8"),
                             ("cache-control", "no-store"),
                             ("x-content-type-options", "nosniff"),
                         ];
                         let _ = write_csp_response(&mut stream, 200, &head, "", "{\"ok\":true}");
+                        drop(book);
+                        wake();
                     }
                     Some(st) => {
                         let head = [
