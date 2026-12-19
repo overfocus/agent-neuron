@@ -111,13 +111,13 @@ version 0.1 leaves out. Where another document disagrees with them, they are rig
 | Built | Planned |
 |---|---|
 | A shared decision surface: desk items for several people, quorum by `threshold`, a lead's gate on an `effect`, the merge a real git commit (`npm run demo:team`) | A `human` hold that survives a restart, presence, run quiescence ([issue #30](https://github.com/overfocus/agent-neuron/issues/30)) |
-| Neurons that wrap scripts and executables (`run`, `serve`), HTTP APIs (`http`) and a person (`human`, answered on a local page: `npm run demo:human`) | A network that rewires itself; durable trails between runs ([issue #30](https://github.com/overfocus/agent-neuron/issues/30) item 1) |
+| Neurons that wrap scripts and executables (`run`, `serve`), HTTP APIs (`http`) and a person (`human`, answered on a local page: `npm run demo:human`) | A network that rewires itself; durable holds and grants between runs ([issue #30](https://github.com/overfocus/agent-neuron/issues/30) item 1) |
 | Many-to-many links, signals to every link or to named neurons, each signal tracing its chain; trail strength as engine state: `ground` — deposits kept per place, evaporation, a seeded one-link routing for replies that name no `to` ([decision 0012](docs/decisions/0012-the-ground.md)) | Ignore conditions, passive and active channels |
 | Per-neuron `threshold` (N distinct senders must agree), `within`, `replaces` (a newer input cuts stale work) and `maxHops` (loops stop) | A limit on how long a call may wait, by trace or by caller |
 | Network files: a JSON format, a closed schema, a validator and an engine that runs them (`neuron-engine check`, `neuron-engine run`) | A `human` wait that survives a restart |
 | Per-trace budgets, effects that are never cut, a live event stream | A neuron reporting its own spend |
 | The engine, in Rust (`rust-engine/`): real processes, `http` neurons, `human` neurons on the desk, peers on other machines, the MCP server `neuron-engine mcp` | `https` (needs a dependency policy) and packaging of the engine binary for npm |
-| Composed neurons: a whole network behind one wrapper, sealed from outside | Anything that learns between runs: today nothing is kept when a run ends |
+| Composed neurons: a whole network behind one wrapper, sealed from outside | Anything that learns by itself: with `--journal` the ground (the trail) is kept between runs and ages by the wall clock, but nothing in the engine changes a network's wiring from it |
 | 480 conformance fixtures any other engine must pass (decisions 0012, 0016's `may`, 0019's neuron file, 0021's `maxInflight` and 0022's `args`, `each`, effects inside a composed file and `retry` included); recorded traces | A real model: no model is called anywhere, every "model" in the demos is a timed stand-in |
 
 ## Try it
@@ -195,12 +195,13 @@ I have not benchmarked any of these against it, and this one is far smaller and 
 - **Many-to-many connections.** A link is one-way; two links make a
   connection both ways. Telling a neuron to ignore input from a connection
   when other conditions hold is planned.
-- **Adaptive (the trail is built; habits between runs are planned).** The
+- **Adaptive (the trail is built, and kept between runs with `--journal`).** The
   ground ([decision 0012](docs/decisions/0012-the-ground.md)) keeps strength
   per place, evaporates it, and routes replies that name no `to` by a seeded
-  draw — the colony demo runs on it. What is still planned: carry-over
-  between runs, so a network brings its trails with it, and a network that
-  rewires itself.
+  draw — the colony demo runs on it. With `--journal <file>` a run starts from
+  the trail the last one left, aged by the wall clock across the gap
+  ([decision 0035](docs/decisions/0035-the-journal-for-the-brain.md)). What is
+  still planned: a network that rewires itself.
 - **Simple at the core.** The neuron interface is most valuable the simpler
   it is: wrapping something should stay a few lines, whatever the network
   learns to do around it.
@@ -219,8 +220,8 @@ The name is a loose analogy, not a model of biology. A neuron here stands for
 connective tissue between arbitrary functions and agents: the part that
 decides what is connected to what and what flows between them. The in-run
 part of how strongly things are connected is built (`ground`,
-[decision 0012](docs/decisions/0012-the-ground.md)); the part that keeps
-habits between runs is still planned.
+[decision 0012](docs/decisions/0012-the-ground.md)), and with `--journal` it is kept between runs
+([decision 0035](docs/decisions/0035-the-journal-for-the-brain.md)); rewiring from it is still planned.
 
 ## What the wrapper gives what's inside it
 
@@ -311,8 +312,8 @@ boundary is sealed by the engine: the outer file has no way to name an inner
 neuron, and the outer trace holds one request and one answer (the demo's last
 line checks that no inner id appears in it). A whole network can also sit on
 another engine and be one neuron to this one (`npm run demo:p2p`). It does
-not show learning, which does not exist yet: nothing is kept between runs,
-so "each use learns on its own" holds only because nothing is kept.
+not show learning: it runs without `--journal`, so nothing is kept between runs,
+and "each use learns on its own" holds only because nothing is kept.
 
 ## Run a network file
 
@@ -530,7 +531,7 @@ The specification is version 0.1, a draft, with 480 conformance fixtures, and on
 of every kind (`run`, `serve`, `http`, `human`, composed, and a neuron named by its own file); a `threshold` of distinct
 senders on one trace, with a running call cut when any input it acted on is replaced; stale-work dropping by `replaces`;
 `maxHops`; budgets; effects; `may` and confinement on macOS; `maxInflight`; `retry`; grants at the desk; the live stream; peers; run mounts (`run --mount`); the MCP server. The
-trail layer (`ground`, [decision 0012](docs/decisions/0012-the-ground.md)) is built; carry-over between runs, rewiring,
+trail layer (`ground`, [decision 0012](docs/decisions/0012-the-ground.md)) is built, and kept between runs with `--journal` (decision 0035); rewiring,
 ignore conditions, passive and active channels, and a limit on how long a call may wait are not built yet. Every signal carries a
 `trace` shared by everything it leads to; answers record the signal they answer (`replyTo`), and a forwarded signal its
 `cause`. An alert storm (`npm run demo:network`) puts threshold, stale-work dropping, wrapped scripts and a composed

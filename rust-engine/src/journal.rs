@@ -18,8 +18,8 @@ const VERSION: i64 = 1;
 
 /// The entries the lines carry, by place, with `at` on the new run's clock:
 /// a line's wall instant minus `start` (the run's start, wall ms since the
-/// epoch), and 0 for an instant after the start, so a clock set back never
-/// makes an entry younger. The last `ground` line of a place is its entry.
+/// epoch; positive for an instant after it, which the engine reads as 0 at
+/// time zero, so a clock set back never makes an entry younger). The last `ground` line of a place is its entry.
 /// `name` and `evaporate` are the network's; a house that differs refuses.
 pub fn carry(lines: &[Value], name: &str, evaporate: f64, start: i64) -> Result<HashMap<String, (f64, i64)>, String> {
     let bad = |i: usize, why: &str| format!("the carried ground, line {}: {} (4.5.1)", i + 1, why);
@@ -65,7 +65,7 @@ pub fn carry(lines: &[Value], name: &str, evaporate: f64, start: i64) -> Result<
                     _ => return Err(bad(i, "no numeric v")),
                 };
                 let at = line.get("at").and_then(Value::as_i64).ok_or_else(|| bad(i, "no integer at"))?;
-                places.insert(place.to_string(), (v, at.saturating_sub(start).min(0)));
+                places.insert(place.to_string(), (v, at.saturating_sub(start)));
             }
             _ => return Err(bad(i, "a line kind this engine does not know")),
         }
@@ -97,19 +97,43 @@ struct Inner {
 #[derive(Clone)]
 pub struct Journal(Arc<Inner>);
 
-/// The file, created owner-only (it names places) and locked: a file another
-/// engine holds is refused. The lock is the OS's, released when the process ends.
+/// A new file for `path`, created owner-only (it names places) and locked
+/// before anything is written to it.
+fn create_locked(path: &str) -> Result<File, String> {
+    let mut options = OpenOptions::new();
+    options.read(true).append(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let file = options.open(path).map_err(|e| format!("the journal {path}: cannot create ({e})"))?;
+    file.try_lock().map_err(|e| format!("the journal {path}: cannot lock ({e})"))?;
+    Ok(file)
+}
+
+/// The journal file, created owner-only and locked: a file another engine
+/// holds is refused. The lock is the OS's, released when the process ends. A
+/// lock on a file that is no longer the one at `path` (another engine
+/// compacted it between our open and our lock) holds nothing: opened again once.
 fn hold(path: &str) -> Result<File, String> {
     let mut options = OpenOptions::new();
     options.read(true).append(true).create(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    let file = options.open(path).map_err(|e| format!("the journal {path}: cannot open ({e})"))?;
-    match file.try_lock() {
-        Ok(()) => Ok(file),
-        Err(std::fs::TryLockError::WouldBlock) => Err(format!("the journal {path} is held by another engine (4.5.2)")),
-        Err(e) => Err(format!("the journal {path}: cannot lock ({e})")),
+    for _ in 0..2 {
+        let file = options.open(path).map_err(|e| format!("the journal {path}: cannot open ({e})"))?;
+        match file.try_lock() {
+            Ok(()) => {}
+            Err(std::fs::TryLockError::WouldBlock) => return Err(format!("the journal {path} is held by another engine (4.5.2)")),
+            Err(e) => return Err(format!("the journal {path}: cannot lock ({e})")),
+        }
+        let same = std::os::unix::fs::MetadataExt::ino(&file.metadata().map_err(|e| e.to_string())?)
+            == std::fs::metadata(path)
+                .map(|m| std::os::unix::fs::MetadataExt::ino(&m))
+                .unwrap_or(0);
+        if same {
+            return Ok(file);
+        }
     }
+    Err(format!("the journal {path} is being rewritten by another engine (4.5.2)"))
 }
 
 impl Journal {
@@ -171,7 +195,10 @@ impl Journal {
         }
         carry(&lines, &self.0.name, self.0.evaporate, 0).map_err(|e| format!("the journal {name}: {e}"))?;
         // The last ground line of each place, after the house.
-        let place = |l: &Value| l.get("place").and_then(Value::as_str).map(str::to_string);
+        let place = |l: &Value| match l.get("k").and_then(Value::as_str) {
+            Some("ground") => l.get("place").and_then(Value::as_str).map(str::to_string),
+            _ => None,
+        };
         let mut last: HashMap<String, usize> = HashMap::new();
         for (i, l) in lines.iter().enumerate() {
             if let Some(p) = place(l) {
@@ -184,19 +211,19 @@ impl Journal {
             .filter(|(i, l)| *i == 0 || place(l).is_some_and(|p| last[&p] == *i))
             .map(|(_, l)| l)
             .collect();
-        let mut out: String = kept.iter().map(|l| json::write(l) + "\n").collect();
-        let tmp = PathBuf::from(format!("{name}.new"));
-        let mut options = OpenOptions::new();
-        options.write(true).create(true).truncate(true);
-        #[cfg(unix)]
-        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-        let written = options
-            .open(&tmp)
-            .and_then(|mut f| f.write_all(std::mem::take(&mut out).as_bytes()));
-        written
+        // The new file is locked before it holds a line and keeps its lock
+        // across the rename, so there is no moment the path names an unheld file.
+        let tmp = format!("{name}.new");
+        match std::fs::remove_file(&tmp) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(format!("the journal {name}: cannot clear {tmp} ({e})")),
+            _ => {}
+        }
+        let mut next = create_locked(&tmp)?;
+        let out: String = kept.iter().map(|l| json::write(l) + "\n").collect();
+        next.write_all(out.as_bytes())
             .and_then(|()| std::fs::rename(&tmp, path))
             .map_err(|e| format!("the journal {name}: cannot rewrite it ({e})"))?;
-        *held = hold(&name)?;
+        *held = next;
         Ok(kept.into_iter().cloned().collect())
     }
 

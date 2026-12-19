@@ -285,7 +285,7 @@ pub struct Graph {
 impl Graph {
     /// Load the file a worker hosts: an `entry` and an `exit` to be called
     /// through (2.6), a `source` to be fed at, or both; a `ground` is the worker's own
-    /// (decision 0035; the driver's copy of the file still declares none, 2.6).
+    /// (decision 0035; the driver's copy of the file still declares none, 4.5).
     pub fn open(file: &str, peers: Option<&str>) -> Result<Graph, String> {
         let path = std::path::Path::new(file);
         let abs = if path.is_absolute() {

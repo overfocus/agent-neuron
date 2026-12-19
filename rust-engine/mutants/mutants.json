@@ -252,21 +252,21 @@
   },
   {
     "name": "a carried entry's negative at set to 0 (SPEC 4.5.1)",
-    "file": "src/journal.rs",
+    "file": "src/engine.rs",
     "edits": [
       [
-        "at.saturating_sub(start).min(0)",
-        "at.saturating_sub(start).min(0) * 0"
+        "*at = (*at - shift).min(0);",
+        "*at = 0;"
       ]
     ]
   },
   {
     "name": "a carried at after the start not clamped (SPEC 4.5.1)",
-    "file": "src/journal.rs",
+    "file": "src/engine.rs",
     "edits": [
       [
-        "at.saturating_sub(start).min(0)",
-        "at.saturating_sub(start)"
+        "*at = (*at - shift).min(0);",
+        "*at = *at - shift;"
       ]
     ]
   },
@@ -285,8 +285,8 @@
     "file": "src/journal.rs",
     "edits": [
       [
-        "places.insert(place.to_string(), (v, at.saturating_sub(start).min(0)));",
-        "places.entry(place.to_string()).or_insert((v, at.saturating_sub(start).min(0)));"
+        "places.insert(place.to_string(), (v, at.saturating_sub(start)));",
+        "places.entry(place.to_string()).or_insert((v, at.saturating_sub(start)));"
       ]
     ]
   },
@@ -326,8 +326,8 @@
     "file": "src/journal.rs",
     "edits": [
       [
-        "Err(std::fs::TryLockError::WouldBlock) => Err(format!(\"the journal {path} is held by another engine (4.5.2)\")),",
-        "Err(std::fs::TryLockError::WouldBlock) => Ok(file),"
+        "Err(std::fs::TryLockError::WouldBlock) => return Err(format!(\"the journal {path} is held by another engine (4.5.2)\")),",
+        "Err(std::fs::TryLockError::WouldBlock) => {}"
       ]
     ],
     "test": ["journal", "held"]
@@ -339,6 +339,17 @@
       [
         "place(l).is_some_and(|p| last[&p] == *i)",
         "place(l).is_some()"
+      ]
+    ],
+    "test": ["journal", "one_line_per_place"]
+  },
+  {
+    "name": "a journal's compaction keys on any line with a place, not only ground lines (SPEC 4.5.2)",
+    "file": "src/journal.rs",
+    "edits": [
+      [
+        "Some(\"ground\") => l.get(\"place\")",
+        "Some(_) => l.get(\"place\")"
       ]
     ],
     "test": ["journal", "one_line_per_place"]

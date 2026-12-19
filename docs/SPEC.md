@@ -1041,12 +1041,14 @@ object a line, each ended by a newline. An engine that offers one keeps these ru
   does not agree with (4.5.1's refusals).
 - **Load.** The engine reads the whole file, carries it as 4.5.1 says, and rewrites it whole, as the house,
   the last `ground` line of each place in the order those lines stood, and nothing else, by writing a new
-  file and renaming it over the old one, so a failure leaves the old file. A last line that lacks its newline
-  and is not JSON is a write a dying engine did not finish: it is ignored. Any other line that is not as 4.5.1
+  file and renaming it over the old one, so a failure leaves the old file. Blank lines are skipped, and a last line that
+  lacks its newline and is not JSON is a write a dying engine did not finish: it is ignored. A file left with no
+  line after that (empty, blank lines, a torn fragment) is a new journal. Any other line that is not as 4.5.1
   says refuses the load.
-- **A run.** At the run's time zero the engine appends a `run` line whose `start` is the wall-clock instant of
+- **A run.** At the run's time zero (`t` = 0, 7.2) the engine appends a `run` line whose `start` is the wall-clock instant of
   that time zero, before any `ground` line of the run. A carried entry is counted from that same instant
-  (4.5.1's "start"), so what the file holds ages for the whole time it was not running.
+  (4.5.1's "start"), so what the file holds ages for the whole time it was not running. A carried entry dated after that
+  instant reads as 0 there.
 - **Write-through.** Each write of 4.5 appends one `ground` line: the place, the value stored (the aged old
   value plus the amount) and the write's wall instant, the run's `start` plus the write's `t`. The line is one
   `write` to the file as the write happens; the engine does not wait for the disk (no `fsync`), so a journal
@@ -1960,7 +1962,7 @@ to the text, what it leaves out and what it chose where the text is silent. Its 
   at its first call), the wall clock read then: that instant is the `run` line's `start`, and entries carried
   from the file are counted from it. The file is created owner-only; a second engine on it is refused. `peer
   --replant` reads the file again for the engine it plants. A file the worker hosts may declare a `ground`
-  (the worker's own, 2.6's refusal is of a composed one), and every reply of it deposits, `exit`'s too. The trace header's `carried` is written by real runs.
+  (the worker's own: 4.5's refusal is of a composed file), and every reply of it deposits, `exit`'s too. The trace header's `carried` is written by real runs.
 - **A neuron named by its own file** (2.10): read when the network file is, in the loader, so the engine itself
   never sees the `neuron` kind, nor the entry's `args`: the command it is handed is already the longer one.
 - **`may`** (2.4): checked, the fold included. The engine confines (2.9) on macOS when a run asks

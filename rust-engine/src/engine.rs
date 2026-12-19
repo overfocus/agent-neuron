@@ -991,7 +991,7 @@ pub struct Engine {
     /// The people at the desk (decision 0010), when the run names them.
     grants: Option<crate::desk::Grants>,
     /// The ground of the network that declared one, if any (SPEC 4.5,
-    /// decision 0012): 2.6 refuses a ground in a composed file, so only the
+    /// decision 0012): 4.5 refuses a ground in a composed file, so only the
     /// outer network's — instance 0 — can ever sit here.
     ground: Option<GroundState>,
     /// A carried ground waiting for the plant (4.5.1): the journal's lines
@@ -1721,7 +1721,7 @@ impl Engine {
         // or a peer): the others there run in its process (2.10).
         let mut shared: HashMap<(&str, Option<usize>), usize> = HashMap::new();
         if inst == 0 {
-            // Only the outer network can carry a ground (4.5; 2.6 refuses a
+            // Only the outer network can carry a ground (4.5, which refuses a
             // composed one): its instance is 0 here, and the generator and
             // the per-place state start with the run.
             self.ground = net.ground.as_ref().map(GroundState::of);
@@ -1956,30 +1956,37 @@ impl Engine {
             // time is ms since time zero, and events are reported.
             self.reporting = true;
         }
-        self.journal_begins();
+        self.time_zero_known();
         Ok(())
     }
 
-    /// Time zero is known: say it in the journal (4.5.2). A virtual host's
-    /// zero is the instant the carried entries were counted from (a fixture's
-    /// is 0); a real one's is the wall clock at that moment, and entries
-    /// carried before it (a hosted graph waits for its first call) are
-    /// counted from it, so they age the time between too.
-    fn journal_begins(&mut self) {
-        let Some((journal, zero)) = &mut self.journal else { return };
-        *zero = self.carry_start;
-        if self.real.is_some() {
-            let now = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0, |d| d.as_millis() as i64);
-            *zero = now - (host::clock_ms().saturating_sub(self.t_zero)) as i64;
-            if let Some(g) = self.ground.as_mut() {
-                for (_, at) in g.places.values_mut() {
-                    *at -= *zero - self.carry_start;
-                }
+    /// Time zero is known (`t` = 0, 7.2). A carried entry dated after it
+    /// reads as 0 there: an entry never grows younger (4.5.1). With a journal
+    /// the `run` line says the instant (4.5.2): a virtual host's zero is the
+    /// instant the carried entries were counted from (a fixture's is 0); a
+    /// real one's is the wall clock at that moment, and entries carried before
+    /// it (a hosted graph waits for its first call) are counted from it, so
+    /// they age the time between too.
+    fn time_zero_known(&mut self) {
+        let mut shift = 0;
+        if let Some((_, zero)) = &mut self.journal {
+            *zero = self.carry_start;
+            if self.real.is_some() {
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |d| d.as_millis() as i64);
+                *zero = now - (host::clock_ms().saturating_sub(self.t_zero)) as i64;
+                shift = *zero - self.carry_start;
             }
         }
-        journal.append(&crate::journal::run_line(*zero));
+        if let Some(g) = self.ground.as_mut() {
+            for (_, at) in g.places.values_mut() {
+                *at = (*at - shift).min(0);
+            }
+        }
+        if let Some((journal, zero)) = &self.journal {
+            journal.append(&crate::journal::run_line(*zero));
+        }
     }
 
     fn any_serve_unready(&self) -> bool {
@@ -4792,7 +4799,7 @@ impl Engine {
     /// replying neuron, a `quiet`, or a failure: no deposit at all.
     fn ground_deposit(&mut self, inst: u32, node: usize, cause: u64, payload: &PVal) {
         if inst != 0 {
-            return; // the ground is the outer network's (4.5, 2.6)
+            return; // the ground is the outer network's (4.5)
         }
         let (on, add, by) = match self.ground.as_ref().and_then(|g| g.deposit.clone()) {
             Some(d) => (d.on, d.add, d.by),

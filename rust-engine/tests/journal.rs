@@ -166,8 +166,9 @@ fn a_second_engine_on_a_held_journal_is_refused() {
         .stderr(Stdio::null())
         .spawn()
         .expect("spawn");
-    wait_for("the journal's house line", || {
-        std::fs::read_to_string(&journal).is_ok_and(|t| t.contains("\"house\""))
+    // The run line is written once the engine holds the lock and is running.
+    wait_for("the run's line", || {
+        std::fs::read_to_string(&journal).is_ok_and(|t| t.contains("\"run\""))
     });
     let refused = run(&temp, &quiet, &journal, None);
     let _ = holder.kill();
@@ -209,7 +210,7 @@ fn a_load_keeps_one_line_per_place() {
     let (net, journal) = (network(&temp, false, false), temp.path("j.jsonl"));
     let ground = |p: &str, v: i64, at: i64| format!("{{\"k\":\"ground\",\"place\":\"{p}\",\"v\":{v},\"at\":{at}}}\n");
     let text = format!(
-        "{{\"k\":\"house\",\"v\":1,\"id\":\"j-1\",\"net\":\"journal-test\",\"evaporate\":{EVAPORATE}}}\n{}{}{{\"k\":\"run\",\"start\":4}}\n{}{}",
+        "{{\"k\":\"house\",\"v\":1,\"id\":\"j-1\",\"net\":\"journal-test\",\"evaporate\":{EVAPORATE}}}\n{}{}{}{{\"k\":\"run\",\"start\":4,\"place\":\"p\"}}\n{}",
         ground("p", 5, 1),
         ground("q", 1, 2),
         ground("p", 7, 3),
@@ -229,7 +230,11 @@ fn a_load_keeps_one_line_per_place() {
         vec![("q", 1.0), ("p", 7.0)],
         "the last line of each place, in the order those lines stood"
     );
-    assert_eq!(kind(&after, "run").len(), 1, "the old run line goes, this run's stays");
+    assert_eq!(
+        kind(&after, "run").len(),
+        1,
+        "the old run line goes, this run's stays (and its `place` member keys nothing)"
+    );
     assert_eq!(after[0].get("id").and_then(Value::as_str), Some("j-1"));
 }
 
@@ -282,4 +287,22 @@ fn a_peer_takes_a_journal_only_with_a_network_it_agrees_with() {
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
+}
+
+#[test]
+fn blank_lines_and_a_torn_fragment_alone_are_a_new_journal() {
+    let temp = Temp::new();
+    let (net, journal) = (network(&temp, false, false), temp.path("j.jsonl"));
+    std::fs::write(&journal, "\n  \n{\"k\":\"hou").unwrap();
+    // A leftover temporary file does not keep its looser mode, or its words.
+    let leftover = temp.path("j.jsonl.new");
+    std::fs::write(&leftover, "junk").unwrap();
+    std::fs::set_permissions(&leftover, std::os::unix::fs::PermissionsExt::from_mode(0o644)).unwrap();
+    let out = run(&temp, &net, &journal, None);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let after = lines(&journal);
+    assert_eq!(kind(&after, "house").len(), 1);
+    assert_eq!(after[0].get("net").and_then(Value::as_str), Some("journal-test"));
+    let mode = std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(&journal).unwrap().permissions());
+    assert_eq!(mode & 0o777, 0o600);
 }
