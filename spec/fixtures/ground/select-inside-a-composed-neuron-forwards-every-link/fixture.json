@@ -1,0 +1,17 @@
+{
+  "fixture": 0,
+  "description": "The ground of SPEC 4.5 belongs to the network that declares it: \"Without the field this section does not apply and every out-link counts 1\", and 4.4 routes by the draw only for \"a network that declares `ground`\". The inner file declares none, so inside diag e's omitted-to reply goes along both its links, and x (threshold 2, fed by e and by p) runs. A draw inside would send e's reply down one link and x would never reach its threshold. Outside, diag's answer is drawn and b is its only link.",
+  "inputs": [{"at":0,"source":"s","payload":"go"}],
+  "script": {
+    "diag/e": {"calls":[{"after":1,"reply":{"answer":"e"}}]},
+    "diag/p": {"calls":[{"after":1,"reply":{"answer":"p"}}]},
+    "diag/x": {"calls":[{"after":1,"reply":{"answer":"x"}}]},
+    "b": {"calls":[{"after":1,"reply":{"quiet":true}}]}
+  },
+  "expect": [
+    {"type":"signal","t":0,"id":"#1","from":"s","to":["diag"],"trace":"#1","hops":0,"payload":{"type":"text","text":"go"}},
+    {"type":"answer","t":3,"id":"#2","from":"diag","to":["s"],"trace":"#1","replyTo":"#1","hops":1,"payload":{"type":"text","text":"x"}},
+    {"type":"signal","t":3,"id":"#3","from":"diag","to":["b"],"trace":"#1","cause":"#2","hops":2,"payload":{"type":"text","text":"x"}},
+    {"type":"quiet","t":4,"id":"#4","from":"b","to":["diag"],"trace":"#1","replyTo":"#3","hops":3}
+  ]
+}

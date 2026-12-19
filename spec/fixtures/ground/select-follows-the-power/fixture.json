@@ -1,0 +1,16 @@
+{
+  "fixture": 0,
+  "description": "Selection weighs max(0, base + effectiveValue(to))^power (SPEC 4.5). With seed 8 the first word gives u = 0.15629516984336078. After r's reply deposits +3 on b2, base 1 and power 2 weigh b1 at 1 and b2 at 16: u times the total 17 is 2.66, above b1's cumulative weight 1, so b2 is drawn. (With power 1 the weights are 1 and 4, u times 5 is 0.78, and b1 would be drawn.)",
+  "inputs": [{"at":0,"source":"s","payload":{"place":"b2","amount":3}}],
+  "script": {
+    "r": {"calls":[{"reply":{"answer":{"place":"b2","amount":3}}}]},
+    "b2": {"calls":[{"reply":{"quiet":true}}]}
+  },
+  "expect": [
+    {"type":"signal","t":0,"id":"#1","from":"s","to":["r"],"trace":"#1","hops":0,"payload":{"type":"json","data":{"place":"b2","amount":3}}},
+    {"type":"answer","t":0,"id":"#2","from":"r","to":["s"],"trace":"#1","replyTo":"#1","hops":1,"payload":{"type":"json","data":{"place":"b2","amount":3}}},
+    {"type":"ground","t":0,"place":"b2","v":3,"cause":"#2"},
+    {"type":"signal","t":0,"id":"#3","from":"r","to":["b2"],"trace":"#1","cause":"#2","hops":2,"payload":{"type":"json","data":{"place":"b2","amount":3}}},
+    {"type":"quiet","t":0,"id":"#4","from":"b2","to":["r"],"trace":"#1","replyTo":"#3","hops":3}
+  ]
+}

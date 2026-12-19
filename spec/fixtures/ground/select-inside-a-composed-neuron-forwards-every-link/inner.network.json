@@ -1,0 +1,16 @@
+{
+  "version": 0,
+  "description": "The network inside a composed neuron: e forwards to x and to p, p to x, and x waits for both.",
+  "neurons": [
+    { "id": "e", "run": ["neuron-e"] },
+    { "id": "p", "run": ["neuron-p"] },
+    { "id": "x", "run": ["neuron-x"], "threshold": 2 }
+  ],
+  "links": [
+    { "from": "e", "to": "x" },
+    { "from": "e", "to": "p" },
+    { "from": "p", "to": "x" }
+  ],
+  "entry": "e",
+  "exit": "x"
+}

@@ -136,7 +136,8 @@ by them.
   `rust-engine/mutants/mutants.json` is the engine with one deliberate bug, and
   each must fail a fixture or a probe. A mutant that lives is a rule no fixture
   pins: add the fixture (with its SPEC text), not an exception. A new rule may
-  add its mutant. An edit whose text no longer occurs in the source stops the
+  add its mutant. A rule the scripted fixtures cannot reach (an `http` call) names an engine test in its
+  entry (`"test": ["http", "<filter>"]`, a `cargo test --test` run), and a failing test is a catch. An edit whose text no longer occurs in the source stops the
   run, so the list is kept current with the code.
 - A new engine rule gets a fixture.
 - A new engine surface the text does not specify (a command, a flag, a server)
