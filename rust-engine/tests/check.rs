@@ -1059,7 +1059,14 @@ fn check_takes_count_and_refuses_each_misuse_on_its_own_rule() {
             "count/refuses-group-on-a-link-with-no-counted-end",
             "group is for a link with a counted end",
         ),
-        ("count/refuses-a-group-link-between-two-counted-entries", "not two counted entries"),
+        (
+            "count/refuses-a-pair-of-counted-entries-of-different-counts",
+            "pairs copy i with copy i: 'd' has 3 copies, 'e' has 2",
+        ),
+        (
+            "count/refuses-a-link-between-two-counted-entries-without-group",
+            "'d' is counted (3 copies): its links say \"group\": true",
+        ),
         ("count/refuses-a-group-that-is-not-true", "'group' is true"),
         ("count/refuses-an-id-that-is-also-a-copy", "is also a copy of the counted entry 'd'"),
         ("count/refuses-a-copy-id-over-64-characters", "is not an id (at most 64 characters)"),
