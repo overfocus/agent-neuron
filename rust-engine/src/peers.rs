@@ -2800,9 +2800,8 @@ mod tests {
         std::fs::write(
             &file,
             r#"{"version": 0, "name": "vault",
-              "neurons": [{"id": "entry", "run": ["/bin/sh", "-c", "read line; printf '{\"place\":\"p\",\"amount\":1}'"]},
-                          {"id": "exit", "run": ["/bin/cat"]}],
-              "links": [{"from": "entry", "to": "exit"}], "entry": "entry", "exit": "exit",
+              "neurons": [{"id": "vault", "run": ["/bin/sh", "-c", "read line; printf '{\"place\":\"p\",\"amount\":1}'"]}],
+              "links": [], "entry": "vault", "exit": "vault",
               "ground": {"deposit": {"on": "place", "add": "amount"}}}"#,
         )
         .expect("the file");
