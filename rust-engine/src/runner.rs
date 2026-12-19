@@ -67,7 +67,9 @@ pub fn load_network_tree(path: &Path) -> std::result::Result<(Network, NetFiles)
     let base = root_key.parent().map(Path::to_path_buf).unwrap_or_else(|| empty.clone());
     let mut files = NetFiles::new();
     // The ancestors make a repeated file harmless but a repeated ancestor a
-    // cycle. This stays iterative: a bad tree never reaches recursive planting.
+    // cycle; a cycle through a file already loaded on another path is found
+    // after the load (`deepest_composed`). This stays iterative: a bad tree
+    // never reaches recursive planting.
     let mut queue: Vec<(PathBuf, String, Vec<PathBuf>)> = composed_of(&root)
         .into_iter()
         .map(|p| (base.clone(), p, vec![root_key.clone()]))
@@ -87,6 +89,12 @@ pub fn load_network_tree(path: &Path) -> std::result::Result<(Network, NetFiles)
         if files.contains_key(&key) {
             continue;
         }
+        // The ancestors hold the outer file, so their count is this file's
+        // depth: stop a long chain here, before its ancestors are cloned
+        // further (the longest path is measured once the tree is loaded).
+        if ancestors.len() > net::MAX_COMPOSED_DEPTH {
+            return Err(vec![format!("{}: {}", root_key.to_string_lossy(), net::too_deep_message())]);
+        }
         let file_path = key.clone();
         let the_net = net::load(&file_path.to_string_lossy(), true)?;
         let the_dir = file_path.parent().map(Path::to_path_buf).unwrap_or_else(|| empty.clone());
@@ -102,6 +110,12 @@ pub fn load_network_tree(path: &Path) -> std::result::Result<(Network, NetFiles)
                 dir: the_dir,
             },
         );
+    }
+    // Each file was loaded once, at its shallowest depth; planting walks
+    // every path, so the limit is on the longest one, and a cycle through a
+    // file loaded on another path is found here.
+    if deepest_composed(&root_key, &root, &files).map_err(|cycle| vec![cycle])? > net::MAX_COMPOSED_DEPTH {
+        return Err(vec![format!("{}: {}", root_key.to_string_lossy(), net::too_deep_message())]);
     }
     // The folds (SPEC 2.7): resolve each declaration from its own lexical
     // directory, using exactly the identity planting will use.
@@ -123,6 +137,56 @@ pub fn load_network_tree(path: &Path) -> std::result::Result<(Network, NetFiles)
 
 fn load_networks(dir: &Path, fx: &Fixture) -> std::result::Result<(Network, NetFiles), Vec<String>> {
     load_network_tree(&dir.join(&fx.network_path))
+}
+
+/// The depth of the deepest composed file on any path from the outer file, in
+/// a loaded tree (every file present), or the cycle the load pass could not
+/// see: it skips a file already loaded, so a cycle that closes through a file
+/// first reached on another path (the outer file names `b` and `c`, which
+/// name each other) only shows here (2.6). Iterative depth-first, post-order:
+/// a file's height is one more than its tallest composed file's, and a file
+/// reached again while still open closes a cycle.
+fn deepest_composed(root_key: &Path, root: &Network, files: &NetFiles) -> std::result::Result<usize, String> {
+    let base = root_key.parent().map(Path::to_path_buf).unwrap_or_else(|| PathBuf::from("."));
+    let kids = |dir: &Path, net: &Network| -> Vec<(PathBuf, String)> {
+        composed_of(net).into_iter().map(|d| (net::composed_path(dir, &d), d)).collect()
+    };
+    let mut height: HashMap<PathBuf, usize> = HashMap::new();
+    // The files on the path being walked: expanded, not yet given a height.
+    let mut open: std::collections::HashSet<PathBuf> = std::collections::HashSet::from([root_key.to_path_buf()]);
+    // (file, expanded, the file that names it, the name it is declared by)
+    let mut stack: Vec<(PathBuf, bool, PathBuf, String)> = kids(&base, root)
+        .into_iter()
+        .map(|(k, d)| (k, false, root_key.to_path_buf(), d))
+        .collect();
+    while let Some((key, expanded, from, declared)) = stack.pop() {
+        let Some(file) = files.get(&key) else { continue };
+        if expanded {
+            let h = kids(&file.dir, &file.net)
+                .iter()
+                .map(|(k, _)| 1 + height.get(k).copied().unwrap_or(0))
+                .max()
+                .unwrap_or(0);
+            height.insert(key.clone(), h);
+            open.remove(&key);
+            continue;
+        }
+        if height.contains_key(&key) {
+            continue;
+        }
+        if open.contains(&key) {
+            let from = from.to_string_lossy();
+            return Err(format!("{from}: composed file cycle: '{from}' reaches '{declared}'"));
+        }
+        open.insert(key.clone());
+        stack.push((key.clone(), true, from, declared));
+        stack.extend(kids(&file.dir, &file.net).into_iter().map(|(k, d)| (k, false, key.clone(), d)));
+    }
+    Ok(kids(&base, root)
+        .iter()
+        .map(|(k, _)| 1 + height.get(k).copied().unwrap_or(0))
+        .max()
+        .unwrap_or(0))
 }
 
 fn composed_of(net: &Network) -> Vec<String> {
