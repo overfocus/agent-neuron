@@ -3,6 +3,31 @@
 One section per release (a tag `v0.N.P` on `main`, [decision 0029](docs/decisions/0029-release-identity.md)).
 What each release speaks is in [docs/VERSIONS.md](docs/VERSIONS.md).
 
+## v0.19.0 (2026-12-19)
+
+Format minor 0.15, unchanged: no network file needs a new version. Trace format 1 (one additive header member,
+`carried`); level 1 protocol 1; peer wire 2. 480 fixtures (18 new, 17 of them under `spec/fixtures/journal/`).
+
+**The journal** ([decision 0035](docs/decisions/0035-the-journal-for-the-brain.md), decided): a network's
+`ground`, its salience trail, can now outlast the run. This is the memory of the brain, many owned vaults
+wired as one network (neuron.kevinferron.com/brain).
+
+- **A place is a string** (SPEC 4.5): a deposit may name a place that is no neuron, such as a note's path.
+  The engine already did this; one fixture pins it.
+- **A carried ground** (SPEC 4.5.1): a run may start from the ground of an earlier one. A carried entry keeps
+  ageing by the wall clock across the gap between runs, so a trail left a week ago has faded a week's worth.
+  A ground carried from another network `name` or another `evaporate` rate is refused before any process
+  starts, as are malformed journals. The trace header says how many places were carried (`carried`).
+- **The journal file** (SPEC 4.5.2): `--journal <file>` on `run` and on `peer --network`. Each deposit is
+  appended as one line as it happens; a held journal refuses a second engine; a load compacts the file to one
+  line per place; a torn last line from a killed run is ignored. A network needs a `name` to keep a journal.
+  MCP's `run_network` takes no journal path.
+- **A hosted file may declare a `ground`** (answers decision 0020's question 4): a vault run as a peer keeps
+  its own salience and its own journal. A file composed inside another network still may not (4.5), so a
+  hosted vault's driver keeps a copy that declares none. A hosted file's `exit` deposits like any other reply.
+- CONFORMANCE: two fixture fields, `journal` (a carried ground) and `expectJournal` (the lines a run appends).
+- Eleven new mutants (36 in all), each caught.
+
 ## v0.18.3 (2026-12-18)
 
 Format minor 0.15, unchanged; level 1 protocol 1; peer wire 2. 462 fixtures (2 new). Two things that ran before
