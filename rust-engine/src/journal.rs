@@ -40,6 +40,7 @@ pub fn carry(lines: &[Value], name: &str, evaporate: f64, start: i64) -> Result<
                 if line.get("v").and_then(Value::as_i64) != Some(VERSION) {
                     return Err(bad(i, "a version this engine does not know"));
                 }
+                line.get("id").and_then(Value::as_str).ok_or_else(|| bad(i, "a house without a string id"))?;
                 if line.get("net").and_then(Value::as_str) != Some(name) {
                     return Err(bad(i, "written for another network name"));
                 }

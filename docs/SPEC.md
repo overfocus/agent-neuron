@@ -1019,9 +1019,12 @@ one this section does not apply.
 - **Refusal.** The engine refuses to start (CONFORMANCE 4.3) when it is given a carried ground and the
   network declares no `ground`, or has no `name`; when the first line is not a house (an empty list included),
   or a house comes later; when the house's `v` is not one the engine knows (1), its `net` is not the network's
-  `name`, or its `evaporate` is not the ground's; or when a line is not an object of a kind the engine knows
-  (`house`, `run`, `ground`) or lacks a member its kind needs.
-- **The trace says it.** A run that carried a ground writes the number of carried places in its trace
+  `name`, or its `evaporate` is not the ground's (a house with no numeric `evaporate` agrees with no ground,
+  not even one whose `evaporate` is 0); or when a line is not an object of a kind the engine knows (`house`,
+  `run`, `ground`) or a member its kind needs is missing or not of that type: the house needs `v` (an
+  integer), `id` (a string), `net` (a string) and `evaporate` (a number); `run` needs `start` (an integer);
+  `ground` needs `place` (a string), `v` (a number) and `at` (an integer).
+- **The trace says it.** A run that carried at least one place writes their number in its trace
   header (`carried`, TRACE.md), so a draw that read a carried place can be explained from the trace alone.
 
 ### 4.5.2 The journal (normative for an engine that offers one)
@@ -1867,8 +1870,9 @@ expressed, is in [decisions/0002](decisions/0002-alert-storm-mapping.md).
 - Strength: a state file keyed by instance path, adjusted by the caller. Until
   then every sender counts 1. (The in-run half is built: `ground`, decision
   0012 — deposits per place, evaporation, one-link routing for replies that
-  name no `to`. Still out: carry-over between runs, per-link strength, and the
-  caller-side file; they wait on durable run state, issue #30 item 1.)
+  name no `to`; the carry-over of the ground between runs is built too, 4.5.1 and 4.5.2,
+  decision 0035. Still out: per-link strength, the caller-side file, and carrying holds and grants
+  between runs, which wait on durable run state, issue #30 item 1.)
 - Passive and active channels (open; no field reserved); link attributes.
 - `http` authentication and headers; a `human` wait that survives a restart, several people and who may answer
   ([decision 0008](decisions/0008-human-neurons-on-a-page.md)); Wasm neurons;

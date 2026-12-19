@@ -11,7 +11,7 @@ the customer's rules needs, as the substrate's control plane, persistence that
 survives the process that produced it. Companion note: [MULTIPLAYER.md](MULTIPLAYER.md),
 whose build order this one makes concrete for #30 item 1.
 
-**Note, 2026-12-18:** [decision 0035](decisions/0035-the-journal-for-the-brain.md) (proposed) revisits the journal for the
+**Note, 2026-12-18:** [decision 0035](decisions/0035-the-journal-for-the-brain.md) (decided) revisits the journal for the
 brain: the identity below rests on a peer agreement that was never built, and the carried trail should age by the
 wall clock between runs.
 

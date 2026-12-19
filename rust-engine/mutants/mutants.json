@@ -242,7 +242,10 @@
   {
     "name": "an http call timed out without its cancel note (SPEC 6.3)",
     "file": "src/engine.rs",
-    "test": ["http", "http_timeout_is_an_error"],
+    "test": [
+      "http",
+      "http_timeout_is_an_error"
+    ],
     "edits": [
       [
         "            WKind::Http => {\n                self.emit(0, self.node_note(node, \"cancel\"));\n                self.cancel_http(work);",
@@ -277,6 +280,16 @@
       [
         "Some(Value::Int(n)) if *n as f64 == evaporate => {}",
         "_ => {}"
+      ]
+    ]
+  },
+  {
+    "name": "a carried place's first ground line wins, not the last (SPEC 4.5.1)",
+    "file": "src/journal.rs",
+    "edits": [
+      [
+        "places.insert(place.to_string(), (v, at.saturating_sub(start).min(0)));",
+        "places.entry(place.to_string()).or_insert((v, at.saturating_sub(start).min(0)));"
       ]
     ]
   }

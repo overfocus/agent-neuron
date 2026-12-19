@@ -1453,13 +1453,6 @@ impl Engine {
     // The forest of instances
     // -----------------------------------------------------------------------
 
-    /// Load the outer network and every composed file it names. On the virtual
-    /// host (conformance) an `http` neuron refuses the run as before: the
-    /// fixtures have no page for the network. On the real host the run
-    /// performs http calls (M2), and only a `https://` one is refused, for a
-    /// std-only engine has no TLS. A `human` neuron runs for real: the desk
-    /// of decision 0008 is opened here, one page for the run, on 127.0.0.1
-    /// only, and the run's stderr carries its address.
     /// Give the run a carried ground, as the lines of a journal and the wall
     /// instant (ms since the epoch) the run starts at (4.5.1). Before `plant`,
     /// which refuses what the lines do not agree with.
@@ -1492,6 +1485,13 @@ impl Engine {
         self.carried
     }
 
+    /// Load the outer network and every composed file it names. On the virtual
+    /// host (conformance) an `http` neuron refuses the run as before: the
+    /// fixtures have no page for the network. On the real host the run
+    /// performs http calls (M2), and only a `https://` one is refused, for a
+    /// std-only engine has no TLS. A `human` neuron runs for real: the desk
+    /// of decision 0008 is opened here, one page for the run, on 127.0.0.1
+    /// only, and the run's stderr carries its address.
     pub fn plant(&mut self, outer: &Network, files: &NetFiles, base: Option<&PathBuf>) -> Result<(), String> {
         // The normalized lexical declaring directory governs default cwd too.
         // An absent or empty base means the current directory, as before.

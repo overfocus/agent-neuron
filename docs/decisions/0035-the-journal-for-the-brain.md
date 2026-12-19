@@ -1,10 +1,12 @@
 # Decision record 0035: the journal, for the brain (2026-12-18)
 
 **Status: decided (Kevin, 2026-12-18).** Questions 1 to 4 were answered as recommended, and 5 to 8
-on the go "go with the recommendations"; the answers are at the end. Nothing here is built yet: the
-build follows section 7, J0 first. This record revisits
+on the go "go with the recommendations"; the answers are at the end. Built so far: J0 and J1
+(`feat/journal-j0-j1`, 2026-12-18); SPEC 4.5.1 took the line reading, the extra refusals (the members each
+line kind needs), the definition of a run's start instant and the trace sentence from the draft in section 5,
+and its `carried` is written when a run carried at least one place. The rest follows section 7. This record revisits
 [decision 0015](0015-durable-run-state.md) (the journal, decided 2026-11-10, built on `feat/durable-state` and
-never merged) for one user: the brain. It changes no engine code and no fixture.
+never merged) for one user: the brain. The record itself changes no engine code and no fixture.
 
 ## The brain, and what it asks of a run that ends
 

@@ -1,0 +1,9 @@
+{
+  "fixture": 0,
+  "description": "A carried ground with no lines at all, so no house line, is refused (SPEC 4.5.1).",
+  "refuses": true,
+  "inputs": [{"at": 0, "source": "s", "payload": 1}],
+  "journal": [],
+  "expect": [
+  ]
+}
