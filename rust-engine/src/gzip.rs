@@ -27,6 +27,12 @@ const DIST_EXTRA: [u8; 30] = [
     0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13,
 ];
 
+/// The most a reader inflates, for a file it did not write: a few kilobytes of
+/// gzip can hold gigabytes (a bomb), and `read_trace` takes any path a client
+/// names. A trace of a day's battle is well under this; a file past it is
+/// refused with the limit named, never decoded to the end.
+pub const MAX_INFLATED: usize = 1 << 30;
+
 pub const MAGIC: [u8; 2] = [0x1f, 0x8b];
 
 pub fn is_gzip(bytes: &[u8]) -> bool {
@@ -286,11 +292,20 @@ impl Huff {
     }
 }
 
-fn block(b: &mut Bits, out: &mut Vec<u8>, lit: &Huff, dist: &Huff) -> Result<(), String> {
+fn over(max: usize) -> String {
+    format!("the gzip data inflates to more than {max} bytes")
+}
+
+fn block(b: &mut Bits, out: &mut Vec<u8>, lit: &Huff, dist: &Huff, max: usize) -> Result<(), String> {
     loop {
         let s = lit.decode(b)?;
         match s {
-            0..=255 => out.push(s as u8),
+            0..=255 => {
+                if out.len() >= max {
+                    return Err(over(max));
+                }
+                out.push(s as u8)
+            }
             256 => return Ok(()),
             _ => {
                 let l = s - 257;
@@ -306,6 +321,9 @@ fn block(b: &mut Bits, out: &mut Vec<u8>, lit: &Huff, dist: &Huff) -> Result<(),
                 if back > out.len() {
                     return Err("a distance too far back in the gzip data".into());
                 }
+                if out.len() + len > max {
+                    return Err(over(max));
+                }
                 for _ in 0..len {
                     out.push(out[out.len() - back]);
                 }
@@ -316,7 +334,7 @@ fn block(b: &mut Bits, out: &mut Vec<u8>, lit: &Huff, dist: &Huff) -> Result<(),
 
 /// The deflate stream in `data`, into `out`. On an error `out` holds what was
 /// decoded before it: a cut stream gives everything up to the cut.
-fn inflate(data: &[u8], out: &mut Vec<u8>) -> Result<usize, String> {
+fn inflate(data: &[u8], out: &mut Vec<u8>, max: usize) -> Result<usize, String> {
     let mut b = Bits { data, at: 0, acc: 0, n: 0 };
     loop {
         let last = b.need(1)?;
@@ -331,6 +349,9 @@ fn inflate(data: &[u8], out: &mut Vec<u8>) -> Result<usize, String> {
                 }
                 b.at += 4;
                 let body = data.get(b.at..b.at + len).ok_or("the gzip data ends early")?;
+                if out.len() + len > max {
+                    return Err(over(max));
+                }
                 out.extend_from_slice(body);
                 b.at += len;
             }
@@ -338,7 +359,7 @@ fn inflate(data: &[u8], out: &mut Vec<u8>) -> Result<usize, String> {
                 let mut l = [8u8; 288];
                 l[144..256].fill(9);
                 l[256..280].fill(7);
-                block(&mut b, out, &Huff::new(&l), &Huff::new(&[5u8; 30]))?;
+                block(&mut b, out, &Huff::new(&l), &Huff::new(&[5u8; 30]), max)?;
             }
             2 => {
                 let (nlen, ndist, ncode) = (b.need(5)? as usize + 257, b.need(5)? as usize + 1, b.need(4)? as usize + 4);
@@ -367,7 +388,7 @@ fn inflate(data: &[u8], out: &mut Vec<u8>) -> Result<usize, String> {
                     lengths[i..i + rep].fill(v);
                     i += rep;
                 }
-                block(&mut b, out, &Huff::new(&lengths[..nlen]), &Huff::new(&lengths[nlen..]))?;
+                block(&mut b, out, &Huff::new(&lengths[..nlen]), &Huff::new(&lengths[nlen..]), max)?;
             }
             _ => return Err("a bad block in the gzip data".into()),
         }
@@ -377,64 +398,69 @@ fn inflate(data: &[u8], out: &mut Vec<u8>) -> Result<usize, String> {
     }
 }
 
-/// What a gzip file holds, decoded as far as it goes, and the error that
-/// stopped it (none for a whole, checked file). Only the file's first member.
-pub fn gunzip_partial(data: &[u8]) -> (Vec<u8>, Option<String>) {
-    let mut out = Vec::new();
-    let head = || -> Result<usize, String> {
-        if data.len() < 10 || !is_gzip(data) || data[2] != 8 {
-            return Err("not gzip data".into());
+/// One gzip member at the start of `data`, appended to `out`: the bytes it took.
+fn member(data: &[u8], out: &mut Vec<u8>, max: usize) -> Result<usize, String> {
+    if data.len() < 10 || !is_gzip(data) || data[2] != 8 {
+        return Err("not gzip data".into());
+    }
+    let flags = data[3];
+    let mut at = 10;
+    let skip = |at: usize, n: usize| {
+        if at + n <= data.len() {
+            Ok(at + n)
+        } else {
+            Err("the gzip header ends early".to_string())
         }
-        let flags = data[3];
-        let mut at = 10;
-        let skip = |at: usize, n: usize| {
-            if at + n <= data.len() {
-                Ok(at + n)
-            } else {
-                Err("the gzip header ends early".to_string())
-            }
-        };
-        if flags & 4 != 0 {
-            let n = u16::from_le_bytes([*data.get(at).unwrap_or(&0), *data.get(at + 1).unwrap_or(&0)]) as usize;
-            at = skip(at, 2 + n)?;
+    };
+    if flags & 4 != 0 {
+        let n = u16::from_le_bytes([*data.get(at).unwrap_or(&0), *data.get(at + 1).unwrap_or(&0)]) as usize;
+        at = skip(at, 2 + n)?;
+    }
+    for flag in [8, 16] {
+        if flags & flag != 0 {
+            at += data
+                .get(at..)
+                .and_then(|r| r.iter().position(|b| *b == 0))
+                .ok_or("the gzip header ends early")?
+                + 1;
         }
-        for flag in [8, 16] {
-            if flags & flag != 0 {
-                at += data
-                    .get(at..)
-                    .and_then(|r| r.iter().position(|b| *b == 0))
-                    .ok_or("the gzip header ends early")?
-                    + 1;
-            }
-        }
-        if flags & 2 != 0 {
-            at = skip(at, 2)?;
-        }
-        Ok(at)
-    };
-    let at = match head() {
-        Ok(at) => at,
-        Err(e) => return (out, Some(e)),
-    };
-    let end = match inflate(&data[at..], &mut out) {
-        Ok(n) => at + n,
-        Err(e) => return (out, Some(e)),
-    };
-    let Some(trailer) = data.get(end..end + 8) else {
-        return (out, Some("the gzip data ends early".into()));
-    };
+    }
+    if flags & 2 != 0 {
+        at = skip(at, 2)?;
+    }
+    let from = out.len();
+    let end = at + inflate(&data[at.min(data.len())..], out, max)?;
+    let trailer = data.get(end..end + 8).ok_or("the gzip data ends early")?;
     let table = crc_table();
-    let crc = !out
+    let crc = !out[from..]
         .iter()
         .fold(0xffff_ffffu32, |c, b| table[((c ^ *b as u32) & 0xff) as usize] ^ (c >> 8));
-    let ok = trailer[..4] == crc.to_le_bytes() && trailer[4..] == (out.len() as u32).to_le_bytes();
-    (out, (!ok).then(|| "the gzip checksum does not match".to_string()))
+    if trailer[..4] != crc.to_le_bytes() || trailer[4..] != ((out.len() - from) as u32).to_le_bytes() {
+        return Err("the gzip checksum does not match".into());
+    }
+    Ok(end + 8)
+}
+
+/// What a gzip file holds, decoded as far as it goes, and the error that
+/// stopped it (none for a whole, checked file). Every member, as `gzip -d`
+/// reads them; never more than `max` bytes.
+pub fn gunzip_partial(data: &[u8], max: usize) -> (Vec<u8>, Option<String>) {
+    let mut out = Vec::new();
+    let mut at = 0;
+    while at < data.len() {
+        match member(&data[at..], &mut out, max) {
+            Ok(n) => at += n,
+            Err(e) => return (out, Some(e)),
+        }
+    }
+    (out, None)
 }
 
 /// What a gzip file holds, or why it cannot be read whole.
-pub fn gunzip(data: &[u8]) -> Result<Vec<u8>, String> {
-    match gunzip_partial(data) {
-        (out, None) => Ok(out),
+pub fn gunzip(data: &[u8], max: usize) -> Result<Vec<u8>, String> {
+    match gunzip_partial(data, max) {
+        (out, None) if !data.is_empty() => Ok(out),
+        (_, None) => Err("not gzip data".into()),
         (_, Some(e)) => Err(e),
     }
 }
@@ -454,8 +480,8 @@ mod tests {
         let data = sample();
         let z = gzip(&data);
         assert!(z.len() * 4 < data.len(), "{} of {}", z.len(), data.len());
-        assert_eq!(gunzip(&z).expect("reads"), data);
-        assert_eq!(gunzip(&gzip(b"")).expect("reads"), b"");
+        assert_eq!(gunzip(&z, MAX_INFLATED).expect("reads"), data);
+        assert_eq!(gunzip(&gzip(b""), MAX_INFLATED).expect("reads"), b"");
     }
 
     #[test]
@@ -465,11 +491,29 @@ mod tests {
         for i in 0..50 {
             file.extend(gz.write(format!("line {i}\n").as_bytes(), true));
         }
-        let (got, why) = gunzip_partial(&file);
+        let (got, why) = gunzip_partial(&file, MAX_INFLATED);
         assert_eq!(got.iter().filter(|b| **b == b'\n').count(), 50);
         assert!(why.is_some(), "no trailer yet");
         // Cut mid-block: every whole line before it.
-        let (got, _) = gunzip_partial(&file[..file.len() - 9]);
+        let (got, _) = gunzip_partial(&file[..file.len() - 9], MAX_INFLATED);
         assert!(got.ends_with(b"line 48\n"), "{:?}", String::from_utf8_lossy(&got));
+    }
+
+    #[test]
+    fn it_reads_every_member() {
+        let mut two = gzip(b"one\n");
+        two.extend(gzip(b"two\n"));
+        assert_eq!(gunzip(&two, MAX_INFLATED).expect("reads"), b"one\ntwo\n");
+    }
+
+    #[test]
+    fn it_refuses_a_bomb() {
+        let bomb = gzip(&vec![b'a'; 5_000_000]);
+        assert!(bomb.len() < 100_000, "{}", bomb.len());
+        let why = gunzip(&bomb, 1_000_000).expect_err("over the limit");
+        assert!(why.contains("1000000"), "{why}");
+        assert_eq!(gunzip(&bomb, 5_000_000).expect("at the limit").len(), 5_000_000);
+        let (part, why) = gunzip_partial(&bomb, 1_000_000);
+        assert!(part.len() <= 1_000_000 && why.is_some());
     }
 }

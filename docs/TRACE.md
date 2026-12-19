@@ -15,9 +15,12 @@ recorded again. Format name `agent-neuron-trace`, version `1`.
 A trace file or a live stream (`run --trace`, `run --stream`, `peer --stream`) whose path ends in `.gz` is
 written gzip-compressed (RFC 1952); the content is the same, byte for byte, as the plain file. Any other name is
 written plain. A reader recognises a gzip file by its first two bytes (`1f 8b`), not by its name. A compressed
-stream is flushed after every event, so a reader that stops anywhere sees every event written before: a stream
-cut mid-run (a killed engine) is a truncated gzip member, and `gzip -dc` writes what it can and then reports the
-missing end. The engine's own compressor is small and fast and does not match `gzip -9`: measured on a
+stream is flushed after every event, so a reader that stops anywhere sees every event written before. A stream
+that is cut (an engine killed mid-run, or a `peer --stream` file, which never gets its trailer because a peer
+has no orderly end) is a truncated gzip member. Some `gzip` builds (Apple's, for one) lose the last buffer of
+a truncated file and print little or nothing, so read one with `readStream` in `examples/trace/read.mjs`, which
+returns every whole line before the cut. `--tally` is always written plain. A reader refuses a file that
+inflates past 1 GiB (`MAX_INFLATED`, a bomb guard) and reads every member of a concatenated file. The engine's own compressor is small and fast and does not match `gzip -9`: measured on a
 200-a-side battle stream, 1,454,612 bytes raw, 301,000 compressed (`gzip` itself: 222,946). Every reader in
 this repository takes either; for a script, `examples/trace/read.mjs` (`readTrace`, `readStream`) opens either and hands the
 object to `replay.mjs`, which stays import-free.

@@ -1,7 +1,7 @@
 // A trace or stream file whose name ends in `.gz` is gzip (TRACE.md, decision
 // 0030 step 2): the same content, compressed; a stream cut mid-run reads up to
 // the last event written.
-use rust_engine::gzip::{gunzip, gunzip_partial};
+use rust_engine::gzip::{gunzip, gunzip_partial, MAX_INFLATED};
 use rust_engine::json::{parse, write, Value};
 use std::path::PathBuf;
 use std::process::Command;
@@ -37,8 +37,9 @@ fn run(dir: &PathBuf, trace: &str, stream: &str) {
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
 }
 
-/// The events of a trace's text, or of a stream's lines, without their times.
-fn events(text: &str, stream: bool) -> Vec<String> {
+/// The event types of a trace's text, or of a stream's lines, sorted: concurrent calls answer in either order
+/// between runs, so ids and order differ, and the types are what two runs share.
+fn types(text: &str, stream: bool) -> Vec<String> {
     let list: Vec<Value> = if stream {
         text.lines().map(|l| parse(l).expect("a line is JSON")).collect()
     } else {
@@ -47,26 +48,9 @@ fn events(text: &str, stream: bool) -> Vec<String> {
             _ => panic!("no events"),
         }
     };
-    list.into_iter()
-        .map(|mut e| {
-            if let Value::Obj(fields) = &mut e {
-                fields.retain(|(k, _)| k != "t");
-            }
-            write(&e)
-        })
-        .collect::<Vec<_>>()
-        .tap_sort()
-}
-
-/// The answers of concurrent calls come in either order between runs, so the lists are sorted before they are compared.
-trait Sorted {
-    fn tap_sort(self) -> Self;
-}
-impl Sorted for Vec<String> {
-    fn tap_sort(mut self) -> Self {
-        self.sort();
-        self
-    }
+    let mut kinds: Vec<String> = list.iter().map(|e| write(e.get("type").expect("a type"))).collect();
+    kinds.sort();
+    kinds
 }
 
 #[test]
@@ -81,13 +65,10 @@ fn gz_files_hold_what_the_plain_ones_hold() {
     for name in ["x.json", "y.jsonl"] {
         assert!(!read(name).starts_with(&[0x1f, 0x8b]), "{name} is gzip");
     }
-    let text = |name: &str| String::from_utf8(gunzip(&read(name)).expect("gunzips")).expect("UTF-8");
+    let text = |name: &str| String::from_utf8(gunzip(&read(name), MAX_INFLATED).expect("gunzips")).expect("UTF-8");
     let plain = |name: &str| String::from_utf8(read(name)).expect("UTF-8");
-    // Ids differ with the order, so only the multiset of kinds and payload sizes is compared.
-    let shape = |list: Vec<String>| list.iter().map(|e| e.len()).sum::<usize>();
-    assert_eq!(events(&text("x.json.gz"), false).len(), events(&plain("x.json"), false).len());
-    assert_eq!(shape(events(&text("x.json.gz"), false)), shape(events(&plain("x.json"), false)));
-    assert_eq!(shape(events(&text("y.jsonl.gz"), true)), shape(events(&plain("y.jsonl"), true)));
+    assert_eq!(types(&text("x.json.gz"), false), types(&plain("x.json"), false));
+    assert_eq!(types(&text("y.jsonl.gz"), true), types(&plain("y.jsonl"), true));
     assert!(read("y.jsonl.gz").len() < read("y.jsonl").len() / 2);
     // The system's own gzip reads it too.
     if let Ok(out) = Command::new("gzip").args(["-dc"]).arg(dir.join("y.jsonl.gz")).output() {
@@ -102,11 +83,11 @@ fn a_cut_gz_stream_reads_up_to_the_cut() {
     let dir = temp("cut");
     run(&dir, "x.json", "y.jsonl.gz");
     let all = std::fs::read(dir.join("y.jsonl.gz")).expect("file");
-    let whole = String::from_utf8(gunzip(&all).expect("gunzips")).expect("UTF-8");
+    let whole = String::from_utf8(gunzip(&all, MAX_INFLATED).expect("gunzips")).expect("UTF-8");
     let n = whole.lines().count();
     assert!(n >= 6, "{n} events");
     // Without its last block and trailer, as after a kill between events.
-    let (got, why) = gunzip_partial(&all[..all.len() - 20]);
+    let (got, why) = gunzip_partial(&all[..all.len() - 20], MAX_INFLATED);
     let got = String::from_utf8(got).expect("UTF-8");
     assert!(why.is_some(), "a cut file says so");
     // What a reader sees: every whole line, then perhaps the start of one more.

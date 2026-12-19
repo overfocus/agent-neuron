@@ -2,7 +2,7 @@
 
 **Status: decided (Kevin, 2026-12-16: "yes" to accepting it and starting step 1). Step 1 built; step 3
 built (`share`, 2026-12-16, with 0031 step 5's first half, Kevin having authorized the build); step 4
-built (2026-12-17, Kevin having authorized the build); step 2 deferred (Kevin, 2026-12-19: the record is compressed instead, `.gz`; measured about 5x to 6.5x on a 200-a-side battle against an estimated 14 to 50% for step 2, which would change SPEC 7.2 and about 300 fixtures).** Kevin asked what a network of a thousand drones flying
+built (2026-12-17, Kevin having authorized the build); step 2 deferred (Kevin, 2026-12-19: the record is compressed instead (`.gz`), about 4.8x by the engine's writer (system gzip gets 6.5x) on a 200-a-side battle, against an estimated 14 to 50% for step 2, which would change SPEC 7.2 and about 300 fixtures).** Kevin asked what a network of a thousand drones flying
 programmed formations would need, then for a prototype (agent-neuron-demos `swarm`), then for solutions that
 also serve the mesh sidecar (`agent-neuron-mesh/DESIGN.md`, local), with efficiency, manageability and scale
 all counted.

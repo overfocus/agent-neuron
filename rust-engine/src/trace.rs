@@ -199,7 +199,7 @@ fn encoded(path: &str, text: String) -> Vec<u8> {
 pub fn read_text(path: &str) -> Result<String, String> {
     let bytes = std::fs::read(path).map_err(|e| format!("{}: cannot read ({})", path, e))?;
     let bytes = if crate::gzip::is_gzip(&bytes) {
-        crate::gzip::gunzip(&bytes).map_err(|e| format!("{}: {}", path, e))?
+        crate::gzip::gunzip(&bytes, crate::gzip::MAX_INFLATED).map_err(|e| format!("{}: {}", path, e))?
     } else {
         bytes
     };
@@ -595,7 +595,9 @@ impl Stream {
         {
             // A `.gz` stream ends with its last block and the checksum.
             let mut out = self.out();
-            if let Some(mut gz) = out.gz.take() {
+            // Only while there is a reader: a stream cut off or closed has no
+            // file, and bytes queued for it would wait out the grace.
+            if let Some(mut gz) = out.gz.take().filter(|_| out.file.is_some()) {
                 out.pending.extend(gz.finish());
             }
         }
@@ -689,5 +691,45 @@ mod tests {
             .recv_timeout(Duration::from_secs(2))
             .expect("a reader that keeps up is not cut off");
         assert!(got == want.as_bytes(), "the lines differ");
+    }
+
+    /// A `.gz` stream whose reader closed early ends as fast as a plain one, with nothing said:
+    /// there is no trailer to queue for a pipe nobody reads.
+    #[test]
+    fn a_gz_stream_whose_reader_left_ends_at_once() {
+        for name in ["plain.fifo", "gz.fifo.gz"] {
+            let path = std::env::temp_dir().join(format!("neuron-stream-left-{}-{}", std::process::id(), name));
+            let _ = std::fs::remove_file(&path);
+            assert!(std::process::Command::new("mkfifo")
+                .arg(&path)
+                .status()
+                .expect("mkfifo runs")
+                .success());
+            let mut reader = std::fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(&path)
+                .expect("the reader opens");
+            let stream = Stream::open(&path.to_string_lossy()).expect("the pipe has a reader");
+            let event = Obj::new().str("pad", "x".repeat(200)).build();
+            for _ in 0..20 {
+                stream.emit(&event);
+            }
+            let mut got = [0u8; 50];
+            reader.read_exact(&mut got).expect("some bytes");
+            drop(reader);
+            for _ in 0..20 {
+                stream.emit(&event);
+            }
+            let began = Instant::now();
+            let unsaid = stream.finish();
+            let _ = std::fs::remove_file(&path);
+            assert!(
+                began.elapsed() < Duration::from_millis(500),
+                "{name}: finish took {:?}",
+                began.elapsed()
+            );
+            assert_eq!(unsaid, None, "{name}");
+        }
     }
 }
