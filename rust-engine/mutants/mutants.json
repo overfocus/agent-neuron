@@ -394,5 +394,16 @@
         "(Some(_), Some(_), true) if l.from == l.to && false => push("
       ]
     ]
+  },
+  {
+    "name": "a placed network node's file is read anyway (decision 0038)",
+    "file": "src/runner.rs",
+    "test": ["peers", "a_placed_network_node_needs_no_file_beside_the_driver"],
+    "edits": [
+      [
+        ".filter(|(id, _)| !placed(id))",
+        ".filter(|_| true)"
+      ]
+    ]
   }
 ]

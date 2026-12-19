@@ -403,9 +403,10 @@ fn check_warns_about_costs_that_can_never_run() {
 }
 
 /// An `http` neuron is a warning for check and a refusal for run; a missing
-/// composed file is an error at the key that names it.
+/// composed file is, with no peers file to say where it runs, a warning at
+/// the key that names it (decision 0038).
 #[test]
-fn check_warns_http_and_errors_a_missing_composed_file() {
+fn check_warns_http_and_warns_a_missing_composed_file() {
     let dir = tempfile();
     let file = dir.path().join("net.json");
     std::fs::write(
@@ -428,17 +429,74 @@ fn check_warns_http_and_errors_a_missing_composed_file() {
     .unwrap();
     let diags = check::tree(file.to_string_lossy().as_ref());
     let errs = err_lines(&diags);
-    assert!(
-        errs.len() == 1 && errs[0].contains("the network file 'not-here.network.json' is missing"),
-        "{}",
-        errs.join("\n")
-    );
+    assert!(errs.is_empty(), "{}", errs.join("\n"));
     let warns = warn_lines(&diags);
     assert!(
-        warns.len() == 1 && warns[0].contains("an http neuron") && warns[0].contains("check cannot reach it"),
+        warns.len() == 2
+            && warns[0].contains("an http neuron")
+            && warns[0].contains("check cannot reach it")
+            && warns[1].contains("'box' names not-here.network.json, which is not here")
+            && warns[1].contains("placed on a peer"),
         "{}",
         warns.join("\n")
     );
+}
+
+/// `check --peers` (decision 0038): a network node the peers file places is
+/// skipped (its file is the peer's), one it does not place is still missing,
+/// now an error as in a run, and a file that is there is not read for a
+/// placed node (a broken copy beside it is not reported).
+#[test]
+fn check_with_peers_skips_a_placed_network_node() {
+    let dir = tempfile();
+    let net = |name: &str, body: &str| {
+        std::fs::write(dir.path().join(name), body).unwrap();
+        dir.path().join(name).to_string_lossy().to_string()
+    };
+    let outer = net(
+        "arena.network.json",
+        r#"{"version": 0, "name": "arena", "neurons": [
+  {"id": "src", "source": true},
+  {"id": "red", "network": "red.network.json"},
+  {"id": "blue", "network": "blue.network.json"}
+], "links": [{"from": "src", "to": "red"}, {"from": "src", "to": "blue"}]}"#,
+    );
+    net("blue.network.json", r#"{"version": 0, "name": "blue", "neurons": []}"#);
+    let peers = net(
+        "peers.json",
+        r#"{"version": 0, "self": "a", "peers": [{"name": "r", "address": "127.0.0.1:1", "token": "0123456789abcdef0123456789abcdef"}], "placement": {"red": "r", "blue": "r"}}"#,
+    );
+    let one_missing = net(
+        "peers2.json",
+        r#"{"version": 0, "self": "a", "peers": [{"name": "r", "address": "127.0.0.1:1", "token": "0123456789abcdef0123456789abcdef"}], "placement": {"red": "r"}}"#,
+    );
+    let engine = env!("CARGO_BIN_EXE_neuron-engine");
+    let check = |args: &[&str]| {
+        let out = Command::new(engine).arg("check").args(args).output().unwrap();
+        (out.status.code(), String::from_utf8_lossy(&out.stdout).to_string())
+    };
+    // No peers file: both files are absent or broken, red is a warning.
+    let (code, out) = check(&[&outer]);
+    assert_eq!(code, Some(1), "blue's file is read and is broken: {out}");
+    assert!(out.contains("'red' names red.network.json, which is not here"), "{out}");
+    // Both placed: nothing is read, nothing is said.
+    let (code, out) = check(&[&outer, "--peers", &peers]);
+    assert_eq!(code, Some(0), "{out}");
+    assert!(out.contains("0 errors, 0 warnings"), "{out}");
+    // Only red placed: blue is read (and is broken).
+    let (code, out) = check(&[&outer, "--peers", &one_missing]);
+    assert_eq!(code, Some(1), "{out}");
+    assert!(!out.contains("red.network.json"), "{out}");
+    // An unplaced one that is not there is an error once the placement is known.
+    std::fs::remove_file(dir.path().join("blue.network.json")).unwrap();
+    let (code, out) = check(&[&outer, "--peers", &one_missing]);
+    assert_eq!(code, Some(1), "{out}");
+    assert!(out.contains("the network file 'blue.network.json' is missing"), "{out}");
+    // A peers file that does not load, or a bare flag, is a usage error.
+    let (code, _) = check(&[&outer, "--peers", "/no/such/peers.json"]);
+    assert_eq!(code, Some(2));
+    let (code, _) = check(&[&outer, "--peers"]);
+    assert_eq!(code, Some(2));
 }
 
 /// The composed file rules (2.6): a source inside, an exit with outgoing

@@ -118,7 +118,7 @@ of my own, written into a scratch directory outside the repository.
   signal (Ctrl-C) ends the run without it. A call that ends with no event of its own (an input a threshold
   or gather call held) is let go of when its trace finishes, or after a minute. A live run still needs
   its `--stream` open: the tallies alone keep none of its events.
-- `neuron-engine check <file>` (SPEC 2.7): the closed schema's errors
+- `neuron-engine check <file> [--peers <json>]` (SPEC 2.7; `--peers` skips a `network` node the placement puts on a peer, and without it a composed file that is not there is a warning, decision 0038): the closed schema's errors
   (duplicate ids, a link naming an unknown id with the nearest-id suggestion,
   a duplicated link, a link into a source, the composed-file rules —
   missing/invalid file, entry/exit pairing and existence, a source inside, an

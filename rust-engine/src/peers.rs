@@ -295,7 +295,11 @@ impl Graph {
                 .map_err(|e| format!("{}: the working directory is unreadable ({})", file, e))?
                 .join(path)
         };
-        let (net, files) = crate::runner::load_network_tree(&abs).map_err(|e| format!("{}: {}", file, e.join("; ")))?;
+        // A peers file that will not load is refused at the plant (below), so
+        // here it only means no placement is known.
+        let placement = peers.and_then(|f| Peers::load(f).ok());
+        let (net, files) = crate::runner::load_network_tree_placed(&abs, placement.as_ref())
+            .map_err(|e| format!("{}: {}", file, e.join("; ")))?;
         // Called, fed, or both (decision 0020, S4c): `entry` and `exit` are
         // what a call needs (2.6), a `source` is what an injection needs.
         let fed = net.nodes.iter().any(|n| matches!(n.kind, Kind::Source));

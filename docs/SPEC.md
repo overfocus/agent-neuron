@@ -118,8 +118,8 @@ Rules you will hit:
   its input went stale, and if the call crashes or times out it records `unknown`, not
   an error: nobody can tell whether it happened. Make such a program idempotent by an id
   in its payload (section 11).
-- **Running a network.** `neuron-engine check <file>` validates a network file
-  (schema and the findings of section 2.7, with line and column). `neuron-engine
+- **Running a network.** `neuron-engine check <file> [--peers <json>]` validates a network file
+  (schema and the findings of section 2.7, with line and column; `--peers` skips the `network` neurons it places, 2.6). `neuron-engine
   run <file> --inputs <jsonl> [--trace <out.json>]` runs it: the inputs file holds one
   JSON object per line, `{"at": ms, "source": id, "payload": ..., "replaces": key, "budget": units}`
   (`replaces` and `budget` optional), and the run prints the answers of the neurons with no
@@ -475,6 +475,9 @@ person or program that holds the file and runs the engine can read it, run it, a
 A boundary that must hold against the holder of the inside (one run by another party, say) is not a
 composed neuron: it is an `http` neuron (3.3) to that party's own engine, which keeps its inside and
 its accounting (10.5) to itself.
+
+A run given a peers file (P2P.md) does not read the file of a `network` neuron the placement puts on a graph peer,
+and does not fold it (2.7): the file is the peer's, and the neuron's declared `may` and `effect` stand for it.
 
 ### 2.7 `check` (normative)
 

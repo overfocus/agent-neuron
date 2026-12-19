@@ -15,16 +15,29 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 pub fn main(args: &[String]) {
+    let usage = || {
+        eprintln!("usage: neuron-engine check <file> [--peers <json>]");
+        std::process::exit(2)
+    };
+    let (peers, args) = match args {
+        [f, flag, p] if flag == "--peers" => (Some(p), std::slice::from_ref(f)),
+        _ => (None, args),
+    };
     if args.len() != 1 || args[0].is_empty() {
-        eprintln!("usage: neuron-engine check <file>");
-        std::process::exit(2);
+        usage();
     }
+    let placement = peers.map(|p| {
+        crate::peers::Peers::load(p).unwrap_or_else(|e| {
+            eprintln!("{e}");
+            std::process::exit(2)
+        })
+    });
     let path = net::normalized_path(Path::new(&args[0]));
     if !path.is_file() {
         eprintln!("{}: cannot read (the file does not exist or is not a file)", args[0]);
         std::process::exit(2);
     }
-    let diags = tree_at(&path, &args[0]);
+    let diags = tree_at(&path, &args[0], placement);
     for d in &diags {
         println!("{}", d.line_of());
     }
@@ -37,15 +50,15 @@ pub fn main(args: &[String]) {
 /// The findings of the whole tree one file starts, errors before the run.
 pub fn tree(path: &str) -> Vec<Diag> {
     let normalized = net::normalized_path(Path::new(path));
-    tree_at(&normalized, path)
+    tree_at(&normalized, path, None)
 }
 
 /// `path` is normalized once and used for every read and walk; `name` retains
 /// the requested spelling for diagnostics where that is useful.
-fn tree_at(path: &Path, name: &str) -> Vec<Diag> {
+fn tree_at(path: &Path, name: &str, peers: Option<crate::peers::Peers>) -> Vec<Diag> {
     let mut out = Vec::new();
-    let mut walk = Walk::default();
-    let deepest = visit(path, name, false, 0, &mut out, &mut walk);
+    let mut walk = Walk { peers, ..Walk::default() };
+    let deepest = visit(path, name, false, 0, "", &mut out, &mut walk);
     // A tree whose files each sit shallow on their first visit can still be
     // too deep along another path: one error, on the outer file.
     if deepest > net::MAX_COMPOSED_DEPTH && !walk.too_deep {
@@ -68,6 +81,8 @@ struct Walk {
     height: HashMap<PathBuf, usize>,
     visiting: HashSet<PathBuf>,
     too_deep: bool,
+    /// The run's placement, when `--peers` was given (decision 0038).
+    peers: Option<crate::peers::Peers>,
 }
 
 /// One file: its errors and warnings, then its composed files. A file already
@@ -76,7 +91,12 @@ struct Walk {
 /// `depth` is this file's on the path walked; a composed file past
 /// `MAX_COMPOSED_DEPTH` is an error at its `network` key, and not walked.
 /// Returns how many levels of composed files lie below this one.
-fn visit(path: &Path, name: &str, composed: bool, depth: usize, out: &mut Vec<Diag>, walk: &mut Walk) -> usize {
+///
+/// `prefix` is the tree path of this file's node (`red/`), the key of the
+/// placement. shortcut: a file reached on a second path is not walked again,
+/// so its nested nodes are placed by the first path, upgrade when a shared
+/// file is placed differently on two paths.
+fn visit(path: &Path, name: &str, composed: bool, depth: usize, prefix: &str, out: &mut Vec<Diag>, walk: &mut Walk) -> usize {
     // A file is walked once: one first reached on a path at the depth limit
     // has its composed files cut off there, and they are not walked again
     // from a shallower path (the tree already has the depth error).
@@ -117,15 +137,30 @@ fn visit(path: &Path, name: &str, composed: bool, depth: usize, out: &mut Vec<Di
         };
         let inner_path = net::composed_path(&dir_of(path), &inner);
         let inner_name = inner_path.to_string_lossy().to_string();
+        let here = format!("{prefix}{}", n.id);
+        // A node the peers file places on a peer: its file is the peer's, and
+        // is neither read nor folded (decision 0038).
+        let placement = walk.peers.as_ref();
+        if placement.is_some_and(|p| p.place(&here, false).is_some()) {
+            continue;
+        }
         if !inner_path.is_file() {
             // 2.7: a `network` file that is missing is an error, at the key
-            // that names it.
+            // that names it; with no peers file to say where the node runs,
+            // a warning that names the one reason it may be absent (0038).
             let span = neuron_spans.get(i).copied().unwrap_or(NONE_SPAN);
             out.push(Diag {
-                error: true,
+                error: placement.is_some(),
                 file: Some(name.to_string()),
                 pos: scan.at(span, "network"),
-                message: format!("the network file '{}' is missing", inner),
+                message: if placement.is_some() {
+                    format!("the network file '{}' is missing", inner)
+                } else {
+                    format!(
+                        "'{}' names {}, which is not here: if '{}' is placed on a peer, its file is the peer's (decision 0038)",
+                        n.id, inner, n.id
+                    )
+                },
             });
             continue;
         }
@@ -182,7 +217,7 @@ fn visit(path: &Path, name: &str, composed: bool, depth: usize, out: &mut Vec<Di
             below = below.max(1);
             continue;
         }
-        let h = visit(&inner_path, &inner_name, true, depth + 1, out, walk);
+        let h = visit(&inner_path, &inner_name, true, depth + 1, &format!("{here}/"), out, walk);
         below = below.max(1 + h);
     }
     walk.visiting.remove(path);

@@ -61,6 +61,19 @@ fn walk(base: &Path, dir: &Path, out: &mut Vec<Discovered>) -> std::io::Result<(
 /// defaults to it, 2.4). Composed paths are relative to the file that declares
 /// the neuron.
 pub fn load_network_tree(path: &Path) -> std::result::Result<(Network, NetFiles), Vec<String>> {
+    load_network_tree_placed(path, None)
+}
+
+/// As `load_network_tree`, with the run's placement (decision 0038): a
+/// `network` node the peers file places on a peer is neither loaded nor
+/// folded, its file is the peer's, and its declared `may` and `effect` stand
+/// for it. `Peers` is the argument (not a set of ids) so "placed" is exactly
+/// what planting asks, `Peers::place` on the node's path in the tree.
+pub fn load_network_tree_placed(
+    path: &Path,
+    peers: Option<&crate::peers::Peers>,
+) -> std::result::Result<(Network, NetFiles), Vec<String>> {
+    let placed = |node_path: &str| peers.is_some_and(|p| p.place(node_path, false).is_some());
     let root_key = net::normalized_path(path);
     let root = net::load(&root_key.to_string_lossy(), false)?;
     let empty = PathBuf::from(".");
@@ -70,11 +83,14 @@ pub fn load_network_tree(path: &Path) -> std::result::Result<(Network, NetFiles)
     // cycle; a cycle through a file already loaded on another path is found
     // after the load (`deepest_composed`). This stays iterative: a bad tree
     // never reaches recursive planting.
-    let mut queue: Vec<(PathBuf, String, Vec<PathBuf>)> = composed_of(&root)
+    // Each entry carries the tree path of the node that names it, which is
+    // what the placement is keyed by.
+    let mut queue: Vec<(PathBuf, String, Vec<PathBuf>, String)> = composed_of(&root)
         .into_iter()
-        .map(|p| (base.clone(), p, vec![root_key.clone()]))
+        .filter(|(id, _)| !placed(id))
+        .map(|(id, p)| (base.clone(), p, vec![root_key.clone()], format!("{id}/")))
         .collect();
-    while let Some((cur_base, declared, ancestors)) = queue.first().cloned() {
+    while let Some((cur_base, declared, ancestors, prefix)) = queue.first().cloned() {
         queue.remove(0);
         let key = net::composed_path(&cur_base, &declared);
         if ancestors.contains(&key) {
@@ -86,7 +102,16 @@ pub fn load_network_tree(path: &Path) -> std::result::Result<(Network, NetFiles)
                 declared
             )]);
         }
-        if files.contains_key(&key) {
+        if let Some(seen) = files.get(&key) {
+            // A shared file is loaded once, but what it names may be placed
+            // on this path and not on the first: name its files again.
+            if peers.is_some() {
+                let mut nested = ancestors;
+                nested.push(key.clone());
+                for (id, name) in composed_of(&seen.net).into_iter().filter(|(id, _)| !placed(&format!("{prefix}{id}"))) {
+                    queue.push((seen.dir.clone(), name, nested.clone(), format!("{prefix}{id}/")));
+                }
+            }
             continue;
         }
         // The ancestors hold the outer file, so their count is this file's
@@ -100,8 +125,8 @@ pub fn load_network_tree(path: &Path) -> std::result::Result<(Network, NetFiles)
         let the_dir = file_path.parent().map(Path::to_path_buf).unwrap_or_else(|| empty.clone());
         let mut nested = ancestors;
         nested.push(key.clone());
-        for name in composed_of(&the_net) {
-            queue.push((the_dir.clone(), name, nested.clone()));
+        for (id, name) in composed_of(&the_net).into_iter().filter(|(id, _)| !placed(&format!("{prefix}{id}"))) {
+            queue.push((the_dir.clone(), name, nested.clone(), format!("{prefix}{id}/")));
         }
         files.insert(
             key,
@@ -118,19 +143,24 @@ pub fn load_network_tree(path: &Path) -> std::result::Result<(Network, NetFiles)
         return Err(vec![format!("{}: {}", root_key.to_string_lossy(), net::too_deep_message())]);
     }
     // The folds (SPEC 2.7): resolve each declaration from its own lexical
-    // directory, using exactly the identity planting will use.
-    for (dir, network) in std::iter::once((&base, &root)).chain(files.values().map(|f| (&f.dir, &f.net))) {
+    // directory, using exactly the identity planting will use; a placed node
+    // is not folded (decision 0038). Depth is bounded and cycles are gone.
+    fn fold(dir: &Path, network: &Network, prefix: &str, files: &NetFiles, placed: &dyn Fn(&str) -> bool) -> Option<String> {
         for n in &network.nodes {
-            if let net::Kind::Network(rel) = &n.kind {
-                let key = net::composed_path(dir, rel);
-                if let Some(why) = files.get(&key).and_then(|inner| net::may_fold_error(n, &inner.net)) {
-                    return Err(vec![format!("{}: {}", path.to_string_lossy(), why)]);
-                }
-                if let Some(why) = files.get(&key).and_then(|inner| net::effect_fold_error(n, &inner.net)) {
-                    return Err(vec![format!("{}: {}", path.to_string_lossy(), why)]);
-                }
+            let net::Kind::Network(rel) = &n.kind else { continue };
+            let here = format!("{prefix}{}", n.id);
+            let Some(inner) = files.get(&net::composed_path(dir, rel)).filter(|_| !placed(&here)) else { continue };
+            if let Some(why) = net::may_fold_error(n, &inner.net).or_else(|| net::effect_fold_error(n, &inner.net)) {
+                return Some(why);
+            }
+            if let Some(why) = fold(&inner.dir, &inner.net, &format!("{here}/"), files, placed) {
+                return Some(why);
             }
         }
+        None
+    }
+    if let Some(why) = fold(&base, &root, "", &files, &placed) {
+        return Err(vec![format!("{}: {}", path.to_string_lossy(), why)]);
     }
     Ok((root, files))
 }
@@ -149,7 +179,7 @@ fn load_networks(dir: &Path, fx: &Fixture) -> std::result::Result<(Network, NetF
 fn deepest_composed(root_key: &Path, root: &Network, files: &NetFiles) -> std::result::Result<usize, String> {
     let base = root_key.parent().map(Path::to_path_buf).unwrap_or_else(|| PathBuf::from("."));
     let kids = |dir: &Path, net: &Network| -> Vec<(PathBuf, String)> {
-        composed_of(net).into_iter().map(|d| (net::composed_path(dir, &d), d)).collect()
+        composed_of(net).into_iter().map(|(_, d)| (net::composed_path(dir, &d), d)).collect()
     };
     let mut height: HashMap<PathBuf, usize> = HashMap::new();
     // The files on the path being walked: expanded, not yet given a height.
@@ -189,11 +219,11 @@ fn deepest_composed(root_key: &Path, root: &Network, files: &NetFiles) -> std::r
         .unwrap_or(0))
 }
 
-fn composed_of(net: &Network) -> Vec<String> {
+fn composed_of(net: &Network) -> Vec<(String, String)> {
     net.nodes
         .iter()
         .filter_map(|n| match &n.kind {
-            crate::net::Kind::Network(p) => Some(p.clone()),
+            crate::net::Kind::Network(p) => Some((n.id.clone(), p.clone())),
             _ => None,
         })
         .collect()
