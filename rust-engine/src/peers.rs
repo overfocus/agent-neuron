@@ -284,8 +284,8 @@ pub struct Graph {
 
 impl Graph {
     /// Load the file a worker hosts: an `entry` and an `exit` to be called
-    /// through (2.6), a `source` to be fed at, or both; no `ground` yet
-    /// (decision 0020).
+    /// through (2.6), a `source` to be fed at, or both; a `ground` is the worker's own
+    /// (decision 0035; the driver's copy of the file still declares none, 2.6).
     pub fn open(file: &str, peers: Option<&str>) -> Result<Graph, String> {
         let path = std::path::Path::new(file);
         let abs = if path.is_absolute() {
@@ -310,9 +310,6 @@ impl Graph {
                 "{}: has no `entry` and `exit` to be called through and no `source` to be fed at, so nothing can reach it",
                 file
             ));
-        }
-        if net.ground.is_some() {
-            return Err(format!("{}: declares a `ground`, which a composed file may not (2.6)", file));
         }
         let base = abs.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| PathBuf::from("."));
         Ok(Graph {
@@ -384,8 +381,16 @@ impl Hosted {
     /// here and nothing runs yet: the serve programs start with the first
     /// call, and a file this route cannot host is an `inner` refusal of
     /// every call.
-    fn boot(g: Graph, stream: Option<crate::run::StreamSink>, at_once: Option<u64>, on_panic: OnPanic, name: &str) -> Hosted {
+    fn boot(
+        g: Graph,
+        stream: Option<crate::run::StreamSink>,
+        at_once: Option<u64>,
+        journal: Option<crate::journal::Journal>,
+        on_panic: OnPanic,
+        name: &str,
+    ) -> Hosted {
         let net_name = g.net.name.clone();
+        let journal_given = journal.is_some();
         // One stream for every engine the instance has (`--replant`).
         let stream = stream.map(|s| std::sync::Arc::new(std::sync::Mutex::new(s)));
         let plant = move || -> Result<Engine, String> {
@@ -414,6 +419,11 @@ impl Hosted {
             if let Some(n) = at_once {
                 eng.set_at_once(n);
             }
+            // The journal is read again for each engine, so a replanted graph
+            // starts from what the last one wrote (4.5.2).
+            if let Some(journal) = &journal {
+                eng.use_journal(journal)?;
+            }
             match eng.plant_hosted(&g.net, &g.files, Some(&g.base)) {
                 Ok(()) => Ok(eng),
                 Err(e) => {
@@ -424,6 +434,11 @@ impl Hosted {
         };
         let (reqs, taken) = std::sync::mpsc::channel::<HostedReq>();
         let mut first = plant();
+        // A worker given a journal the graph does not agree with does not start.
+        if let (true, Err(why)) = (journal_given, &first) {
+            host::say(&format!("peer {}: cannot host the network: {}", name, why));
+            std::process::exit(1);
+        }
         let post = std::sync::Arc::new(std::sync::Mutex::new(first.as_mut().ok().map(|eng| eng.post_handle())));
         let posts = post.clone();
         let name = name.to_string();
@@ -1729,6 +1744,7 @@ pub fn main(args: &[String]) {
     let mut peers: Option<String> = None;
     let mut stream: Option<String> = None;
     let mut at_once: Option<u64> = None;
+    let mut journal: Option<String> = None;
     let mut serve_host = false;
     let mut on_panic = OnPanic::End;
     let mut i = 0;
@@ -1754,6 +1770,7 @@ pub fn main(args: &[String]) {
             "--network" => network = Some(args[i + 1].clone()),
             "--peers" => peers = Some(args[i + 1].clone()),
             "--stream" => stream = Some(args[i + 1].clone()),
+            "--journal" => journal = Some(args[i + 1].clone()),
             "--at-once" => match args[i + 1].parse::<u64>() {
                 Ok(n) if n >= 1 => at_once = Some(n),
                 _ => usage(),
@@ -1774,7 +1791,7 @@ pub fn main(args: &[String]) {
     }
     // The stream is a hosted file's own events; a worker that hosts none has
     // none to write.
-    if stream.is_some() && network.is_none() {
+    if (stream.is_some() || journal.is_some()) && network.is_none() {
         usage();
     }
     // Planting again is a hosted file's: a worker that hosts none has no
@@ -1809,7 +1826,14 @@ pub fn main(args: &[String]) {
                         None
                     }
                 });
-                Some(Hosted::boot(g, sink, at_once, on_panic, &name))
+                // The ground the graph keeps for its life, in a file (decision 0035).
+                let journal = journal.as_ref().map(|path| {
+                    crate::journal::Journal::open(path, &g.net).unwrap_or_else(|why| {
+                        host::say(&format!("peer {}: cannot host the network: {}", name, why));
+                        std::process::exit(1);
+                    })
+                });
+                Some(Hosted::boot(g, sink, at_once, journal, on_panic, &name))
             }
             Err(why) => {
                 host::say(&format!("peer {}: cannot host the network: {}", name, why));
@@ -1862,7 +1886,7 @@ fn usage() -> ! {
     host::say("usage: neuron-engine peer --listen <host:port> --token <hex> [--name <name>] [--at-once <n>]");
     host::say("       neuron-engine peer --listen <host:port> --token <hex> [--name <name>] --serve");
     host::say(
-        "       neuron-engine peer --listen <host:port> --token <hex> --network <file> [--peers <json>] [--stream <path>] [--at-once <n>] [--replant]",
+        "       neuron-engine peer --listen <host:port> --token <hex> --network <file> [--peers <json>] [--stream <path>] [--journal <file>] [--at-once <n>] [--replant]",
     );
     std::process::exit(2);
 }
@@ -2750,7 +2774,7 @@ mod tests {
         )
         .expect("the file");
         let g = Graph::open(file.to_str().expect("a path"), None).expect("the graph");
-        let h = Hosted::boot(g, None, None, OnPanic::Replant, "t");
+        let h = Hosted::boot(g, None, None, None, OnPanic::Replant, "t");
         let call = |v: Value| h.call(v, 10_000, Box::new(|| false));
         assert!(matches!(call(Value::Int(1)), GraphOut::Answer(v) if json::write(&v) == r#"{"tagged":1}"#));
         let panicked = call(Value::Str(PANIC_FOR_A_TEST.to_string()));
@@ -2763,6 +2787,36 @@ mod tests {
             matches!(&after, GraphOut::Answer(v) if json::write(v) == r#"{"tagged":2}"#),
             "{after:?}"
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A replanted graph reads its journal again (4.5.2): the deposit the first
+    /// engine wrote is carried by the second, whose own deposit then stores 2.
+    #[test]
+    fn a_replanted_graph_carries_what_the_last_engine_journalled() {
+        let dir = std::env::temp_dir().join(format!("an-replant-journal-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("a dir");
+        let file = dir.join("vault.json");
+        std::fs::write(
+            &file,
+            r#"{"version": 0, "name": "vault",
+              "neurons": [{"id": "entry", "run": ["/bin/sh", "-c", "read line; printf '{\"place\":\"p\",\"amount\":1}'"]},
+                          {"id": "exit", "run": ["/bin/cat"]}],
+              "links": [{"from": "entry", "to": "exit"}], "entry": "entry", "exit": "exit",
+              "ground": {"deposit": {"on": "place", "add": "amount"}}}"#,
+        )
+        .expect("the file");
+        let g = Graph::open(file.to_str().expect("a path"), None).expect("the graph");
+        let path = dir.join("vault.journal");
+        let journal = crate::journal::Journal::open(path.to_str().expect("a path"), &g.net).expect("the journal");
+        let h = Hosted::boot(g, None, None, Some(journal), OnPanic::Replant, "t");
+        let call = |v: Value| h.call(v, 10_000, Box::new(|| false));
+        assert!(matches!(call(Value::Int(1)), GraphOut::Answer(_)));
+        assert!(matches!(call(Value::Str(PANIC_FOR_A_TEST.to_string())), GraphOut::Failed(_)));
+        assert!(matches!(call(Value::Int(2)), GraphOut::Answer(_)));
+        let text = std::fs::read_to_string(&path).expect("the journal");
+        let last = text.lines().filter(|l| l.contains("\"ground\"")).last().expect("a ground line");
+        assert!(last.contains("\"v\":2"), "{text}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

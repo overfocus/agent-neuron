@@ -4636,3 +4636,70 @@ fn a_peer_with_a_dead_stderr_still_serves() {
     assert!(stdout(&out).contains("\"n\":1"), "the answer: {}", stdout(&out));
     assert!(alive, "the peer ended");
 }
+
+/// A hosted file's ground is the worker's own (decision 0035): with `--journal`
+/// each deposit is a line in the worker's file, and a second worker started
+/// on the same file carries it.
+#[test]
+fn a_hosted_graph_keeps_its_ground_in_a_journal() {
+    let temp = Temp::new("graph-journal");
+    // The deposit is the reply of `entry`: an `exit` reply is the call's answer
+    // and takes no deposit (the composed exit's path).
+    // The driver's copy of the file declares no ground (2.6 refuses one in a
+    // composed file); the worker's, which is its own network, does.
+    temp.write("inner.network.json", INNER);
+    let inner = temp.write(
+        "vault.network.json",
+        r#"{
+  "version": 0,
+  "name": "vault",
+  "neurons": [
+    {"id": "entry", "description": "read", "run": ["/bin/sh", "-c", "read line; printf '{\"place\":\"notes/a.md\",\"amount\":1}'"]},
+    {"id": "exit", "description": "out", "run": ["/bin/cat"]}
+  ],
+  "links": [{"from": "entry", "to": "exit"}],
+  "entry": "entry",
+  "exit": "exit",
+  "ground": {"deposit": {"on": "place", "add": "amount"}, "evaporate": 0}
+}
+"#,
+    );
+    let outer = temp.write("outer.network.json", OUTER);
+    let inputs = temp.write("inputs.jsonl", INPUTS);
+    let journal = temp.path("vault.journal");
+    for expected in ["1", "2"] {
+        let port = free_port();
+        let _peer = start_worker(
+            port,
+            TOKEN,
+            "b",
+            &[],
+            &[
+                "--network",
+                inner.to_str().expect("a path"),
+                "--journal",
+                journal.to_str().expect("a path"),
+            ],
+        );
+        let peers = temp.write("peers.json", &peers_text(port, TOKEN, "{\"graph\": \"b\"}"));
+        let remote = run(
+            &temp,
+            &outer,
+            &inputs,
+            &temp.path("remote.json"),
+            &["--peers", peers.to_str().expect("a path")],
+            &[],
+        );
+        assert!(remote.status.success(), "the peer run failed: {}", stderr(&remote));
+        drop(_peer);
+        // The worker is gone (its lock with it) before the file is read; the
+        // second worker's file holds the first's deposit, compacted, and its own.
+        let text = std::fs::read_to_string(&journal).expect("the journal");
+        let last = text
+            .lines()
+            .filter(|l| l.contains("\"ground\""))
+            .last()
+            .unwrap_or_else(|| panic!("no ground line: {text} / {}", stderr(&remote)));
+        assert!(last.contains(&format!("\"v\":{expected}")), "after worker {expected}: {text}");
+    }
+}

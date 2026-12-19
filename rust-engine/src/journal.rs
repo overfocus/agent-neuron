@@ -40,7 +40,9 @@ pub fn carry(lines: &[Value], name: &str, evaporate: f64, start: i64) -> Result<
                 if line.get("v").and_then(Value::as_i64) != Some(VERSION) {
                     return Err(bad(i, "a version this engine does not know"));
                 }
-                line.get("id").and_then(Value::as_str).ok_or_else(|| bad(i, "a house without a string id"))?;
+                line.get("id")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| bad(i, "a house without a string id"))?;
                 if line.get("net").and_then(Value::as_str) != Some(name) {
                     return Err(bad(i, "written for another network name"));
                 }
@@ -145,7 +147,9 @@ impl Journal {
     /// the lock moves to the new one). Returns the lines to carry. Every call
     /// reads the file as it stands now: a replanted engine sees what the last wrote.
     pub fn load(&self) -> Result<Vec<Value>, String> {
-        let Sink::File { path, file } = &self.0.sink else { return Ok(Vec::new()) };
+        let Sink::File { path, file } = &self.0.sink else {
+            return Ok(Vec::new());
+        };
         let name = path.to_string_lossy();
         let mut held = file.lock().unwrap_or_else(|e| e.into_inner());
         let text = std::fs::read_to_string(path).map_err(|e| format!("the journal {name}: cannot read ({e})"))?;
@@ -186,7 +190,9 @@ impl Journal {
         options.write(true).create(true).truncate(true);
         #[cfg(unix)]
         std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-        let written = options.open(&tmp).and_then(|mut f| f.write_all(std::mem::take(&mut out).as_bytes()));
+        let written = options
+            .open(&tmp)
+            .and_then(|mut f| f.write_all(std::mem::take(&mut out).as_bytes()));
         written
             .and_then(|()| std::fs::rename(&tmp, path))
             .map_err(|e| format!("the journal {name}: cannot rewrite it ({e})"))?;
@@ -205,7 +211,10 @@ impl Journal {
             .int("v", VERSION)
             .str("id", id)
             .str("net", self.0.name.clone())
-            .set("evaporate", Value::float(self.0.evaporate).ok_or("the ground's evaporate is not finite")?)
+            .set(
+                "evaporate",
+                Value::float(self.0.evaporate).ok_or("the ground's evaporate is not finite")?,
+            )
             .build())
     }
 
@@ -219,7 +228,9 @@ impl Journal {
                 let mut f = file.lock().unwrap_or_else(|e| e.into_inner());
                 if let Err(e) = f.write_all(text.as_bytes()) {
                     if !self.0.said.swap(true, Ordering::SeqCst) {
-                        crate::host::say(&format!("journal: a line did not write ({e}); the run goes on and the line is lost"));
+                        crate::host::say(&format!(
+                            "journal: a line did not write ({e}); the run goes on and the line is lost"
+                        ));
                     }
                 }
             }
