@@ -297,9 +297,18 @@ impl Graph {
         };
         // A peers file that will not load is refused at the plant (below), so
         // here it only means no placement is known.
-        let placement = peers.and_then(|f| Peers::load(f).ok());
-        let (net, files) =
-            crate::runner::load_network_tree_placed(&abs, placement.as_ref()).map_err(|e| format!("{}: {}", file, e.join("; ")))?;
+        let (placement, peers_error) = match peers.map(Peers::load) {
+            Some(Ok(p)) => (Some(p), None),
+            Some(Err(e)) => (None, Some(e)),
+            None => (None, None),
+        };
+        let (net, files) = crate::runner::load_network_tree_placed(&abs, placement.as_ref()).map_err(|e| {
+            let said = format!("{}: {}", file, e.join("; "));
+            match &peers_error {
+                Some(why) => format!("{said} (the peers file did not load either, so no node was taken as placed: {why})"),
+                None => said,
+            }
+        })?;
         // Called, fed, or both (decision 0020, S4c): `entry` and `exit` are
         // what a call needs (2.6), a `source` is what an injection needs.
         let fed = net.nodes.iter().any(|n| matches!(n.kind, Kind::Source));
@@ -534,6 +543,13 @@ impl Peers {
         let (stem, i) = split_copy(path).filter(|_| copy)?;
         let ranged = self.ranges.iter().find(|r| r.stem == stem && (r.from..=r.to).contains(&i));
         ranged.map(|r| r.peer).or_else(|| self.placement.get(stem).copied())
+    }
+
+    /// Whether any key or range of the placement lies under `prefix`, a tree
+    /// path ending in `/` (`red/`): a file reached there may be placed
+    /// differently from the same file elsewhere (decision 0038).
+    pub fn under(&self, prefix: &str) -> bool {
+        self.placement.keys().any(|k| k.starts_with(prefix)) || self.ranges.iter().any(|r| r.stem.starts_with(prefix))
     }
 
     /// Load and validate a peers file: `{version: 0, self?, peers: [{name,
@@ -2760,6 +2776,26 @@ fn refuse(w: &mut TcpStream, why: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A peers file that does not load is said beside a placed file that is
+    /// absent: the worker's refusal names both (decision 0038).
+    #[test]
+    fn a_hosted_file_says_its_peers_file_did_not_load() {
+        let dir = std::env::temp_dir().join(format!("an-badpeers-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("a dir");
+        let file = dir.join("outer.json");
+        std::fs::write(
+            &file,
+            r#"{"version": 0, "name": "o", "neurons": [{"id": "g", "network": "gone.json"}], "entry": "g", "exit": "g"}"#,
+        )
+        .expect("a file");
+        let bad = dir.join("peers.json");
+        std::fs::write(&bad, "{not json").expect("a file");
+        let why = Graph::open(file.to_str().expect("a path"), bad.to_str()).err().expect("refused");
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(why.contains("cannot read"), "{why}");
+        assert!(why.contains("the peers file did not load either"), "{why}");
+    }
 
     /// A hosted graph planted again after its engine panicked (`--replant`,
     /// #88): the call that was in fails, its serve state is new, and the next

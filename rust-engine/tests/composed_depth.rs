@@ -225,3 +225,122 @@ fn a_cycle_through_a_file_loaded_on_another_path_is_refused() {
         "{errs:?}"
     );
 }
+
+// -- Placement and the walks (decision 0038) ----------------------------------
+
+/// A diamond ladder: `d<k>.json` names `d<k+1>.json` twice (nodes `a` and `b`),
+/// the last is a program, and the outer file names `d1.json`. 2^levels paths,
+/// `levels` files.
+fn diamond(temp: &Temp, levels: usize) -> PathBuf {
+    for k in 1..=levels {
+        let body = if k == levels {
+            r#"{"id":"a","run":["unused"]}"#.to_string()
+        } else {
+            format!(
+                r#"{{"id":"a","network":"d{n}.json"}},{{"id":"b","network":"d{n}.json"}}"#,
+                n = k + 1
+            )
+        };
+        temp.write(
+            &format!("d{k}.json"),
+            &format!(r#"{{"version":0,"neurons":[{body}],"entry":"a","exit":"a"}}"#),
+        );
+    }
+    temp.write(
+        "network.json",
+        r#"{"version":0,"neurons":[{"id":"s","source":true},{"id":"c","network":"d1.json"}],"links":[{"from":"s","to":"c"}]}"#,
+    )
+}
+
+fn peers_placing(temp: &Temp, keys: &[&str]) -> rust_engine::peers::Peers {
+    let placement: Vec<String> = keys.iter().map(|k| format!("\"{k}\": \"r\"")).collect();
+    let file = temp.write(
+        "peers.json",
+        &format!(
+            r#"{{"version":0,"self":"a","peers":[{{"name":"r","address":"127.0.0.1:1","token":"0123456789abcdef0123456789abcdef"}}],"placement":{{{}}}}}"#,
+            placement.join(",")
+        ),
+    );
+    rust_engine::peers::Peers::load(file.to_string_lossy().as_ref()).expect("a peers file")
+}
+
+/// A tree 2^140 paths wide is refused as quickly with a peers file as without
+/// one, when the placement is nowhere near it; a legal one is as quick.
+#[test]
+fn a_deep_diamond_is_refused_quickly_with_a_peers_file() {
+    let temp = Temp::new("diamond-deep");
+    let root = diamond(&temp, 140);
+    let peers = peers_placing(&temp, &["zzz"]);
+    for placed in [None, Some(&peers)] {
+        let started = std::time::Instant::now();
+        let Err(refusal) = runner::load_network_tree_placed(&root, placed) else {
+            panic!("a tree past the limit is refused")
+        };
+        assert!(refusal[0].ends_with("nest deeper than the engine's limit of 128"), "{}", refusal[0]);
+        assert!(started.elapsed().as_secs() < 5, "refused in {:?}", started.elapsed());
+    }
+    let legal_temp = Temp::new("diamond-legal");
+    let legal = diamond(&legal_temp, 16);
+    let started = std::time::Instant::now();
+    let (_, files) = runner::load_network_tree_placed(&legal, Some(&peers)).expect("a legal diamond loads");
+    assert_eq!(files.len(), 16);
+    assert!(started.elapsed().as_secs() < 5, "loaded in {:?}", started.elapsed());
+}
+
+/// A file two paths reach is judged on each: the inner node's `effect` over a
+/// file without one is a fold refusal on any path where it is not placed, and
+/// the file is not needed only where every path to it is placed.
+#[test]
+fn a_shared_file_is_judged_on_each_path_it_is_reached_by() {
+    let temp = Temp::new("shared");
+    temp.write(
+        "t.json",
+        r#"{"version":0,"neurons":[{"id":"w","run":["unused"]}],"entry":"w","exit":"w"}"#,
+    );
+    temp.write(
+        "s.json",
+        r#"{"version":0,"neurons":[{"id":"inner","network":"t.json","effect":true}],"entry":"inner","exit":"inner"}"#,
+    );
+    let root = temp.write(
+        "network.json",
+        r#"{"version":0,"neurons":[{"id":"src","source":true},{"id":"x","network":"s.json","effect":true},{"id":"y","network":"s.json","effect":true}],"links":[{"from":"src","to":"x"},{"from":"src","to":"y"}]}"#,
+    );
+    let refused = |keys: &[&str]| -> Option<String> {
+        let peers = peers_placing(&temp, keys);
+        runner::load_network_tree_placed(&root, Some(&peers)).err().map(|e| e.join("; "))
+    };
+    // Placed on one path only: the other still folds, whichever path it is.
+    assert!(refused(&["x/inner"]).is_some_and(|e| e.contains("effect")), "y/inner is folded");
+    assert!(refused(&["y/inner"]).is_some_and(|e| e.contains("effect")), "x/inner is folded");
+    assert!(refused(&[]).is_some_and(|e| e.contains("effect")));
+    // Placed on both: nothing is folded, and t.json is not needed.
+    assert_eq!(refused(&["x/inner", "y/inner"]), None);
+    std::fs::remove_file(temp.dir.join("t.json")).unwrap();
+    assert_eq!(refused(&["x/inner", "y/inner"]), None, "no local path reads t.json");
+    let one = refused(&["x/inner"]).expect("y/inner needs t.json");
+    assert!(one.contains("cannot read"), "{one}");
+}
+
+/// A cycle that closes only through placed nodes recurses nowhere locally:
+/// not a cycle for the run (and it is one without the placement).
+#[test]
+fn a_cycle_through_placed_nodes_is_not_one() {
+    let temp = Temp::new("placed-cycle");
+    temp.write(
+        "a.json",
+        r#"{"version":0,"neurons":[{"id":"go","network":"b.json"}],"entry":"go","exit":"go"}"#,
+    );
+    temp.write(
+        "b.json",
+        r#"{"version":0,"neurons":[{"id":"go","network":"a.json"}],"entry":"go","exit":"go"}"#,
+    );
+    let root = temp.write(
+        "network.json",
+        r#"{"version":0,"neurons":[{"id":"s","source":true},{"id":"x","network":"a.json"},{"id":"y","network":"b.json"}],"links":[{"from":"s","to":"x"},{"from":"s","to":"y"}]}"#,
+    );
+    let err = runner::load_network_tree(&root).err().expect("a cycle");
+    assert!(err[0].contains("composed file cycle"), "{err:?}");
+    let peers = peers_placing(&temp, &["x/go", "y/go"]);
+    let (_, files) = runner::load_network_tree_placed(&root, Some(&peers)).expect("nothing recurses locally");
+    assert_eq!(files.len(), 2);
+}

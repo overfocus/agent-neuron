@@ -403,10 +403,10 @@ fn check_warns_about_costs_that_can_never_run() {
 }
 
 /// An `http` neuron is a warning for check and a refusal for run; a missing
-/// composed file is, with no peers file to say where it runs, a warning at
-/// the key that names it (decision 0038).
+/// composed file is an error at the key that names it (the library's `tree`,
+/// which the MCP tools use: they have no peers file, decision 0038).
 #[test]
-fn check_warns_http_and_warns_a_missing_composed_file() {
+fn check_warns_http_and_errors_a_missing_composed_file() {
     let dir = tempfile();
     let file = dir.path().join("net.json");
     std::fs::write(
@@ -429,14 +429,14 @@ fn check_warns_http_and_warns_a_missing_composed_file() {
     .unwrap();
     let diags = check::tree(file.to_string_lossy().as_ref());
     let errs = err_lines(&diags);
-    assert!(errs.is_empty(), "{}", errs.join("\n"));
+    assert!(
+        errs.len() == 1 && errs[0].contains("the network file 'not-here.network.json' is missing"),
+        "{}",
+        errs.join("\n")
+    );
     let warns = warn_lines(&diags);
     assert!(
-        warns.len() == 2
-            && warns[0].contains("an http neuron")
-            && warns[0].contains("check cannot reach it")
-            && warns[1].contains("'box' names not-here.network.json, which is not here")
-            && warns[1].contains("placed on a peer"),
+        warns.len() == 1 && warns[0].contains("an http neuron") && warns[0].contains("check cannot reach it"),
         "{}",
         warns.join("\n")
     );
@@ -479,6 +479,7 @@ fn check_with_peers_skips_a_placed_network_node() {
     let (code, out) = check(&[&outer]);
     assert_eq!(code, Some(1), "blue's file is read and is broken: {out}");
     assert!(out.contains("'red' names red.network.json, which is not here"), "{out}");
+    assert!(out.contains("a run without --peers will refuse it"), "{out}");
     // Both placed: nothing is read, nothing is said.
     let (code, out) = check(&[&outer, "--peers", &peers]);
     assert_eq!(code, Some(0), "{out}");
@@ -497,6 +498,40 @@ fn check_with_peers_skips_a_placed_network_node() {
     assert_eq!(code, Some(2));
     let (code, _) = check(&[&outer, "--peers"]);
     assert_eq!(code, Some(2));
+}
+
+/// A placed node's file is not read for the cost warning either (decision
+/// 0038): a local copy whose neuron costs a unit the node's cost does not name
+/// warns without a peers file and is silent when the node is placed.
+#[test]
+fn check_with_peers_does_not_read_a_placed_nodes_file_for_costs() {
+    let dir = tempfile();
+    let write = |name: &str, body: &str| {
+        std::fs::write(dir.path().join(name), body).unwrap();
+        dir.path().join(name).to_string_lossy().to_string()
+    };
+    let outer = write(
+        "arena.network.json",
+        r#"{"version": 0, "name": "arena", "budget": {"gold": 10}, "neurons": [
+  {"id": "src", "source": true},
+  {"id": "red", "network": "red.network.json", "cost": {"gold": 1}}
+], "links": [{"from": "src", "to": "red"}]}"#,
+    );
+    write(
+        "red.network.json",
+        r#"{"version": 0, "name": "red", "budget": {"gold": 5, "gems": 5}, "neurons": [
+  {"id": "w", "run": ["/bin/cat"], "cost": {"gems": 1}}
+], "entry": "w", "exit": "w"}"#,
+    );
+    let peers = write(
+        "peers.json",
+        r#"{"version": 0, "self": "a", "peers": [{"name": "r", "address": "127.0.0.1:1", "token": "0123456789abcdef0123456789abcdef"}], "placement": {"red": "r"}}"#,
+    );
+    let engine = env!("CARGO_BIN_EXE_neuron-engine");
+    let check = |args: &[&str]| String::from_utf8_lossy(&Command::new(engine).arg("check").args(args).output().unwrap().stdout).to_string();
+    assert!(check(&[&outer]).contains("costing the unit 'gems'"), "unplaced, the copy is read");
+    let placed = check(&[&outer, "--peers", &peers]);
+    assert!(!placed.contains("gems"), "{placed}");
 }
 
 /// The composed file rules (2.6): a source inside, an exit with outgoing

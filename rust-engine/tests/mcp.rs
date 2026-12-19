@@ -737,6 +737,33 @@ fn check_network_reports_the_check_surfaces_findings() {
     assert!(body.get("error").and_then(|e| e.as_str()).is_some_and(|e| e.contains("'file'")));
 }
 
+/// The MCP tools have no peers file, so a missing composed file stays an
+/// error, positioned, in both (decision 0038 keeps the warning to the command line).
+#[test]
+fn a_missing_composed_file_is_still_a_positioned_error_over_mcp() {
+    let mut c = Client::start();
+    handshake(&mut c);
+    let temp = Temp::new("missing-composed");
+    let outer = temp.write(
+        "outer.json",
+        r#"{"version": 0, "name": "o", "neurons": [{"id": "src", "source": true}, {"id": "box", "network": "gone.json"}], "links": [{"from": "src", "to": "box"}]}"#,
+    );
+    for (id, call) in [(2, check_call(&outer)), (3, describe_call(&outer))] {
+        let reply = c.rpc(id, &call);
+        let (body, is_error) = c.tool_body(&reply);
+        assert!(is_error, "{}", json::write(&body));
+        assert_eq!(body.get("ok").and_then(|b| b.as_bool()), Some(false), "{}", json::write(&body));
+        let errors = body.get("errors").and_then(|e| e.as_arr()).expect("errors").to_vec();
+        assert_eq!(errors.len(), 1, "{}", json::write(&body));
+        let e = &errors[0];
+        assert!(e
+            .get("message")
+            .and_then(|m| m.as_str())
+            .is_some_and(|m| m.contains("the network file 'gone.json' is missing")));
+        assert!(e.get("line").and_then(|l| l.as_i64()).is_some_and(|l| l >= 1));
+    }
+}
+
 #[test]
 fn describe_network_gives_the_shape_with_composed_networks_inside() {
     let mut c = Client::start();

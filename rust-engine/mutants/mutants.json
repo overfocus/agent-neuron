@@ -401,7 +401,7 @@
     "test": ["peers", "a_placed_network_node_needs_no_file_beside_the_driver"],
     "edits": [
       [
-        ".filter(|(id, _)| !placed(id))",
+        ".filter(|(id, _)| !placed(&format!(\"{prefix}{id}\")))",
         ".filter(|_| true)"
       ]
     ]

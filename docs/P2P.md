@@ -211,7 +211,9 @@ A `network` node the peers file places on a graph peer is not read by the driver
 file is the peer's, so the driver needs no copy of it, does not fold it (2.7), and takes the node's
 declared `may` and `effect` as the statement of it, not a check of what the peer runs. The handshake
 still refuses it if the peer is in program mode. `check <file> --peers <g>` skips placed nodes the
-same way; without `--peers`, a composed file that is not there is a warning, not an error.
+same way; without `--peers`, a composed file that is not there is a warning, not an error. One limit: `check`
+walks each file once, so a file two paths reach is placed by the first path it was reached by, where `run` judges
+each path (a placement written for one path to a shared file may then pass `check` and still refuse a run).
 
 ## Decisions wanted
 

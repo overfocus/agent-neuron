@@ -37,7 +37,7 @@ pub fn main(args: &[String]) {
         eprintln!("{}: cannot read (the file does not exist or is not a file)", args[0]);
         std::process::exit(2);
     }
-    let diags = tree_at(&path, &args[0], placement);
+    let diags = tree_at(&path, &args[0], placement, true);
     for d in &diags {
         println!("{}", d.line_of());
     }
@@ -50,14 +50,18 @@ pub fn main(args: &[String]) {
 /// The findings of the whole tree one file starts, errors before the run.
 pub fn tree(path: &str) -> Vec<Diag> {
     let normalized = net::normalized_path(Path::new(path));
-    tree_at(&normalized, path, None)
+    tree_at(&normalized, path, None, false)
 }
 
 /// `path` is normalized once and used for every read and walk; `name` retains
 /// the requested spelling for diagnostics where that is useful.
-fn tree_at(path: &Path, name: &str, peers: Option<crate::peers::Peers>) -> Vec<Diag> {
+fn tree_at(path: &Path, name: &str, peers: Option<crate::peers::Peers>, lenient: bool) -> Vec<Diag> {
     let mut out = Vec::new();
-    let mut walk = Walk { peers, ..Walk::default() };
+    let mut walk = Walk {
+        peers,
+        lenient,
+        ..Walk::default()
+    };
     let deepest = visit(path, name, false, 0, "", &mut out, &mut walk);
     // A tree whose files each sit shallow on their first visit can still be
     // too deep along another path: one error, on the outer file.
@@ -83,6 +87,10 @@ struct Walk {
     too_deep: bool,
     /// The run's placement, when `--peers` was given (decision 0038).
     peers: Option<crate::peers::Peers>,
+    /// Say a missing composed file as a warning when no peers file says where
+    /// the node runs: the command line's way. The library's `tree` (the MCP
+    /// tools, which have no peers) keeps it an error.
+    lenient: bool,
 }
 
 /// One file: its errors and warnings, then its composed files. A file already
@@ -127,7 +135,7 @@ fn visit(path: &Path, name: &str, composed: bool, depth: usize, prefix: &str, ou
         }
     }
     out.append(&mut found);
-    out.append(&mut warnings(&net, &scan, name, &dir_of(path)));
+    out.append(&mut warnings(&net, &scan, name, &dir_of(path), walk.peers.as_ref(), prefix));
     // The composed files (the declaration is a name relative to this file).
     let neuron_spans = scan.array_spans("neurons");
     for (i, n) in net.nodes.iter().enumerate() {
@@ -150,14 +158,14 @@ fn visit(path: &Path, name: &str, composed: bool, depth: usize, prefix: &str, ou
             // a warning that names the one reason it may be absent (0038).
             let span = neuron_spans.get(i).copied().unwrap_or(NONE_SPAN);
             out.push(Diag {
-                error: placement.is_some(),
+                error: placement.is_some() || !walk.lenient,
                 file: Some(name.to_string()),
                 pos: scan.at(span, "network"),
-                message: if placement.is_some() {
+                message: if placement.is_some() || !walk.lenient {
                     format!("the network file '{}' is missing", inner)
                 } else {
                     format!(
-                        "'{}' names {}, which is not here: if '{}' is placed on a peer, its file is the peer's (decision 0038)",
+                        "'{}' names {}, which is not here: if '{}' is placed on a peer, its file is the peer's (decision 0038), and a run without --peers will refuse it",
                         n.id, inner, n.id
                     )
                 },
@@ -226,7 +234,14 @@ fn visit(path: &Path, name: &str, composed: bool, depth: usize, prefix: &str, ou
 }
 
 /// The warnings of 2.7 one file's tree carries (errors are net.rs's own).
-fn warnings(net: &crate::net::Network, scan: &Scan, file: &str, dir: &Path) -> Vec<Diag> {
+fn warnings(
+    net: &crate::net::Network,
+    scan: &Scan,
+    file: &str,
+    dir: &Path,
+    peers: Option<&crate::peers::Peers>,
+    prefix: &str,
+) -> Vec<Diag> {
     let mut out: Vec<Diag> = Vec::new();
     let neuron_spans = scan.array_spans("neurons");
     for (i, n) in net.nodes.iter().enumerate() {
@@ -325,8 +340,15 @@ fn warnings(net: &crate::net::Network, scan: &Scan, file: &str, dir: &Path) -> V
         }
         // A composed file with neurons costing a unit the declaring neuron's
         // cost does not name: those calls are always refused (10.5).
+        // (A placed node's file is the peer's and is not read, decision 0038.)
         if let crate::net::Kind::Network(rel) = &n.kind {
-            let inner_units = units_of_files(&net::composed_path(dir, rel), 1, &mut HashSet::new());
+            let inner_units = units_of_files(
+                &net::composed_path(dir, rel),
+                1,
+                &mut HashSet::new(),
+                peers,
+                &format!("{prefix}{}", n.id),
+            );
             if let (Some(cost), Some(units)) = (&n.opts.cost, inner_units) {
                 let lacks: Vec<String> = units.iter().filter(|u| !cost.iter().any(|(cu, _)| cu == *u)).cloned().collect();
                 if !lacks.is_empty() {
@@ -395,9 +417,16 @@ fn findable(name: &str, cwd: Option<&str>, dir: &Path) -> bool {
 /// costs: the unit names a declaring cost should name for nothing inside to
 /// be refused (10.5). A file that cannot be read or does not parse
 /// contributes nothing (its errors are reported on their own).
-fn units_of_files(path: &Path, depth: usize, seen: &mut HashSet<PathBuf>) -> Option<Vec<String>> {
-    // Past the depth limit the tree is an error of its own (`visit`).
-    if depth > net::MAX_COMPOSED_DEPTH || !seen.insert(path.to_path_buf()) {
+fn units_of_files(
+    path: &Path,
+    depth: usize,
+    seen: &mut HashSet<PathBuf>,
+    peers: Option<&crate::peers::Peers>,
+    node_path: &str,
+) -> Option<Vec<String>> {
+    // Past the depth limit the tree is an error of its own (`visit`); a node
+    // placed on a peer has no file of ours to read (decision 0038).
+    if depth > net::MAX_COMPOSED_DEPTH || peers.is_some_and(|p| p.place(node_path, false).is_some()) || !seen.insert(path.to_path_buf()) {
         return None;
     }
     let text = std::fs::read_to_string(path).ok()?;
@@ -416,7 +445,13 @@ fn units_of_files(path: &Path, depth: usize, seen: &mut HashSet<PathBuf>) -> Opt
             }
         }
         if let crate::net::Kind::Network(rel) = &n.kind {
-            let more = units_of_files(&net::composed_path(&dir_of(path), rel), depth + 1, seen);
+            let more = units_of_files(
+                &net::composed_path(&dir_of(path), rel),
+                depth + 1,
+                seen,
+                peers,
+                &format!("{node_path}/{}", n.id),
+            );
             if let Some(more) = more {
                 for u in more {
                     if !units.contains(&u) {
