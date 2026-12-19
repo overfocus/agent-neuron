@@ -486,8 +486,8 @@ with file, line and column where it can, and exit non-zero on any error:
 schema violations; duplicate ids; a link naming an unknown id (SHOULD suggest
 the nearest id); a duplicated link; a link into a source; a `network` file that
 is missing, invalid, lacks `entry`/`exit`, has a source or an `exit` with
-outgoing links (errors; except that a check given no peers file may say a missing file as a
-warning, since it cannot know the neuron is placed on a peer and its file is the peer's, and a check
+outgoing links (errors; except that a check given no peers file MAY report a missing file as a
+warning, since it cannot know whether the neuron is placed on a peer, whose file is then the peer's, and a check
 given one does not read the file of a `network` neuron the placement puts on a graph peer, 2.6); a cycle of composed files (2.6), reported at the `network`
 key that closes it (error); a cycle in which no neuron has `maxHops` (error); a `budget`
 or `cost` amount that is not a whole number from 0 to 2^53 - 1, a `cost` naming a unit the

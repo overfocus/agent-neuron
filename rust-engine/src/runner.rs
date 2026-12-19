@@ -73,8 +73,10 @@ pub fn load_network_tree_placed(path: &Path, peers: Option<&crate::peers::Peers>
     let placed = |node_path: &str| peers.is_some_and(|p| p.place(node_path, false).is_some());
     // A file's subtree is the same on every path unless the placement has a
     // key under the path: only such paths ("relevant") are walked again, so
-    // the work is bounded by the files plus the placement keys times the
-    // depth, and a run with no peers file is main's: one walk per file.
+    // the paths walked are at most the files plus the placement keys times the
+    // depth, each costing the composed nodes of its file (and `under` scans
+    // the keys on each call); a run with no peers file is main's: one walk
+    // per file.
     let relevant = |prefix: &str| peers.is_some_and(|p| p.under(prefix));
     let root_key = net::normalized_path(path);
     let root = net::load(&root_key.to_string_lossy(), false)?;

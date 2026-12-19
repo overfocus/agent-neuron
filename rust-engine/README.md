@@ -334,7 +334,9 @@ surface.
   it) plus `structuredContent` (the same object); an unknown tool name is a
   protocol error, as the spec's error table has it.
 - `check_network {file}` — the `check` command's whole surface (same error
-  set, same wordings, positions), the file resolved as a path of the
+  set, same wordings, positions; one exception: a missing composed file is
+  an error here, a warning on the command line without `--peers`, which
+  these tools do not take), the file resolved as a path of the
   server's working directory: `{ok, errors, warnings}`, each diagnostic with
   its file, line, column and message. A check with errors is `isError` too:
   the subject is the thing at fault.

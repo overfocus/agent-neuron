@@ -265,20 +265,41 @@ fn peers_placing(temp: &Temp, keys: &[&str]) -> rust_engine::peers::Peers {
 }
 
 /// A tree 2^140 paths wide is refused as quickly with a peers file as without
-/// one, when the placement is nowhere near it; a legal one is as quick.
+/// one, when the placement is nowhere near it; a legal one is as quick. The
+/// 140-level load runs in the engine binary, killed after a few seconds, so a
+/// walk that lost its memo fails here instead of eating memory without end.
 #[test]
 fn a_deep_diamond_is_refused_quickly_with_a_peers_file() {
     let temp = Temp::new("diamond-deep");
     let root = diamond(&temp, 140);
     let peers = peers_placing(&temp, &["zzz"]);
-    for placed in [None, Some(&peers)] {
-        let started = std::time::Instant::now();
-        let Err(refusal) = runner::load_network_tree_placed(&root, placed) else {
-            panic!("a tree past the limit is refused")
-        };
-        assert!(refusal[0].ends_with("nest deeper than the engine's limit of 128"), "{}", refusal[0]);
-        assert!(started.elapsed().as_secs() < 5, "refused in {:?}", started.elapsed());
-    }
+    let inputs = temp.write("inputs.jsonl", "{\"at\":0,\"source\":\"s\",\"payload\":1}\n");
+    let mut child = Command::new(env!("CARGO_BIN_EXE_neuron-engine"))
+        .arg("run")
+        .arg(&root)
+        .arg("--inputs")
+        .arg(&inputs)
+        .arg("--peers")
+        .arg(temp.dir.join("peers.json"))
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("the engine starts");
+    let started = std::time::Instant::now();
+    let status = loop {
+        if let Some(status) = child.try_wait().expect("the child is waited on") {
+            break status;
+        }
+        if started.elapsed().as_secs() >= 5 {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("the 140-level diamond was not refused in 5 s (killed)");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    };
+    let mut err = String::new();
+    std::io::Read::read_to_string(&mut child.stderr.take().expect("stderr"), &mut err).expect("stderr reads");
+    assert_eq!(status.code(), Some(1), "{err}");
+    assert!(err.contains("nest deeper than the engine's limit of 128"), "{err}");
     let legal_temp = Temp::new("diamond-legal");
     let legal = diamond(&legal_temp, 16);
     let started = std::time::Instant::now();

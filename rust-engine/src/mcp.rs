@@ -788,7 +788,8 @@ impl Server {
 
     /// The diagnostics of a network file tree, the `check` command's whole
     /// surface (same error set and wordings, relative to the server's working
-    /// directory): `ok` is the file's word, and a check that found errors is
+    /// directory; except that a missing composed file is an error here, a
+    /// warning on the command line without `--peers`, decision 0038): `ok` is the file's word, and a check that found errors is
     /// the tool's error.
     fn tool_check_network(&mut self, args: &Value) -> (Value, bool) {
         if let Some(why) = self.unknown_field("check_network", args, &["file"]) {
