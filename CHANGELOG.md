@@ -3,6 +3,28 @@
 One section per release (a tag `v0.N.P` on `main`, [decision 0029](docs/decisions/0029-release-identity.md)).
 What each release speaks is in [docs/VERSIONS.md](docs/VERSIONS.md).
 
+## v0.20.0 (2026-12-19)
+
+Format minor 0.15, unchanged; trace 1; level 1 protocol 1; peer wire 2. 486 fixtures (six new, one renamed).
+
+- **A group link between two counted entries** ([decision 0037](docs/decisions/0037-a-group-link-between-counted-entries.md),
+  SPEC 2.11, issue #102): when both ends have the same `count`, the link pairs copy i with copy i (`deer-3` to
+  `grass-3`) and nothing else. Different counts, and a group link from a counted entry to itself, are refused. No new
+  field. Engines before this one refuse such a file. The fixture `count/refuses-a-group-link-between-two-counted-entries`
+  is now `count/refuses-a-pair-of-counted-entries-of-different-counts`.
+- **A network node placed on a peer is not read by the driver**
+  ([decision 0038](docs/decisions/0038-a-placed-network-node-is-not-read.md), SPEC 2.6, issue #107): its file stays
+  with the peer, and the node's declared `may` and `effect` stand for it. No placeholder file is needed.
+- **`neuron-engine check --peers <json>`** skips placed nodes as a run does. Without it, a missing composed file is
+  now a warning (an error over MCP, as before); `run` without `--peers` still refuses it.
+- **Compressed traces and streams** (issue #109): a `--trace` or `--stream` name ending in `.gz` is written as gzip,
+  about 4.8x smaller on a 200-a-side battle's stream, and the engine reads traces in either form.
+  `examples/trace/read.mjs` reads both, and a stream cut mid-run up to the cut. The content is unchanged (TRACE.md,
+  "Compressed files"). Decision 0030's step 2, the trace that refers instead of copying, is deferred.
+- The docs say where `serve` belongs (issue #108): a neuron called many times a second, since each `run` call costs a
+  process start and a 100 ms settle.
+- Six new mutants (42 in all), each caught.
+
 ## v0.19.1 (2026-12-19)
 
 Format minor 0.15, unchanged; trace 1; level 1 protocol 1; peer wire 2. 480 fixtures, unchanged.
