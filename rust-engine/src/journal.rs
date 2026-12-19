@@ -2,7 +2,7 @@
 //! into the entries a run starts with; and the journal file that holds them
 //! between runs (4.5.2): the lock, the load that compacts, the write-through.
 //! A fixture hands the lines in and collects what the run appends in memory
-//! (CONFORMANCE 2): it touches no file.
+//! (CONFORMANCE 2), as does the page host (decision 0036): neither touches a file.
 
 use crate::json::{self, Obj, Value};
 use crate::net::Network;
@@ -147,6 +147,72 @@ fn is_at(_file: &File, _path: &str) -> Result<bool, String> {
     Ok(true)
 }
 
+/// The text of lines: one JSON line each, a newline after every one (4.5.2).
+pub fn text_of(lines: &[Value]) -> String {
+    lines.iter().map(|l| json::write(l) + "\n").collect()
+}
+
+/// A random journal id: 16 bytes of the OS's, hex. The file journal's; the
+/// page host's comes from its page (`crypto.getRandomValues`), because
+/// `/dev/urandom` is not there.
+fn random_id() -> Result<String, String> {
+    let mut bytes = [0u8; 16];
+    std::io::Read::read_exact(&mut File::open("/dev/urandom").map_err(|e| e.to_string())?, &mut bytes)
+        .map_err(|e| format!("a journal id: /dev/urandom is unreadable ({e})"))?;
+    Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
+}
+
+/// The lines of a journal's text (4.5.2): blank lines skipped, a last row with
+/// no newline after it that is not JSON dropped (a write the engine died in),
+/// any other row that is not JSON refused. A new journal (empty text, or only
+/// such rows) starts with its house line, `new_id` called then; the lines are
+/// checked as 4.5.1 says and compacted to the house and the last line of each
+/// place. A function of the text: the file's `load` and the page host's open
+/// both call it.
+pub fn compact_text(text: &str, name: &str, evaporate: f64, new_id: impl FnOnce() -> Result<String, String>) -> Result<Vec<Value>, String> {
+    let mut lines = Vec::new();
+    let rows: Vec<&str> = text.split('\n').collect();
+    for (i, row) in rows.iter().enumerate() {
+        if json::is_blank(row) {
+            continue;
+        }
+        match json::parse(row) {
+            Ok(v) => lines.push(v),
+            Err(_) if i + 1 == rows.len() => {}
+            Err(e) => return Err(format!("line {} is not JSON ({e})", i + 1)),
+        }
+    }
+    if lines.is_empty() {
+        lines.push(
+            Obj::new()
+                .str("k", "house")
+                .int("v", VERSION)
+                .str("id", new_id()?)
+                .str("net", name.to_string())
+                .set("evaporate", Value::float(evaporate).ok_or("the ground's evaporate is not finite")?)
+                .build(),
+        );
+    }
+    carry(&lines, name, evaporate, 0)?;
+    // The last ground line of each place, after the house.
+    let place = |l: &Value| match l.get("k").and_then(Value::as_str) {
+        Some("ground") => l.get("place").and_then(Value::as_str).map(str::to_string),
+        _ => None,
+    };
+    let mut last: HashMap<String, usize> = HashMap::new();
+    for (i, l) in lines.iter().enumerate() {
+        if let Some(p) = place(l) {
+            last.insert(p, i);
+        }
+    }
+    Ok(lines
+        .into_iter()
+        .enumerate()
+        .filter(|(i, l)| *i == 0 || place(l).is_some_and(|p| last[&p] == *i))
+        .map(|(_, l)| l)
+        .collect())
+}
+
 impl Journal {
     /// Open and lock `path` for this network (4.5.2): it needs a `name` and a
     /// `ground`. Nothing is read yet: `load` does that.
@@ -188,40 +254,7 @@ impl Journal {
         let name = path.to_string_lossy();
         let mut held = file.lock().unwrap_or_else(|e| e.into_inner());
         let text = std::fs::read_to_string(path).map_err(|e| format!("the journal {name}: cannot read ({e})"))?;
-        let mut lines = Vec::new();
-        let rows: Vec<&str> = text.split('\n').collect();
-        for (i, row) in rows.iter().enumerate() {
-            if json::is_blank(row) {
-                continue;
-            }
-            match json::parse(row) {
-                Ok(v) => lines.push(v),
-                // The last row has no newline after it: a write the engine died in (4.5.2).
-                Err(_) if i + 1 == rows.len() => {}
-                Err(e) => return Err(format!("the journal {name}: line {} is not JSON ({e})", i + 1)),
-            }
-        }
-        if lines.is_empty() {
-            lines.push(self.house()?);
-        }
-        carry(&lines, &self.0.name, self.0.evaporate, 0).map_err(|e| format!("the journal {name}: {e}"))?;
-        // The last ground line of each place, after the house.
-        let place = |l: &Value| match l.get("k").and_then(Value::as_str) {
-            Some("ground") => l.get("place").and_then(Value::as_str).map(str::to_string),
-            _ => None,
-        };
-        let mut last: HashMap<String, usize> = HashMap::new();
-        for (i, l) in lines.iter().enumerate() {
-            if let Some(p) = place(l) {
-                last.insert(p, i);
-            }
-        }
-        let kept: Vec<&Value> = lines
-            .iter()
-            .enumerate()
-            .filter(|(i, l)| *i == 0 || place(l).is_some_and(|p| last[&p] == *i))
-            .map(|(_, l)| l)
-            .collect();
+        let kept = compact_text(&text, &self.0.name, self.0.evaporate, random_id).map_err(|e| format!("the journal {name}: {e}"))?;
         // The new file is locked before it holds a line and keeps its lock
         // across the rename, so there is no moment the path names an unheld file.
         let tmp = format!("{name}.new");
@@ -230,30 +263,12 @@ impl Journal {
             _ => {}
         }
         let mut next = create_locked(&tmp)?;
-        let out: String = kept.iter().map(|l| json::write(l) + "\n").collect();
+        let out = text_of(&kept);
         next.write_all(out.as_bytes())
             .and_then(|()| std::fs::rename(&tmp, path))
             .map_err(|e| format!("the journal {name}: cannot rewrite it ({e})"))?;
         *held = next;
-        Ok(kept.into_iter().cloned().collect())
-    }
-
-    /// The house line of a new journal (4.5.2): a random id, the origin of its lines.
-    fn house(&self) -> Result<Value, String> {
-        let mut bytes = [0u8; 16];
-        std::io::Read::read_exact(&mut File::open("/dev/urandom").map_err(|e| e.to_string())?, &mut bytes)
-            .map_err(|e| format!("a journal id: /dev/urandom is unreadable ({e})"))?;
-        let id: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
-        Ok(Obj::new()
-            .str("k", "house")
-            .int("v", VERSION)
-            .str("id", id)
-            .str("net", self.0.name.clone())
-            .set(
-                "evaporate",
-                Value::float(self.0.evaporate).ok_or("the ground's evaporate is not finite")?,
-            )
-            .build())
+        Ok(kept)
     }
 
     /// One line, written through (4.5.2): a single `write`, no `fsync`. A write
