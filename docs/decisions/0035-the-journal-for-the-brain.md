@@ -318,7 +318,6 @@ signing of the journal (agreement, not authentication).
 2. A journal written under another `evaporate`: **refuse it.**
 3. **SPEC text now**: the drafts of 4.5.1 and 4.5.2 and their fixtures go in with J1 and J2.
 4. The first slice's read path: **the vault's program reads its own journal.**
-
 5. Per-item deposits with `each` (1b): **option 1, as a record of its own** (a SPEC 4.5 change with
    fixtures), opened after the first brain demo (J3), which deposits one note per answer and does not
    wait for it.
