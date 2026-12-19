@@ -12,6 +12,26 @@ and the fixtures) and one engine that runs it, in Rust. Until
 library, a TypeScript reference engine and a Python engine; the commit before
 that decision's build has them.
 
+## Pull requests
+
+Pull requests are welcome, from a one-line doc fix to a new engine. What makes one easy to merge:
+
+- **One change per PR**, with the why in its description. A bug fix says what it observed, what it expected
+  and how to reproduce it, the shape the [open issues](https://github.com/overfocus/agent-neuron/issues) use.
+- **`npm run check` passes.** CI runs the same gate on macOS and Linux for every PR.
+- **A test that fails before the change and passes after it**, for a behaviour change. In the engine that is
+  a Rust test or a conformance fixture.
+- **SPEC and fixtures move together.** A change to what a run does comes with the SPEC text that says so and
+  the fixture that pins it, never an `expect` edited to make a test pass (see
+  [The specification and the fixtures](#the-specification-and-the-fixtures)). For anything that changes the
+  SPEC, open an issue first: a decision record (`docs/decisions/`) may come before the code.
+- **Made-up data** in fixtures, examples and traces: no real names, emails or paths.
+- **Small and standard.** The engine uses the Rust standard library only; a new dependency needs a reason and
+  an issue first. The neuron interface stays small: an option before a method, a default that does nothing
+  before a setting everyone must learn.
+
+Not sure where to start? The README's [Come build it](README.md#come-build-it) lists ways in.
+
 ## Set-up
 
 - A Rust toolchain (`cargo` on your PATH, for example from rustup). The engine
