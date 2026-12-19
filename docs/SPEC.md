@@ -975,6 +975,8 @@ composed network's inner file MUST NOT declare one; the scope question waits.
   `max(0, base + effectiveValue(to))^power`; `base` 1, `power` 1, `seed` 0 as the
   defaults. A total weight of 0 forwards nothing, reported like a `to` of `[]`
   (4.4). A reply that names a `to` never draws, nor does an injection (4.1).
+  The replies drawn for are the outer network's: a reply inside a composed
+  neuron forwards as if no `ground` were declared (2.6).
 - **The generator is pinned.** The engine keeps one 32-bit state, started at
   `seed`, drawn exactly once per omitted-`to` reply — whatever the outcome,
   however few the links (for a neuron with `each`, 2.4: once per item, in the

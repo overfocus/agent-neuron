@@ -3,6 +3,10 @@
 // listed in mutants.json as exact text edits to one source file. Each must
 // fail at least one conformance fixture or probe: that is what shows the
 // fixtures pin the rule, now that one engine checks them (decision 0023).
+// A rule the scripted fixtures cannot reach (an `http` neuron runs only on the
+// real host, CONFORMANCE section 9) names an engine test instead:
+// `"test": ["http", "http_timeout"]` is `cargo test --test http http_timeout`,
+// run on the mutant after the fixtures, and a failing test is a catch.
 //
 //   node rust-engine/mutants/run.mjs               every mutant; exit 1 if one survives
 //   node rust-engine/mutants/run.mjs --only <text> the mutants whose name contains <text>
@@ -107,6 +111,19 @@ function conform(stopAtFirst) {
   return { failed };
 }
 
+// The named engine test of a mutant: a test that fails shows the bug, and one
+// that cannot run shows nothing. Null when it passed.
+function engineTest(copy, test) {
+  const run = spawnSync('cargo', ['test', '-q', '--test', test[0], ...test.slice(1)], {
+    cwd: copy,
+    env: { ...process.env, CARGO_TARGET_DIR: target },
+    encoding: 'utf8',
+    maxBuffer: 64 << 20,
+    timeout: BUILD_MS,
+  });
+  return run.status === 0 ? null : `${test.join(' ')} exited ${run.status ?? run.signal ?? run.error}`;
+}
+
 const survivors = [];
 try {
   cleanUp();
@@ -115,7 +132,7 @@ try {
   rmSync(join(target, 'debug', 'incremental'), { recursive: true, force: true });
   mkdirSync(scratch, { recursive: true });
   const copy = join(scratch, 'rust-engine');
-  for (const part of ['Cargo.toml', 'Cargo.lock', 'build.rs', 'src']) cpSync(join(crate, part), join(copy, part), { recursive: true });
+  for (const part of ['Cargo.toml', 'Cargo.lock', 'build.rs', 'src', 'tests']) cpSync(join(crate, part), join(copy, part), { recursive: true });
   symlinkSync(join(root, 'docs'), join(scratch, 'docs'));
   symlinkSync(join(root, 'spec'), join(scratch, 'spec'));
   mkdirSync(target, { recursive: true });
@@ -130,6 +147,13 @@ try {
       console.error(`the unmutated engine already fails: ${base.broke ?? base.failed.join(', ')}`);
       process.exitCode = 2;
     }
+    for (const m of mutants) {
+      const bad = m.test && engineTest(copy, m.test);
+      if (bad) {
+        console.error(`the unmutated engine already fails the test of "${m.name}": ${bad}`);
+        process.exitCode = 2;
+      }
+    }
   }
 
   if (process.exitCode !== 2) {
@@ -137,8 +161,13 @@ try {
       const original = readFileSync(join(copy, m.file), 'utf8');
       writeFileSync(join(copy, m.file), mutated.get(m));
       let error;
+      let tested; // the engine test's verdict, run while the mutant is still in the copy
       try {
         error = build(copy);
+        if (!error && m.test) {
+          const first = conform(!all);
+          tested = { first, bad: first.failed.length || first.broke ? null : engineTest(copy, m.test) };
+        }
       } finally {
         writeFileSync(join(copy, m.file), original);
       }
@@ -147,8 +176,10 @@ try {
         survivors.push(`${m.name} (does not build)`);
         continue;
       }
-      const { failed, broke } = conform(!all);
-      if (broke) console.log(`caught ${m.name} <- ${broke}`);
+      const { failed, broke } = tested?.first ?? conform(!all);
+      const bad = tested?.bad;
+      if (bad) console.log(`caught ${m.name} <- test ${bad}`);
+      else if (broke) console.log(`caught ${m.name} <- ${broke}`);
       else if (failed.length) console.log(`caught ${m.name} <- ${all ? failed.join(', ') : failed[0]}`);
       else {
         console.log(`LIVED  ${m.name}`);
