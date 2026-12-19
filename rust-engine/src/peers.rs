@@ -2815,7 +2815,7 @@ mod tests {
         assert!(matches!(call(Value::Str(PANIC_FOR_A_TEST.to_string())), GraphOut::Failed(_)));
         assert!(matches!(call(Value::Int(2)), GraphOut::Answer(_)));
         let text = std::fs::read_to_string(&path).expect("the journal");
-        let last = text.lines().filter(|l| l.contains("\"ground\"")).last().expect("a ground line");
+        let last = text.lines().rfind(|l| l.contains("\"ground\"")).expect("a ground line");
         assert!(last.contains("\"v\":2"), "{text}");
         let _ = std::fs::remove_dir_all(&dir);
     }

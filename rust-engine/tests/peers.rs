@@ -4697,8 +4697,7 @@ fn a_hosted_graph_keeps_its_ground_in_a_journal() {
         let text = std::fs::read_to_string(&journal).expect("the journal");
         let last = text
             .lines()
-            .filter(|l| l.contains("\"ground\""))
-            .last()
+            .rfind(|l| l.contains("\"ground\""))
             .unwrap_or_else(|| panic!("no ground line: {text} / {}", stderr(&remote)));
         assert!(last.contains(&format!("\"v\":{expected}")), "after worker {expected}: {text}");
     }
