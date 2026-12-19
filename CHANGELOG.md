@@ -3,6 +3,21 @@
 One section per release (a tag `v0.N.P` on `main`, [decision 0029](docs/decisions/0029-release-identity.md)).
 What each release speaks is in [docs/VERSIONS.md](docs/VERSIONS.md).
 
+## v0.19.1 (2026-12-19)
+
+Format minor 0.15, unchanged; trace 1; level 1 protocol 1; peer wire 2. 480 fixtures, unchanged.
+
+- **The journal on the page** ([decision 0036](docs/decisions/0036-the-journal-on-the-page.md)): the page host
+  (the engine as WebAssembly) carries a ground between visits. `openPage(..., { journal })` takes the text the page
+  stored (`''` or `null` for a new journal), `page.journal()` hands back the whole text to store, or `null` when
+  nothing changed, and `carry` opens a second tab read-only: it carries the trail and keeps nothing. The engine
+  applies every rule about lines (SPEC 4.5.1, 4.5.2: refusals at open, compaction, the `run` and `ground` lines);
+  the page stores. `now` is the run's wall start. SPEC Appendix C only (informative). The seven running journal
+  fixtures now run on the page host too, and it refuses the nine that refuse; `npm run engine:page:test` (Node)
+  covers a reopen a day later.
+- **The page host builds for WebAssembly again** (issue #105): v0.19.0's journal lock used unix-only calls.
+  `npm run check` now checks the page host for wasm32 where that target is installed.
+
 ## v0.19.0 (2026-12-19)
 
 Format minor 0.15, unchanged: no network file needs a new version. Trace format 1 (one additive header member,
