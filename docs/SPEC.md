@@ -1957,7 +1957,11 @@ to the text, what it leaves out and what it chose where the text is silent. Its 
   cannot state that one. A call under both takes its neuron's place first and keeps it while it waits for the
   engine's; a neuron placed on a peer has its `maxInflight` held by the engine that holds its calls.
 - **The journal** (4.5.1, 4.5.2, [decision 0035](decisions/0035-the-journal-for-the-brain.md)): `run --journal <file>`
-  and `peer --network <file> --journal <file>` (the page host and MCP's `run_network` offer none). The network
+  and `peer --network <file> --journal <file>` (MCP's `run_network` offers none). The page host
+  ([decision 0036](decisions/0036-the-journal-on-the-page.md)) takes a journal's lines from its page and hands back
+  the journal to store, whole: the engine does every rule about lines (4.5.1, 4.5.2: the refusals, the compaction at
+  load, the `run` and `ground` lines) and the page does the storing, keeps the one-writer rule (a second tab carries
+  the trail and keeps nothing) and steps run time at the wall's rate, so a line's instant is a wall instant. The network
   needs a `name` and a `ground`. Time zero is taken when the run's serve programs are ready (a hosted file's,
   at its first call), the wall clock read then: that instant is the `run` line's `start`, and entries carried
   from the file are counted from it. The file is created owner-only; a second engine on it is refused. `peer

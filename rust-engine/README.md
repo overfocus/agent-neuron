@@ -570,6 +570,11 @@ the work records of forgotten traces (the `Works` list's front, read as done onc
 memory holds what the open traces need however long the page runs; `page_stats` (`stats()` in
 `page.mjs`) shows it.
 
+A journal (decision 0036): `openPage`'s `journal` option is the stored text (`''` a new journal), `carry` the same
+read-only (a second tab), `now` the wall instant of the run's start (default `Date.now()`); the page steps run time
+at the wall's rate and stores `page.journal()`, the whole text, whenever it is not `null`. `page_open_journal` and
+`page_journal_text` are the engine's side; `npm run engine:page:test` runs `web/page.test.mjs`.
+
 ## A live run — `run --inputs -` (decision 0020, S4a and S4b)
 
 `run <file> --inputs - --stream <path>` takes its injections from standard input as they arrive, one

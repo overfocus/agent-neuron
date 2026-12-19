@@ -873,6 +873,14 @@ pub trait Programs: Send {
     fn call(&mut self, prog: &str, input: &Value, t: i64) -> Value;
 }
 
+/// The page host's journal: see `Engine::page_open_journal`.
+struct PageJournal {
+    base: Vec<Value>,
+    appended: std::sync::Arc<std::sync::Mutex<Vec<Value>>>,
+    keep: bool,
+    sent: Option<usize>,
+}
+
 pub struct Engine {
     inputs: Vec<Input>,
     pending_obs: Vec<ObsInject>,
@@ -1002,6 +1010,10 @@ pub struct Engine {
     journal: Option<(crate::journal::Journal, i64)>,
     /// The wall instant the carried entries' `at` are counted from.
     carry_start: i64,
+    /// The page host's journal (decision 0036): the compacted lines the run
+    /// started from, what it appends, and how many lines the page was last
+    /// handed (`None`: never; `keep` false: nothing is kept).
+    page_journal: Option<PageJournal>,
     /// The places the plant carried (the trace header's `carried`).
     carried: usize,
     /// The peers this run dispatches to (decision 0013), when `--peers` named
@@ -1125,6 +1137,7 @@ impl Engine {
             carry_in: None,
             journal: None,
             carry_start: 0,
+            page_journal: None,
             carried: 0,
             peers: None,
             confine: None,
@@ -1166,6 +1179,47 @@ impl Engine {
         eng.live_inputs = true;
         eng.answer_sink = Some(Box::new(|_: &str| {}));
         eng
+    }
+
+    /// The page host's journal (decision 0036, SPEC 4.5.1, 4.5.2): `text` is the journal
+    /// as the page stored it ('' is a new journal, whose house takes `id`), checked and
+    /// compacted as `run --journal` does it, carried with the run's time zero at wall
+    /// instant `start`. With `keep` the run's lines are kept for `page_journal_text`; without,
+    /// the trail is carried and nothing is kept. Refused (nothing is stored by then) for
+    /// what the lines or the network do not agree with. Before `plant`.
+    pub fn page_open_journal(&mut self, net: &crate::net::Network, text: &str, id: &str, start: i64, keep: bool) -> Result<(), String> {
+        let ground = net.ground.as_ref().ok_or("a journal, and the network declares no ground (4.5.2)")?;
+        let base = crate::journal::compact_text(text, &net.name, ground.evaporate, || Ok(id.to_string()))?;
+        self.carry(base.clone(), start);
+        let appended = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        if keep {
+            self.set_journal(crate::journal::Journal::memory(appended.clone()));
+        }
+        self.page_journal = Some(PageJournal {
+            base,
+            appended,
+            keep,
+            sent: None,
+        });
+        Ok(())
+    }
+
+    /// The journal as it stands now, the whole text for the page to store: the compacted
+    /// lines, the `run` line, every line appended since. `None` when the page kept none or
+    /// nothing changed since the last call; the first call after the open always answers.
+    pub fn page_journal_text(&mut self) -> Option<String> {
+        let pj = self.page_journal.as_mut()?;
+        if !pj.keep {
+            return None;
+        }
+        let appended = pj.appended.lock().unwrap_or_else(|e| e.into_inner());
+        if pj.sent == Some(appended.len()) {
+            return None;
+        }
+        pj.sent = Some(appended.len());
+        let mut all = pj.base.clone();
+        all.extend(appended.iter().cloned());
+        Some(crate::journal::text_of(&all))
     }
 
     /// The page host's next wake-up, in ms of the run, if any.

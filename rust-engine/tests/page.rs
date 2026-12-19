@@ -79,6 +79,9 @@ fn scripted(fx: &fixture::Fixture, dir: &Path) -> Option<Vec<Value>> {
     let mut eng = Engine::new(fx.inputs.clone(), fx.script.clone(), fx.script.clone(), fx.ping_every, Vec::new());
     let (seen, sink) = capture();
     eng.set_stream(sink);
+    if let Some(lines) = &fx.journal {
+        eng.carry(lines.clone(), 0);
+    }
     eng.plant(&net.0, &net.1, Some(&dir.to_path_buf())).ok()?;
     eng.start_serves_err().is_none().then_some(())?;
     let out = eng.run();
@@ -89,12 +92,17 @@ fn scripted(fx: &fixture::Fixture, dir: &Path) -> Option<Vec<Value>> {
     Some(events)
 }
 
-/// The same fixture on the page host.
-fn paged(fx: &fixture::Fixture, raw: &Value, dir: &Path) -> Result<Vec<Value>, String> {
+/// The same fixture on the page host: its events, and the journal's text at the end (a
+/// fixture with a `journal` hands it in as the page's stored text, kept).
+fn paged(fx: &fixture::Fixture, raw: &Value, dir: &Path) -> Result<(Vec<Value>, Option<String>), String> {
     let net = runner::load_network_tree(&dir.join(&fx.network_path)).map_err(|e| e.join("; "))?;
     let mut eng = Engine::paged(Box::new(played(raw)), fx.ping_every);
     let (seen, sink) = capture();
     eng.set_stream(sink);
+    if let Some(lines) = &fx.journal {
+        let stored: String = lines.iter().map(|l| json::write(l) + "\n").collect();
+        eng.page_open_journal(&net.0, &stored, "page-id", 0, true)?;
+    }
     eng.plant(&net.0, &net.1, Some(&dir.to_path_buf()))?;
     if let Some(why) = eng.refusal() {
         return Err(why.to_string());
@@ -131,7 +139,7 @@ fn paged(fx: &fixture::Fixture, raw: &Value, dir: &Path) -> Result<Vec<Value>, S
         return Err(format!("a let-go work record was written to: {}", json::write(&stats)));
     }
     let events = seen.lock().unwrap().clone();
-    Ok(events)
+    Ok((events, eng.page_journal_text()))
 }
 
 fn fixtures(dir: &Path, out: &mut Vec<PathBuf>) {
@@ -148,8 +156,8 @@ fn fixtures(dir: &Path, out: &mut Vec<PathBuf>) {
 
 /// Can the page host run this fixture? It asks programs: no person, no
 /// composed file, no shared process; and the runner's two-run rules and
-/// failing stream are the runner's, not the host's. The page host carries no
-/// ground (decision 0035: it keeps no files), so a `journal` fixture is not its.
+/// failing stream are the runner's, not the host's. A `journal` fixture is its
+/// (decision 0036): the lines are the page's stored text.
 ///
 /// One fixture is not the page host's by design: its scripted run is over at a
 /// kill (6.2 rule 6) and so never restarts the process that crashed, while the
@@ -161,7 +169,6 @@ fn hostable(dir: &Path, fx: &fixture::Fixture, raw: &Value) -> bool {
         && fx.pending.is_none()
         && !fx.refuses
         && fx.observer.is_empty()
-        && fx.journal.is_none()
         && fx.expect_without.is_none()
         && !fx.stream_fails
         && !json::write(raw).contains("\"as\"")
@@ -174,7 +181,7 @@ fn the_page_host_runs_every_fixture_it_can_host_as_the_scripted_host_does() {
     fixtures(&root.join("fixtures"), &mut dirs);
     fixtures(&root.join("probes"), &mut dirs);
     dirs.sort();
-    let (mut same, mut refused) = (0, 0);
+    let (mut same, mut refused, mut journals, mut with_journal) = (0, 0, 0, 0);
     let mut differ = Vec::new();
     for dir in &dirs {
         let path = dir.join("fixture.json");
@@ -187,7 +194,23 @@ fn the_page_host_runs_every_fixture_it_can_host_as_the_scripted_host_does() {
         match paged(&fx, &raw, dir) {
             Err(why) if why.contains("page host does not run") => refused += 1,
             Err(why) => differ.push(format!("{}: {}", dir.display(), why)),
-            Ok(got) => {
+            Ok((got, journal)) => {
+                if let Some(expected) = &fx.expect_journal {
+                    let text = journal.unwrap_or_default();
+                    let all: Vec<Value> = text.lines().map(|l| json::parse(l).unwrap()).collect();
+                    let tail = &all[all.len().saturating_sub(expected.len())..];
+                    if tail.len() != expected.len() || !tail.iter().zip(expected).all(|(a, b)| a.deep_eq(b)) {
+                        differ.push(format!(
+                            "{}: journal lines: expected {:?} / page {:?}",
+                            dir.display(),
+                            expected.iter().map(json::write).collect::<Vec<_>>(),
+                            tail.iter().map(json::write).collect::<Vec<_>>()
+                        ));
+                        continue;
+                    }
+                    journals += 1;
+                }
+                with_journal += usize::from(fx.journal.is_some());
                 let first = want.iter().zip(got.iter()).position(|(a, b)| !a.deep_eq(b));
                 if got.len() == want.len() && first.is_none() {
                     same += 1;
@@ -205,6 +228,10 @@ fn the_page_host_runs_every_fixture_it_can_host_as_the_scripted_host_does() {
         }
     }
     assert!(differ.is_empty(), "{} same, and these differ:\n{}", same, differ.join("\n"));
+    assert!(
+        journals >= 1 && with_journal >= 7,
+        "{journals} journals compared, {with_journal} journal fixtures ran"
+    );
     assert!(same >= 100, "only {same} fixtures ran on the page host ({refused} refused)");
     eprintln!("{same} fixtures ran the same on the page host; {refused} it refuses");
 }
@@ -321,4 +348,31 @@ fn a_page_host_with_no_ping_interval_still_advances() {
     });
     let now = rx.recv_timeout(std::time::Duration::from_secs(20)).expect("advance(50) returned");
     assert_eq!(now, 50);
+}
+
+/// Decision 0036: the page host's open refuses what the stored lines or the network do not
+/// agree with, as `run --journal` does, before a thing is stored. Each refusing journal fixture
+/// is refused by the open, except the empty one: an empty stored text is a new journal there
+/// (4.5.2), a page's `''`, where 4.5.1's empty carried ground is refused.
+#[test]
+fn the_page_host_refuses_the_journals_the_fixtures_refuse() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../spec/fixtures/journal");
+    let mut dirs = Vec::new();
+    fixtures(&root, &mut dirs);
+    dirs.sort();
+    let mut refused = 0;
+    for dir in &dirs {
+        let path = dir.join("fixture.json");
+        let fx = fixture::load(&path.to_string_lossy()).unwrap();
+        let raw = json::parse(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        let Some(lines) = &fx.journal else { continue };
+        if !fx.refuses || lines.is_empty() {
+            continue;
+        }
+        match paged(&fx, &raw, dir) {
+            Err(_) => refused += 1,
+            Ok(_) => panic!("{}: the page host ran a journal it must refuse", dir.display()),
+        }
+    }
+    assert!(refused >= 8, "only {refused} refusals were checked");
 }
