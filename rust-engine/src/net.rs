@@ -2216,6 +2216,17 @@ fn check_graph(net: &Network, scan: &Scan, out: &mut Vec<Diag>) {
         // A refused `count` (0) or `group` was said already.
         match (count_of(&l.from), count_of(&l.to), l.group_said) {
             (Some(0), _, _) | (_, Some(0), _) => {}
+            // A counted entry paired with itself would link each copy only to itself; all to all is not built (decision 0037).
+            (Some(_), Some(_), true) if l.from == l.to => push(
+                span,
+                scan,
+                "to",
+                &format!(
+                    "links[{}]: a group link from '{}' to itself pairs each copy with itself only; copies reaching each other (all to all) is not built (2.11)",
+                    i, l.from
+                ),
+                out,
+            ),
             // Two counted ends are pairs, copy i to copy i, when their counts are equal.
             (Some(a), Some(b), true) if a != b => push(
                 span,

@@ -497,7 +497,7 @@ neuron's file, a `retry` with a `wait`, with more `times` than the file's, or ov
 that is not `true`, one on a `human`, `source` or `network` neuron, one with a `threshold` above 1, or one in a neuron's own
 file (2.4, 2.10) (errors); a `count` that is not an integer from 1 to 100000, one on a `source`, `human` or `network`
 neuron, or one in a neuron's own file (2.4, 2.10); a link to or from a counted entry without `"group": true`, a `group`
-that is not `true`, a group link with no counted end, one between two counted entries of different counts (2.11), a copy id that is not an id (over 64 characters), an id
+that is not `true`, a group link with no counted end, one between two counted entries of different counts or from a counted entry to itself (2.11), a copy id that is not an id (over 64 characters), an id
 that is also a copy's, a composed file's `entry` or `exit` or the ground's `deposit.by` naming a counted entry, and
 counted entries declaring more than 100000 neurons in one file (2.11) (errors); each refusal of `count` or `group` is
 said once: a refused one still marks its entry counted, or its link a group link, to the rules after it; a settings file of a neuron that lists `env` names that cannot be read, or with a line that is not
@@ -713,7 +713,8 @@ of `from` to copy *i* of `to`, in copy order (`{"from": "deer", "to": "grass", "
 counted 3 is `deer-0 -> grass-0`, `deer-1 -> grass-1`, `deer-2 -> grass-2`: no copy is linked to a copy
 of another number). A paired link needs no field beyond `group`: two counted ends of one count mean no
 other thing, and two counted ends of different counts are refused, never paired as far as the shorter
-reaches. Each end is still one entry, so a link back from `to` to `from` is its own paired link, and
+reaches. A group link from a counted entry to itself is refused: paired, it would link each copy to itself
+alone, and copies that reach each other are not built (decision 0037). Each end is still one entry, so a link back from `to` to `from` is its own paired link, and
 the copies of two entries that name one shared file (2.10) are paired the same way. A paired link
 joins copies and nothing else: a copy has no link to a copy of another number, so a reply's `to` (3.2) naming
 the other entry reaches the one copy of it the neuron links to. Where the copies run is the

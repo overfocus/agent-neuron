@@ -1,0 +1,31 @@
+{
+  "version": 0,
+  "name": "refuses-a-paired-group-link-from-an-entry-to-itself",
+  "description": "A group link from a counted entry to itself is refused: paired, each copy would link to itself alone, and copies that reach each other are not built (2.11).",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "d",
+      "run": [
+        "neuron-d"
+      ],
+      "count": 3,
+      "maxHops": 4
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "d",
+      "group": true
+    },
+    {
+      "from": "d",
+      "to": "d",
+      "group": true
+    }
+  ]
+}

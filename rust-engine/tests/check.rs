@@ -1064,6 +1064,10 @@ fn check_takes_count_and_refuses_each_misuse_on_its_own_rule() {
             "pairs copy i with copy i: 'd' has 3 copies, 'e' has 2",
         ),
         (
+            "count/refuses-a-paired-group-link-from-an-entry-to-itself",
+            "a group link from 'd' to itself pairs each copy with itself only",
+        ),
+        (
             "count/refuses-a-link-between-two-counted-entries-without-group",
             "'d' is counted (3 copies): its links say \"group\": true",
         ),

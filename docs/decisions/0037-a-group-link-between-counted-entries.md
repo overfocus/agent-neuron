@@ -1,6 +1,6 @@
 # Decision record 0037: a group link between two counted entries (2026-12-19)
 
-**Status: proposed.** Kevin decides at the merge. Issue #102. The record is written with its build on
+**Status: decided (Kevin, 2026-12-19): every recommendation, questions 1 to 7.** Issue #102. The record is written with its build on
 `feat/paired-group` (SPEC 2.11, fixtures, engine, mutants), so each answer below can be read against the
 code; a different answer is a small change, named under each question.
 
@@ -117,4 +117,7 @@ its network is a mismatch and still refused), `refuses-a-link-between-two-counte
 
 ## Kevin's answers
 
-(Not yet answered.)
+Kevin, 2026-12-19: questions 1 to 6 as recommended (copy i to copy i; no new field; different counts
+refused; no new format minor; no placement change; a reply's `to` reaches the one paired copy). Question 7:
+refuse a group link from a counted entry to itself (SPEC 2.11; fixture
+`count/refuses-a-paired-group-link-from-an-entry-to-itself`; one mutant).
