@@ -57,7 +57,11 @@ neuron gets the bare payload:
 ```
 
 **Level 1** (`"serve": [...]`): one long-lived process, JSON lines. Use it for
-speed or for state kept between calls.
+speed or for state kept between calls. A level 0 call costs a process start and
+then, in this repository's engine, a settle of 100 ms after the process exits
+(Appendix C), so a neuron called many
+times a second (a game's tick, a swarm's step) belongs at level 1; level 0 suits
+one-off work.
 
 ```python
 import json, sys
