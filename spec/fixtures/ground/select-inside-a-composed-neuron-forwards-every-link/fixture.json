@@ -1,6 +1,6 @@
 {
   "fixture": 0,
-  "description": "The ground of SPEC 4.5 belongs to the network that declares it: \"Without the field this section does not apply and every out-link counts 1\", and 4.4 routes by the draw only for \"a network that declares `ground`\". The inner file declares none, so inside diag e's omitted-to reply goes along both its links, and x (threshold 2, fed by e and by p) runs. A draw inside would send e's reply down one link and x would never reach its threshold. Outside, diag's answer is drawn and b is its only link.",
+  "description": "SPEC 4.5: \"The replies drawn for are the outer network's: a reply inside a composed neuron forwards as if no `ground` were declared (2.6).\" The ground belongs to the network that declares it: \"Without the field this section does not apply and every out-link counts 1\", and 4.4 routes by the draw only for \"a network that declares `ground`\". The inner file declares none, so inside diag e's omitted-to reply goes along both its links, and x (threshold 2, fed by e and by p) runs. A draw inside would send e's reply down one link and x would never reach its threshold. Outside, diag's answer is drawn and b is its only link.",
   "inputs": [{"at":0,"source":"s","payload":"go"}],
   "script": {
     "diag/e": {"calls":[{"after":1,"reply":{"answer":"e"}}]},
