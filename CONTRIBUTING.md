@@ -57,9 +57,9 @@ npm run check          # the whole gate, in this order:
 npm run engine:fmt     #   cargo fmt --check (max_width 140, rust-engine/rustfmt.toml)
 npm run engine:clippy  #   cargo clippy --release --all-targets -- -D warnings
 npm run engine:test    #   cargo test --release, one test at a time
-npm run engine:page:test   # builds the page host and runs rust-engine/web/page.test.mjs (Node: the journal on the page)
 npm run engine:page:check  # cargo check of the page host for wasm32 (skipped, with a line, without that rustup target)
 npm run conform        #   builds, then neuron-engine conform spec/fixtures and conform spec/probes
+npm run engine:page:test   # not part of check (needs the wasm32 target): builds the page host and runs rust-engine/web/page.test.mjs
 npm run engine:build   # cargo build --release → rust-engine/target/release/neuron-engine
 npm run demo:network   # builds, then runs the alert storm from its network file (about 7 s); `-- <network file>` for another
 npm run demo:human     # builds, then runs a network with a human neuron: open the address it prints on stderr and answer

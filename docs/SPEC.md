@@ -1962,7 +1962,7 @@ to the text, what it leaves out and what it chose where the text is silent. Its 
   the journal to store, whole: the engine does every rule about lines (4.5.1, 4.5.2: the refusals, the compaction at
   load, the `run` and `ground` lines) and the page does the storing, keeps the one-writer rule (a second tab carries
   the trail and keeps nothing) and steps run time at the wall's rate, so a line's instant is a wall instant. The network
-  needs a `name` and a `ground`. Time zero is taken when the run's serve programs are ready (a hosted file's,
+  needs a `name` and a `ground`. On `run` and `peer`, time zero is taken when the run's serve programs are ready (a hosted file's,
   at its first call), the wall clock read then: that instant is the `run` line's `start`, and entries carried
   from the file are counted from it. The file is created owner-only; a second engine on it is refused. `peer
   --replant` reads the file again for the engine it plants. A file the worker hosts may declare a `ground`

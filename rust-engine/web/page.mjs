@@ -18,7 +18,7 @@
 // for a `run`, `{answer: P}`, `{quiet: true}`, `{error: "..."}`.
 //
 // A journal (decision 0036, SPEC 4.5.1, 4.5.2): the option `journal` is the text the page stored
-// ('' for a new journal; absent: none kept, as before), `carry` the same text read-only (a second tab:
+// ('' or null, what getItem gives on a first visit, for a new journal; absent: none kept, as before), `carry` the same text read-only (a second tab:
 // the trail is carried and nothing kept). The network needs a `name` and a `ground`. The open refuses
 // what the text does not agree with, before the page has stored anything. `page.journal()` returns the
 // whole text to store now (`localStorage.setItem(key, text)`), or null when nothing changed since the
@@ -79,7 +79,8 @@ export async function openPage(wasm, network, programs, { pingEvery = 3_600_000,
   const text = typeof network === 'string' ? network : JSON.stringify(network);
   let jopts = '';
   if (journal !== undefined || carry !== undefined) {
-    const stored = journal ?? carry;
+    // localStorage.getItem gives null on a first visit: that is a new journal, as '' is.
+    const stored = (journal !== undefined ? journal : carry) ?? '';
     if (journal !== undefined && carry !== undefined) throw new Error('give journal or carry, not both');
     if (typeof stored !== 'string') throw new Error('the journal is the stored text, a string');
     const start = now ?? Date.now();

@@ -118,7 +118,9 @@ digest (`contract.rs` hashes SPEC.md), as any SPEC edit does.
 - `rust-engine/tests/page.rs`: drop `fx.journal.is_none()` from `hostable`. The 7 journal fixtures that run are
   run by the page host with the lines carried at start 0, their events compared as today and the lines it
   appends compared with `expectJournal`. The 10 that refuse go to a second test: the page host's open refuses
-  each (`hostable` skips every refusal today, so this test is new).
+  each (`hostable` skips every refusal today, so this test is new). As built: 9 of them, for their journal; the
+  empty list is skipped, because on the page an empty stored text is a new journal (4.5.2's empty file), not
+  4.5.1's empty list.
 - A Node test of `page.mjs` on the WebAssembly build (Node 22 has `crypto` and `WebAssembly`; `localStorage` and
   `navigator.locks` stubbed): a new journal gets a house with a 32-hex `id`; a deposit returns a text with the
   `run` line and one `ground` line at `start + t`; a second open from that text with every instant moved a day

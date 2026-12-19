@@ -370,9 +370,10 @@ fn the_page_host_refuses_the_journals_the_fixtures_refuse() {
             continue;
         }
         match paged(&fx, &raw, dir) {
-            Err(_) => refused += 1,
+            Err(e) if e.contains("journal") || e.contains("4.5") => refused += 1,
+            Err(e) => panic!("{}: refused, but not for its journal: {e}", dir.display()),
             Ok(_) => panic!("{}: the page host ran a journal it must refuse", dir.display()),
         }
     }
-    assert!(refused >= 8, "only {refused} refusals were checked");
+    assert!(refused >= 9, "only {refused} refusals were checked");
 }
