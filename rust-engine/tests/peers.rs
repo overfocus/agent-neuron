@@ -4211,9 +4211,9 @@ fn a_forward_to_many_neurons_on_a_peer_crosses_once() {
 }}
 "#,
             neuron("m1", "0.1"),
-            neuron("m2", "0.4"),
-            neuron("m3", "0.7"),
-            neuron("m4", "1.0")
+            neuron("m2", "1.1"),
+            neuron("m3", "2.1"),
+            neuron("m4", "3.1")
         ),
     );
     let inputs = temp.write("inputs.jsonl", INPUTS);
