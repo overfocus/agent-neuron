@@ -36,9 +36,9 @@ pub fn start(neuron: &str, allow: Vec<String>) -> Result<(u16, String), String> 
         .spawn(move || {
             for client in listener.incoming().flatten() {
                 let (neuron, allow, authorization) = (neuron.clone(), allow.clone(), authorization.clone());
-                let _ = std::thread::Builder::new()
-                    .name("proxy-conn".into())
-                    .spawn(move || serve(client, &neuron, &allow, &authorization));
+                // Refused, the closure and its client go: the connection closes
+                // at once, and the program's request fails, never waits.
+                let _ = crate::host::spawn_thread("proxy-conn", move || serve(client, &neuron, &allow, &authorization));
             }
         })
         .map_err(|e| format!("a proxy cannot start ({})", e))?;
@@ -96,13 +96,17 @@ fn serve(mut client: TcpStream, neuron: &str, allow: &[String], authorization: &
         return;
     };
     // Bytes both ways until either side is done; then both ends are closed.
-    let up = std::thread::spawn(move || {
+    // A refused thread ends the connection (both ends close as they drop).
+    let spawned = crate::host::spawn_thread("proxy-up", move || {
         let _ = std::io::copy(&mut client_in, &mut upstream);
         let _ = upstream.shutdown(Shutdown::Write);
     });
+    if spawned.is_err() {
+        return;
+    }
     let _ = std::io::copy(&mut upstream_in, &mut client);
+    // Both ends closed: the other direction's thread ends and drops its own.
     let _ = client.shutdown(Shutdown::Both);
-    let _ = up.join();
 }
 
 /// The request's head, through its blank line (and whatever came with it).

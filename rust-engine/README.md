@@ -137,8 +137,9 @@ of my own, written into a scratch directory outside the repository.
 - The real host (`host.rs`), std library plus `kill`, `pipe`, `read`,
   `signal` and `write` (extern "C", POSIX): one process per call in its own
   process group (`process_group(0)`), one JSON value to stdin then closed
-  (never a blocking step: the write happens in its own thread), the 1 MiB cap
-  on a level 0 output and on a level 1 line, one long-lived process per serve
+  (never a blocking step: the write happens in a thread of its own), the 1 MiB cap on a level 0 output and on a
+  level 1 line, every thread of a call taken before its program starts (a thread
+  the system refuses is an `exit 127:` error, with nothing run), one long-lived process per serve
   neuron with slots, the `re` counter, queues, pings and the restart backoff
   of SPEC 3.2 (`f` counts: not ready, a life under 1000 ms after ready, or
   killed as hung; a pong or a life of at least 1000 ms that does not end in a

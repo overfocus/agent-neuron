@@ -492,7 +492,23 @@ pub fn install_signal_teardown() {
     if unsafe { pipe(fds.as_mut_ptr()) } != 0 {
         return; // without a pipe, the default disposition ends us cleanly
     }
-    SIGNAL_WRITE.store(fds[1], Ordering::SeqCst);
+    let (read_fd, write_fd) = (fds[0], fds[1]);
+    // The thread first: handlers with nobody reading their pipe would swallow
+    // an interrupt. Refused, the default dispositions stay and end us cleanly.
+    let started = start_thread("signal-teardown", move || {
+        let mut buf = [0u8; 1];
+        let n = unsafe { read(read_fd, buf.as_mut_ptr() as *mut core::ffi::c_void, 1) };
+        if n < 1 {
+            return;
+        }
+        GROUPS.end();
+        // A hangup ends with the status it always had in a shell.
+        std::process::exit(if i32::from(buf[0]) == SIGHUP { 129 } else { 130 });
+    });
+    if started.is_err() {
+        return;
+    }
+    SIGNAL_WRITE.store(write_fd, Ordering::SeqCst);
     extern "C" fn handler(sig: i32) {
         let fd = SIGNAL_WRITE.load(Ordering::SeqCst);
         if fd >= 0 {
@@ -510,19 +526,6 @@ pub fn install_signal_teardown() {
             signal(SIGHUP, handler);
         }
     }
-    thread::Builder::new()
-        .name("signal-teardown".into())
-        .spawn(move || {
-            let mut buf = [0u8; 1];
-            let n = unsafe { read(fds[0], buf.as_mut_ptr() as *mut core::ffi::c_void, 1) };
-            if n < 1 {
-                return;
-            }
-            GROUPS.end();
-            // A hangup ends with the status it always had in a shell.
-            std::process::exit(if i32::from(buf[0]) == SIGHUP { 129 } else { 130 });
-        })
-        .ok();
 }
 
 // -- Spawning ----------------------------------------------------------------
@@ -748,7 +751,7 @@ impl Settle {
     }
 
     /// One reader is done: it reached the end of its stream, or took
-    /// everything the pipe held when the settle ended (or never started).
+    /// everything the pipe held when the settle ended.
     fn reader_done(&self) {
         let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
         s.1 = s.1.saturating_sub(1);
@@ -863,12 +866,66 @@ fn read_stderr_head<R: Read + Fd>(f: &mut R, settle: &Settle, head: &Mutex<Vec<u
     });
 }
 
-/// Start a stream reader; one that cannot start counts as done at once, so
-/// the outcome never waits for a thread that does not exist.
-fn spawn_reader(name: &str, settle: &Arc<Settle>, body: impl FnOnce() + Send + 'static) {
-    if thread::Builder::new().name(name.into()).spawn(body).is_err() {
-        settle.reader_done();
+/// Start a thread, the door of every thread a call needs (the host's and the
+/// peers'; a few elsewhere start their own, and each handles a refusal there).
+/// An `Err` is the system refusing (a limit on a process's threads): the caller
+/// decides what that ends. A test can make a thread of a name be refused.
+fn start_thread(name: &str, f: impl FnOnce() + Send + 'static) -> std::io::Result<()> {
+    #[cfg(test)]
+    let refused = refusal::get();
+    #[cfg(test)]
+    if refused == name {
+        return Err(std::io::Error::other("refused for a test"));
     }
+    let builder = thread::Builder::new().name(name.into());
+    #[cfg(test)]
+    let f = move || {
+        refusal::set(refused); // the threads it starts are refused as its own would be
+        f()
+    };
+    builder.spawn(f).map(|_| ())
+}
+
+/// The refusal of a thread by name, for a test: held by the thread that set it
+/// and inherited by the threads started through `start_thread`, so tests that
+/// share a process never see each other's.
+#[cfg(test)]
+pub mod refusal {
+    use std::cell::Cell;
+    thread_local! {
+        static NAME: Cell<&'static str> = const { Cell::new("") };
+    }
+    pub fn get() -> &'static str {
+        NAME.with(|n| n.get())
+    }
+    pub fn set(name: &'static str) {
+        NAME.with(|n| n.set(name));
+    }
+    /// Refuse the threads called `name` until the guard drops.
+    pub fn refuse(name: &'static str) -> Guard {
+        set(name);
+        Guard
+    }
+    pub struct Guard;
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            set("");
+        }
+    }
+}
+
+/// A thread that waits for the work it will be handed. The program's pipes
+/// exist only after the program does, so a call takes every thread first,
+/// starts the program, and sends each its pipe: a refused thread then ends the
+/// call before anything ran, and dropping the sender ends the others.
+fn park<T: Send + 'static>(name: &str, f: impl FnOnce(T) + Send + 'static) -> Result<std::sync::mpsc::Sender<T>, String> {
+    let (tx, rx) = std::sync::mpsc::channel::<T>();
+    spawn_thread(name, move || {
+        if let Ok(work) = rx.recv() {
+            f(work);
+        }
+    })?;
+    Ok(tx)
 }
 
 // -- The host ----------------------------------------------------------------
@@ -917,11 +974,11 @@ impl Post {
     }
 }
 
-/// A named thread, so a panic names its work; the return is dropped (an http
-/// request's thread, the desk's, are joined by nothing: the process's exit
-/// ends them).
-pub fn spawn_thread(name: &str, f: impl FnOnce() + Send + 'static) {
-    thread::Builder::new().name(name.into()).spawn(f).ok();
+/// A named thread, so a panic names its work. The system may refuse one (a
+/// limit on a process's threads): the `Err` says so, and the caller ends what
+/// the thread was for, with an error, rather than leave anyone waiting.
+pub fn spawn_thread(name: &str, f: impl FnOnce() + Send + 'static) -> Result<(), String> {
+    start_thread(name, f).map_err(|e| format!("the system refused a thread: {} ({})", name, e))
 }
 
 /// One line, plus its newline, to a process's stdin, if the pipe is open:
@@ -1043,11 +1100,13 @@ impl Host {
 
     /// Start one level 0 program for the call the engine indexes at `l0`:
     /// spawn it in its own group, write the input to stdin and close it in a
-    /// thread of its own (a program that never reads a long input holds
-    /// nobody up), read stdout with the 1 MiB cap, and settle 100 ms after
+    /// thread of its own (a program that never reads holds nobody up), read
+    /// stdout with the 1 MiB cap, and settle 100 ms after
     /// the process exits before the whole outcome is delivered (decision
     /// 0001). `Ok(gid)` is the process group; a spawn failure is the error
-    /// text (an `exit 127:` at once, Appendix C).
+    /// text (an `exit 127:` at once, Appendix C). Its four threads (stdin,
+    /// stdout, stderr, the wait) are all taken before the program starts, so a
+    /// thread the system refuses is that `Err` and nothing runs.
     pub fn l0_begin(
         &mut self,
         l0: usize,
@@ -1057,26 +1116,29 @@ impl Host {
         settings: &[(String, String)],
         input: &[u8],
     ) -> Result<i32, String> {
-        let mut child = spawn(cmd, cwd, env_names, settings).map_err(|e| e.to_string())?;
-        let gid = child.id() as i32;
-        self.l0s.insert(l0, gid);
-        let stdin = child.stdin.take().expect("piped stdin");
-        let input = input.to_vec();
-        thread::Builder::new()
-            .name("l0-stdin".into())
-            .spawn(move || {
+        // Every thread the call needs is taken before the program starts: a
+        // thread the system refuses then ends the call with nothing run, and
+        // never leaves a program whose outcome nobody would report (#111). The
+        // threads wait for their pipes; a spawn that fails drops the senders
+        // and they end.
+        let head = new_head();
+        let stderr_head = Arc::new(Mutex::new(Vec::new()));
+        let settle = Settle::new(2);
+        // The input is always written by a thread of its own, never by the
+        // caller: a pipe holds as little as 512 bytes on macOS, so even a short
+        // input can block on a program that does not read, and the caller is
+        // the engine's thread, which fires the timeouts.
+        let stdin_thread = {
+            let input = input.to_vec();
+            park("l0-stdin", move |stdin: std::process::ChildStdin| {
                 let mut stdin = stdin;
                 let _ = stdin.write_all(&input);
                 drop(stdin); // closing ends the one JSON value
-            })
-            .ok();
-        let stdout = child.stdout.take().expect("piped stdout");
-        let head = new_head();
-        let head_reader = head.clone();
+            })?
+        };
         let reader_events = self.shared.clone();
-        let settle = Settle::new(2);
-        let settle_out = settle.clone();
-        spawn_reader("l0-read", &settle, move || {
+        let (head_reader, settle_out) = (head.clone(), settle.clone());
+        let read_thread = park("l0-read", move |stdout: std::process::ChildStdout| {
             #[cfg(test)]
             if l0 == probe::LATE_READER {
                 sleep_ms(3 * SETTLE_MS); // a reader the system did not schedule in time
@@ -1114,43 +1176,46 @@ impl Host {
                 }
             });
             settle_out.reader_done();
-        });
-        let stderrf = child.stderr.take().expect("piped stderr");
-        let stderr_head = Arc::new(Mutex::new(Vec::new()));
-        let stderr_reader = stderr_head.clone();
-        let settle_err = settle.clone();
-        spawn_reader("l0-stderr", &settle, move || {
+        })?;
+        let (stderr_reader, settle_err) = (stderr_head.clone(), settle.clone());
+        let stderr_thread = park("l0-stderr", move |stderrf: std::process::ChildStderr| {
             let mut f = stderrf;
             read_stderr_head(&mut f, &settle_err, &stderr_reader);
             settle_err.reader_done();
-        });
+        })?;
         let monitor = self.shared.clone();
-        thread::Builder::new()
-            .name("l0-wait".into())
-            .spawn(move || {
-                let mut child = child;
-                let status = child.wait();
-                leader_reaped(gid);
-                settle.exited();
-                settle.wait();
-                let (data, over) = match head.lock() {
-                    Ok(h) => (h.data.clone(), h.over),
-                    Err(_) => (Vec::new(), false),
-                };
-                let stderr = match stderr_head.lock() {
-                    Ok(h) => String::from_utf8_lossy(&h).to_string(),
-                    Err(_) => String::new(),
-                };
-                let out = match status {
-                    Ok(st) => outcome_of(&st, &data, over, &stderr),
-                    Err(e) => L0Out::Exit {
-                        code: 127,
-                        stderr: e.to_string(),
-                    },
-                };
-                push_ev(&monitor, Ev::L0Done { l0, out, started: true });
-            })
-            .ok();
+        let wait_thread = park("l0-wait", move |(child, gid): (std::process::Child, i32)| {
+            let mut child = child;
+            let status = child.wait();
+            leader_reaped(gid);
+            settle.exited();
+            settle.wait();
+            let (data, over) = match head.lock() {
+                Ok(h) => (h.data.clone(), h.over),
+                Err(_) => (Vec::new(), false),
+            };
+            let stderr = match stderr_head.lock() {
+                Ok(h) => String::from_utf8_lossy(&h).to_string(),
+                Err(_) => String::new(),
+            };
+            let out = match status {
+                Ok(st) => outcome_of(&st, &data, over, &stderr),
+                Err(e) => L0Out::Exit {
+                    code: 127,
+                    stderr: e.to_string(),
+                },
+            };
+            push_ev(&monitor, Ev::L0Done { l0, out, started: true });
+        })?;
+        let mut child = spawn(cmd, cwd, env_names, settings).map_err(|e| e.to_string())?;
+        let gid = child.id() as i32;
+        self.l0s.insert(l0, gid);
+        let _ = stdin_thread.send(child.stdin.take().expect("piped stdin"));
+        // The threads are parked and alive: a send fails only for a thread
+        // that panicked, whose call the engine's timeout then ends.
+        let _ = read_thread.send(child.stdout.take().expect("piped stdout"));
+        let _ = stderr_thread.send(child.stderr.take().expect("piped stderr"));
+        let _ = wait_thread.send((child, gid));
         Ok(gid)
     }
 
@@ -1180,51 +1245,35 @@ impl Host {
         env_names: &[String],
         settings: &[(String, String)],
     ) -> Result<i32, String> {
-        let mut child = spawn(cmd, cwd, env_names, settings).map_err(|e| e.to_string())?;
-        let gid = child.id() as i32;
-        let stdin = child.stdin.take().expect("piped stdin");
-        let stdout = child.stdout.take().expect("piped stdout");
-        let stderrf = child.stderr.take().expect("piped stderr");
+        // Every thread is taken before the program starts, as in `l0_begin`.
         let (tx, rx) = std::sync::mpsc::channel::<WriteMsg>();
         let stderr_head: Arc<Mutex<Vec<u8>>> = Arc::new(Mutex::new(Vec::new()));
         let exited = Arc::new(AtomicBool::new(false));
-        self.serves.insert(
-            (node, gen),
-            Serve {
-                tx: Some(tx),
-                stderr: stderr_head.clone(),
-                exited: exited.clone(),
-            },
-        );
-        let exited_reader = exited.clone();
         let hello = hello.to_string();
-        thread::Builder::new()
-            .name("l1-write".into())
-            .spawn(move || {
-                let mut stdin = Some(stdin);
-                let _ = write_stdin(&mut stdin, hello.as_bytes());
-                for m in rx {
-                    match m {
-                        WriteMsg::Line(line) => {
-                            if !write_stdin(&mut stdin, line.as_bytes()) {
-                                // A broken pipe (the process closed or died): the
-                                // engine's steps stay right; these lines are lost
-                                // to a process that cannot read.
-                                stdin = None;
-                            }
-                        }
-                        WriteMsg::Close => {
-                            // Closing stdin is the shutdown (SPEC 3.2).
-                            stdin.take();
+        let write_thread = park("l1-write", move |stdin: std::process::ChildStdin| {
+            let mut stdin = Some(stdin);
+            let _ = write_stdin(&mut stdin, hello.as_bytes());
+            for m in rx {
+                match m {
+                    WriteMsg::Line(line) => {
+                        if !write_stdin(&mut stdin, line.as_bytes()) {
+                            // A broken pipe (the process closed or died): the
+                            // engine's steps stay right; these lines are lost
+                            // to a process that cannot read.
+                            stdin = None;
                         }
                     }
+                    WriteMsg::Close => {
+                        // Closing stdin is the shutdown (SPEC 3.2).
+                        stdin.take();
+                    }
                 }
-            })
-            .ok();
+            }
+        })?;
         let reader = self.shared.clone();
         let settle = Settle::new(2);
-        let settle_out = settle.clone();
-        spawn_reader("l1-read", &settle, move || {
+        let (settle_out, exited_reader) = (settle.clone(), exited.clone());
+        let read_thread = park("l1-read", move |stdout: std::process::ChildStdout| {
             let mut f = stdout;
             let mut line: Vec<u8> = Vec::new();
             let mut drain = false; // after an over-long line: skip to the newline
@@ -1288,35 +1337,47 @@ impl Host {
                     lost: false,
                 },
             );
-        });
-        let settle_err = settle.clone();
-        spawn_reader("l1-stderr", &settle, move || {
+        })?;
+        let (settle_err, head_writer) = (settle.clone(), stderr_head.clone());
+        let stderr_thread = park("l1-stderr", move |stderrf: std::process::ChildStderr| {
             let mut f = stderrf;
-            read_stderr_head(&mut f, &settle_err, &stderr_head);
+            read_stderr_head(&mut f, &settle_err, &head_writer);
             settle_err.reader_done();
-        });
+        })?;
         let monitor = self.shared.clone();
-        thread::Builder::new()
-            .name("l1-wait".into())
-            .spawn(move || {
-                let mut child = child;
-                let _ = child.wait();
-                leader_reaped(gid);
-                exited.store(true, Ordering::SeqCst);
-                settle.exited();
-                // The last lines are read (and pushed) before the exit is.
-                settle.wait();
-                push_ev(
-                    &monitor,
-                    Ev::L1Down {
-                        server: node,
-                        gen,
-                        exited: true,
-                        lost: false,
-                    },
-                );
-            })
-            .ok();
+        let exited_wait = exited.clone();
+        let wait_thread = park("l1-wait", move |(child, gid): (std::process::Child, i32)| {
+            let mut child = child;
+            let _ = child.wait();
+            leader_reaped(gid);
+            exited_wait.store(true, Ordering::SeqCst);
+            settle.exited();
+            // The last lines are read (and pushed) before the exit is.
+            settle.wait();
+            push_ev(
+                &monitor,
+                Ev::L1Down {
+                    server: node,
+                    gen,
+                    exited: true,
+                    lost: false,
+                },
+            );
+        })?;
+        let mut child = spawn(cmd, cwd, env_names, settings).map_err(|e| e.to_string())?;
+        let gid = child.id() as i32;
+        self.serves.insert(
+            (node, gen),
+            Serve {
+                tx: Some(tx),
+                stderr: stderr_head,
+                exited,
+            },
+        );
+        let _ = write_thread.send(child.stdin.take().expect("piped stdin"));
+        let _ = read_thread.send(child.stdout.take().expect("piped stdout"));
+        let _ = stderr_thread.send(child.stderr.take().expect("piped stderr"));
+        let _ = wait_thread.send((child, gid));
         Ok(gid)
     }
 
@@ -1646,5 +1707,60 @@ mod probe {
                 None => assert!(host.shared.q.lock().expect("the queue")[0].t > due),
             }
         }
+    }
+    /// A marker file a program would create, so "no program ran" is seen.
+    fn marker(name: &str) -> (std::path::PathBuf, Vec<String>) {
+        let path = std::env::temp_dir().join(format!("an-refused-{}-{}", std::process::id(), name));
+        let _ = std::fs::remove_file(&path);
+        let script = format!("touch {}; cat", path.display());
+        (path, ["/bin/sh", "-c", &script].map(String::from).to_vec())
+    }
+
+    /// The system refusing any one thread of a level 0 call ends the call with
+    /// an error and no program run: not a program whose outcome nobody reports
+    /// (#111). The input's writer is one of the threads.
+    #[test]
+    fn a_refused_thread_ends_a_level_0_call_before_the_program_runs() {
+        let input = b"{\"n\": 1}";
+        for name in ["l0-stdin", "l0-read", "l0-stderr", "l0-wait"] {
+            let (path, cmd) = marker(name);
+            let _refuse = refusal::refuse(name);
+            let mut h = Host::new();
+            let err = h.l0_begin(0, &cmd, None, &[], &[], input).expect_err(name);
+            assert!(err.contains("the system refused a thread") && err.contains(name), "{name}: {err}");
+            sleep_ms(300);
+            assert!(!path.exists(), "{name}: the program ran");
+            assert!(h.l0_gid(0).is_none(), "{name}: a group is kept");
+        }
+    }
+
+    /// The same for the four threads of a level 1 process.
+    #[test]
+    fn a_refused_thread_ends_a_level_1_start_before_the_program_runs() {
+        for name in ["l1-write", "l1-read", "l1-stderr", "l1-wait"] {
+            let (path, cmd) = marker(name);
+            let _refuse = refusal::refuse(name);
+            let mut h = Host::new();
+            let err = h.l1_begin(0, 1, "{}", &cmd, None, &[], &[]).expect_err(name);
+            assert!(err.contains("the system refused a thread") && err.contains(name), "{name}: {err}");
+            sleep_ms(300);
+            assert!(!path.exists(), "{name}: the program ran");
+            assert!(!h.serves.contains_key(&(0, 1)), "{name}: a serve is kept");
+        }
+    }
+
+    /// The engine's thread never writes a program's stdin: an input far over
+    /// any pipe's size, to a program that never reads, returns at once (a
+    /// write on this thread would block it, and with it every timeout).
+    #[test]
+    fn the_caller_never_writes_stdin() {
+        let cmd: Vec<String> = ["/bin/sh", "-c", "exec sleep 3"].map(String::from).to_vec();
+        let input = vec![b'x'; 1 << 20];
+        let mut h = Host::new();
+        let began = Instant::now();
+        let gid = h.l0_begin(0, &cmd, None, &[], &[], &input).expect("it starts");
+        let took = began.elapsed();
+        kill_group(gid);
+        assert!(took < Duration::from_secs(1), "l0_begin took {took:?}: it wrote the input itself");
     }
 }

@@ -427,5 +427,16 @@
         "let walks_again = true;"
       ]
     ]
+  },
+  {
+    "name": "a refused thread ignored, the call left without its outcome (#111)",
+    "file": "src/host.rs",
+    "test": ["--lib", "refused"],
+    "edits": [
+      [
+        "    spawn_thread(name, move || {\n        if let Ok(work) = rx.recv() {\n            f(work);\n        }\n    })?;",
+        "    let _ = spawn_thread(name, move || {\n        if let Ok(work) = rx.recv() {\n            f(work);\n        }\n    });"
+      ]
+    ]
   }
 ]

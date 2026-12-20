@@ -161,7 +161,12 @@ pub fn serve() {
     // state change produces (the request loop writes its answers on the same
     // lock, so the two never tear a line).
     let wshared = shared.clone();
-    host::spawn_thread("mcp-notifies", move || write_notices(wshared, notices));
+    // Best effort: without its thread the server still answers every request;
+    // only the unsolicited notifications of a job's state change are not sent
+    // (poll_run says the same), and the log line says why.
+    if let Err(why) = host::spawn_thread("mcp-notifies", move || write_notices(wshared, notices)) {
+        host::say(&format!("mcp: no notifications ({why})"));
+    }
     let initialized = shared.initialized.clone();
     let mut server = Server { shared, initialized };
     host::say(&format!("mcp: agent-neuron {SERVER_VERSION} ready on stdin/stdout"));
@@ -276,11 +281,9 @@ fn serve_http(addr: &str) {
         let Ok(stream) = stream else { continue };
         let shared = shared.clone();
         let sessions = sessions.clone();
-        let spawned = std::thread::Builder::new()
-            .name("mcp-http".into())
-            .spawn(move || http_connection(stream, shared, sessions));
-        if let Err(e) = spawned {
-            host::say(&format!("mcp: a connection thread could not start ({e})"));
+        // Refused, the connection is dropped (closed) with the closure.
+        if let Err(why) = host::spawn_thread("mcp-http", move || http_connection(stream, shared, sessions)) {
+            host::say(&format!("mcp: a connection thread could not start ({why})"));
         }
     }
 }
@@ -901,9 +904,13 @@ impl Server {
             core: core.clone(),
             notice: self.shared.notice.lock().unwrap_or_else(|e| e.into_inner()).clone(),
         };
-        host::spawn_thread(&format!("mcp-run-{id}"), move || {
+        if let Err(why) = host::spawn_thread(&format!("mcp-run-{id}"), move || {
             job_body(spec, job_of_thread, live, core, ended, temp)
-        });
+        }) {
+            // No thread, no run: the job is taken back and the caller told.
+            self.shared.jobs.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
+            return (fail_body(&format!("start_run: {why}")), true);
+        }
         host::say(&format!("mcp: run {id} started"));
         (Obj::new().str("job_id", id).build(), false)
     }

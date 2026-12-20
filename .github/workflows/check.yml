@@ -49,7 +49,7 @@ jobs:
       - name: Lint
         run: cargo clippy --release --all-targets -- -D warnings
       - name: Tests
-        run: cargo test --release
+        run: cargo test --release --no-fail-fast
       - name: Conformance
         run: |
           cargo build --release

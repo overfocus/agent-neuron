@@ -193,6 +193,7 @@ by them.
   reason. The tests start real processes and listen on real ports, with timing
   margins: on a loaded machine one can fail, so run a failing test again alone
   before you believe it.
+- A level 0 call holds 3 threads here (stdout, stderr, the wait), 4 on a peer worker (with the thread of the call itself), and one more while its input is written: a machine that limits threads (about 2,048 a process on a macOS runner) limits the copies running at once, and a refused thread is an `exit 127:` error.
 - The engine is POSIX only (process groups): macOS or Linux. Confinement
   (`run --confine`) is macOS only. `https` is refused (no TLS in a std-only crate).
 - A program gets only `PATH` and the names in its `env`, so a Python neuron

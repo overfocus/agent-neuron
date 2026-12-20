@@ -191,12 +191,17 @@ fn trace_of(temp: &Temp, out_path: &str) -> String {
     std::fs::read_to_string(temp.path(out_path)).unwrap()
 }
 
-fn raw_call(response: &[u8], fragment: usize, hold: Duration) -> (Output, String) {
+fn raw_call(response: &[u8], fragment: usize, hold: Duration, timeout_ms: u64) -> (Output, String) {
     let server = RawServer::new(response, fragment, hold);
     let temp = Temp::new("chunked");
     let net = temp.write(
         "network.json",
-        &network(&[("h", "http", &format!("\"{}\"", server.url()), ", \"timeout\": 500")]),
+        &network(&[(
+            "h",
+            "http",
+            &format!("\"{}\"", server.url()),
+            &format!(", \"timeout\": {timeout_ms}"),
+        )]),
     );
     let inputs = inputs_file(&temp, &[("0", "src", "{}")]);
     let out = run_cli(&temp, &net, &inputs, &["--trace", &temp.path("t.json").to_string_lossy()]);
@@ -310,6 +315,7 @@ fn http_chunk_size_overflow_is_an_output_error_not_a_timeout() {
         b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n1\r\na\r\nffffffffffffffff\r\nX",
         8192,
         Duration::from_secs(2),
+        500,
     );
     assert!(out.status.success(), "the engine survived: {}", stderr(&out));
     assert!(
@@ -328,6 +334,7 @@ fn http_rejects_a_chunk_over_the_remaining_cap_before_its_bytes_arrive() {
         b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n1\r\na\r\n100000\r\n",
         8192,
         Duration::from_secs(2),
+        500,
     );
     assert!(out.status.success(), "the engine survived: {}", stderr(&out));
     assert!(
@@ -347,7 +354,7 @@ fn http_malformed_and_truncated_chunks_are_controlled_http_errors() {
         &b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n5\r\nab"[..],
         &b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n1\r\naX"[..],
     ] {
-        let (out, trace) = raw_call(response, 8192, Duration::ZERO);
+        let (out, trace) = raw_call(response, 8192, Duration::ZERO, 500);
         assert!(out.status.success(), "the engine survived: {}", stderr(&out));
         assert!(has(&trace, "\"code\":\"http\""), "{trace}");
         assert!(
@@ -364,9 +371,20 @@ fn http_valid_fragmented_chunks_still_answer() {
         b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n4\r\n{\"se\r\n5\r\nen\":1\r\n1\r\n}\r\n0\r\n\r\n",
         1,
         Duration::ZERO,
+        // The server writes a byte and sleeps 1 ms, about 110 times: a
+        // runner that sleeps 5 ms for each takes over 500 ms, and the engine's
+        // deadline (the call's timeout) rightly ends the call with no answer.
+        // The engine reads a short or failed read as an error, never as the
+        // body's end; this test is about the framing, so its deadline is wide.
+        10_000,
     );
     assert!(out.status.success(), "the engine survived: {}", stderr(&out));
-    assert_eq!(stdout(&out).trim(), "{\"seen\":1}");
+    assert_eq!(
+        stdout(&out).trim(),
+        "{\"seen\":1}",
+        "no answer: the trace says why ({trace}); stderr: {}",
+        stderr(&out)
+    );
     assert!(!has(&trace, "\"code\":\"http\"") && !has(&trace, "\"code\":\"timeout\""), "{trace}");
 }
 
