@@ -429,6 +429,17 @@
     ]
   },
   {
+    "name": "programs started side by side, where a pipe of one can leak into another (#116)",
+    "file": "src/host.rs",
+    "test": ["--lib", "starts_take_turns"],
+    "edits": [
+      [
+        "            Some(turn) => turn.take(|| self.start_now(spawn)),",
+        "            Some(_) => self.start_now(spawn),"
+      ]
+    ]
+  },
+  {
     "name": "a refused thread ignored, the call left without its outcome (#111)",
     "file": "src/host.rs",
     "test": ["--lib", "refused"],

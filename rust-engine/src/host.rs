@@ -354,7 +354,11 @@ fn signal_group(gid: i32, sig: i32) {
 /// The process groups the engine started that still have a member. A program is
 /// started through it, so that none can slip past the end of the engine between
 /// its start and its place on the list.
-struct Groups(Mutex<Started>);
+struct Groups {
+    started: Mutex<Started>,
+    /// Programs start one at a time, where the system needs it (`Turn`).
+    turn: Option<Turn>,
+}
 
 struct Started {
     live: Vec<i32>,
@@ -368,25 +372,95 @@ struct Started {
 /// a dead mount say, and a signal must end the engine all the same.
 const STARTING_MS: u64 = 2000;
 
-static GROUPS: Groups = Groups::new();
+static GROUPS: Groups = Groups::new(if cfg!(target_os = "macos") { Some(Turn::new(TURN)) } else { None });
+
+/// How long the others wait for one start under way.
+const TURN: Duration = Duration::from_millis(1000);
+
+/// One start at a time (#116). macOS makes a pipe and marks it close-on-exec in
+/// two steps, so a program started by another thread between them inherits the
+/// pipe, and the call it belongs to does not see its input or output end until
+/// that program exits. Linux does both in one step.
+///
+/// A start can hang, on a dead mount say. Once it has been under way for
+/// `patience` the others stop waiting for it, all of them at once, and start
+/// side by side until it is over: a pipe can leak then, as it could before.
+struct Turn {
+    patience: Duration,
+    /// When the start under way began.
+    since: Mutex<Option<Instant>>,
+    over: Condvar,
+}
+
+impl Turn {
+    const fn new(patience: Duration) -> Turn {
+        Turn {
+            patience,
+            since: Mutex::new(None),
+            over: Condvar::new(),
+        }
+    }
+
+    /// Wait for the start under way, then do this one.
+    fn take<T>(&self, start: impl FnOnce() -> T) -> T {
+        let mut since = self.since.lock().unwrap_or_else(|p| p.into_inner());
+        while let Some(begun) = *since {
+            let waited = begun.elapsed();
+            if waited >= self.patience {
+                drop(since);
+                return start(); // it hangs: go without a turn
+            }
+            since = self
+                .over
+                .wait_timeout(since, self.patience - waited)
+                .unwrap_or_else(|p| p.into_inner())
+                .0;
+        }
+        *since = Some(Instant::now());
+        drop(since);
+        let _ends = TurnEnds(self);
+        start()
+    }
+}
+
+/// The turn ends with the start, however the start ends.
+struct TurnEnds<'a>(&'a Turn);
+
+impl Drop for TurnEnds<'_> {
+    fn drop(&mut self) {
+        *self.0.since.lock().unwrap_or_else(|p| p.into_inner()) = None;
+        self.0.over.notify_one();
+    }
+}
 
 impl Groups {
-    const fn new() -> Groups {
-        Groups(Mutex::new(Started {
-            live: Vec::new(),
-            starting: 0,
-            ending: false,
-        }))
+    const fn new(turn: Option<Turn>) -> Groups {
+        Groups {
+            started: Mutex::new(Started {
+                live: Vec::new(),
+                starting: 0,
+                ending: false,
+            }),
+            turn,
+        }
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Started> {
-        self.0.lock().unwrap_or_else(|p| p.into_inner())
+        self.started.lock().unwrap_or_else(|p| p.into_inner())
     }
 
-    /// Start a program that leads a group of its own, and list the group. The
-    /// lock is not held meanwhile. Once the engine is ending this does not
-    /// return: the process is about to exit, and its run has no one to tell.
+    /// Start a program that leads a group of its own, when its turn comes, and
+    /// list the group. The list's lock is not held meanwhile. Once the engine is
+    /// ending this does not return: the process is about to exit, and its run
+    /// has no one to tell.
     fn start(&self, spawn: impl FnOnce() -> std::io::Result<std::process::Child>) -> std::io::Result<std::process::Child> {
+        match &self.turn {
+            Some(turn) => turn.take(|| self.start_now(spawn)),
+            None => self.start_now(spawn),
+        }
+    }
+
+    fn start_now(&self, spawn: impl FnOnce() -> std::io::Result<std::process::Child>) -> std::io::Result<std::process::Child> {
         loop {
             let mut started = self.lock();
             if !started.ending {
@@ -1488,7 +1562,7 @@ mod probe {
     /// other tests' programs would end with it.
     #[test]
     fn the_end_of_the_engine_waits_for_a_start_under_way() {
-        let groups: &'static Groups = Box::leak(Box::new(Groups::new()));
+        let groups: &'static Groups = Box::leak(Box::new(Groups::new(None)));
         let sleep = || std::process::Command::new("/bin/sleep").arg("30").process_group(0).spawn();
         let (spawned, is_spawned) = std::sync::mpsc::channel();
         let starter = thread::spawn(move || {
@@ -1523,10 +1597,67 @@ mod probe {
         assert!(later.recv_timeout(Duration::from_millis(200)).is_err(), "a start after the end");
     }
 
+    /// The engine's own starts take turns where a pipe can leak, and only there.
+    #[test]
+    fn the_engine_takes_turns_on_macos() {
+        assert_eq!(GROUPS.turn.is_some(), cfg!(target_os = "macos"));
+    }
+
+    /// Threads that start programs at once do it one at a time (#116): no start
+    /// runs while another has made its pipes and not yet closed them to others.
+    #[test]
+    fn starts_take_turns() {
+        let groups: &'static Groups = Box::leak(Box::new(Groups::new(Some(Turn::new(Duration::from_secs(60))))));
+        let busy: &'static AtomicI32 = Box::leak(Box::new(AtomicI32::new(0)));
+        let starters: Vec<_> = (0..12)
+            .map(|_| {
+                thread::spawn(move || {
+                    let mut others = 0;
+                    let _ = groups.start(|| {
+                        others = busy.fetch_add(1, Ordering::SeqCst);
+                        sleep_ms(10);
+                        busy.fetch_sub(1, Ordering::SeqCst);
+                        Err(std::io::Error::other("the test starts nothing"))
+                    });
+                    others
+                })
+            })
+            .collect();
+        for s in starters {
+            assert_eq!(s.join().expect("a starter"), 0, "another start was under way");
+        }
+    }
+
+    /// A start that hangs holds the others up for one `TURN` in all, not one
+    /// each, and they take turns again once it is over.
+    #[test]
+    fn a_start_that_hangs_does_not_hold_up_the_others() {
+        let turn: &'static Turn = Box::leak(Box::new(Turn::new(TURN)));
+        let (begun, is_begun) = std::sync::mpsc::channel();
+        let (release, released) = std::sync::mpsc::channel::<()>();
+        let hung = thread::spawn(move || {
+            turn.take(|| {
+                begun.send(()).expect("the test waits");
+                let _ = released.recv();
+            })
+        });
+        is_begun.recv().expect("a start");
+        let t = Instant::now();
+        for _ in 0..5 {
+            turn.take(|| ());
+        }
+        let took = t.elapsed();
+        assert!(took < 3 * TURN, "five starts took {took:?}");
+        assert!(turn.since.lock().expect("the turn").is_some(), "the hung start still has its turn");
+        drop(release);
+        hung.join().expect("the hung start");
+        assert!(turn.since.lock().expect("the turn").is_none(), "its turn is over");
+    }
+
     /// A start that hangs does not hold up the end of the engine for good.
     #[test]
     fn the_end_of_the_engine_does_not_wait_for_ever() {
-        let groups: &'static Groups = Box::leak(Box::new(Groups::new()));
+        let groups: &'static Groups = Box::leak(Box::new(Groups::new(None)));
         let (spawned, is_spawned) = std::sync::mpsc::channel();
         thread::spawn(move || {
             groups.start(|| {
