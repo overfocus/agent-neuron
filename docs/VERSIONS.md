@@ -7,6 +7,7 @@ with the SHA-256 of each contract text it embeds; the MCP handshake carries them
 
 | Release | Network format | Trace format | Level 1 protocol | Peer wire | Contract digest |
 |---|---|---|---|---|---|
+| v0.20.1 | `0` and `"0.0"` to `"0.15"` | 1 | 1 | 2 | `sha256:fbe441d92786d4d43658b3f8b921395515b31f94d3c9991bad6e9312522f1c27` |
 | v0.20.0 | `0` and `"0.0"` to `"0.15"` | 1 | 1 | 2 | `sha256:fbe441d92786d4d43658b3f8b921395515b31f94d3c9991bad6e9312522f1c27` |
 | v0.19.1 | `0` and `"0.0"` to `"0.15"` | 1 | 1 | 2 | `sha256:1c82431dd7de544c9c54db0c5d1a59e8c4d04bb38ad9a8b612a18066dad56f71` |
 | v0.19.0 | `0` and `"0.0"` to `"0.15"` | 1 | 1 | 2 | `sha256:93b354d9f6b12b1689b1623e5a64e785ce71893c88620f8b580cd4fb6c7477b1` |

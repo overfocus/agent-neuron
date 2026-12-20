@@ -3,6 +3,19 @@
 One section per release (a tag `v0.N.P` on `main`, [decision 0029](docs/decisions/0029-release-identity.md)).
 What each release speaks is in [docs/VERSIONS.md](docs/VERSIONS.md).
 
+## v0.20.1 (2026-12-20)
+
+Format minor 0.15, unchanged; trace 1; level 1 protocol 1; peer wire 2. 486 fixtures, unchanged.
+
+- **A refused thread no longer loses a call's outcome** (issue #111): when the system refused the engine a thread, a
+  level 0 or level 1 call could wait for its timeout though its program had finished. Both now take their threads
+  before the program starts, so a refusal fails the call at once (`exit 127: the system refused a thread`) with
+  nothing run. It took well over 1,000 programs at once to see it on a Mac. Every other thread the engine starts
+  (peers, http, MCP, the desk, the proxy, the trace) now decides what a refusal ends.
+- **CI passes on macOS again** (issue #110): it runs every test binary after a failure (`--no-fail-fast`), and the
+  peer tests with large counts are sized for the macOS runner.
+- One new mutant (43 in all), caught.
+
 ## v0.20.0 (2026-12-19)
 
 Format minor 0.15, unchanged; trace 1; level 1 protocol 1; peer wire 2. 486 fixtures (six new, one renamed).
