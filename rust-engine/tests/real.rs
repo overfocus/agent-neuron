@@ -718,7 +718,8 @@ fn l1_hang_on_pong() {
                 "s",
                 "\"serve\"",
                 &format!("[\"python3\", \"{}\"]", progs("serve_hang.py")),
-                ", \"timeout\": 300",
+                // Also the limit of its first start, and Python can take over 300 ms.
+                ", \"timeout\": 2000",
             )],
         ),
     );
