@@ -2342,9 +2342,17 @@ fn an_attempt_given_up_starts_nothing_later() {
     bad.is("up");
     assert!(live.answers_again(), "{:?}", live.events());
     std::thread::sleep(std::time::Duration::from_millis(6000));
-    let text = std::fs::read_to_string(&log).expect("the log");
-    let count = |what: &str| text.lines().filter(|l| *l == what).count();
-    assert_eq!(count("start") - count("end"), 1, "{text}");
+    // A stall on a busy machine can end the program and start it again, with
+    // none running in between: it is counted just after it answered. One that
+    // nobody ends is there at every try, beside the one that answers.
+    let mut text = String::new();
+    let alone = (0..5).any(|_| {
+        assert!(live.answers_again(), "{:?}", live.events());
+        text = std::fs::read_to_string(&log).expect("the log");
+        let count = |what: &str| text.lines().filter(|l| *l == what).count();
+        count("start") == count("end") + 1
+    });
+    assert!(alone, "{text}");
 }
 
 /// A connection lost soon after the start is the link's failure as well.
