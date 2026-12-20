@@ -317,16 +317,23 @@ fn never_answers_network() -> String {
     )
 }
 
-/// An immediate answer with a deadline shorter than the delay between runs.
+/// The tests of a run's own clock: every event is inside `CLOCK_MS`, and the
+/// engine's process is older than that when the run starts, so an event on the
+/// process's clock is outside it. Long enough for a program that a busy machine
+/// starts a second late (#106).
+const CLOCK_MS: u64 = 2500;
+
+/// Until the process is older than any event of a run may be.
+fn age_the_process() {
+    std::thread::sleep(Duration::from_millis(CLOCK_MS + 100));
+}
+
+/// An immediate answer, each call and run limited to `CLOCK_MS`.
 fn immediate_network() -> String {
-    network("immediate", &[("e", "\"run\"", r#"["cat"]"#, r#", "timeout": 500"#)])
+    network("immediate", &[("e", "\"run\"", r#"["cat"]"#, r#", "timeout": 2500"#)])
 }
 
-fn assert_immediate_answer(c: &Client, reply: &Value) {
-    assert_run_answer(c, reply, 500);
-}
-
-fn assert_run_answer(c: &Client, reply: &Value, timeout_ms: i64) {
+fn assert_run_answer(c: &Client, reply: &Value) {
     let (body, is_error) = c.tool_body(reply);
     assert!(!is_error, "{}", json::write(&body));
     assert_eq!(body.get("status").and_then(|s| s.as_str()), Some("done"), "{}", json::write(&body));
@@ -343,7 +350,7 @@ fn assert_run_answer(c: &Client, reply: &Value, timeout_ms: i64) {
     for event in events {
         let t = event.get("t").and_then(|t| t.as_i64()).expect("event time");
         assert!(
-            (0..timeout_ms).contains(&t),
+            (0..CLOCK_MS as i64).contains(&t),
             "event is not on this run's clock: {}",
             json::write(event)
         );
@@ -1072,11 +1079,11 @@ fn repeated_no_serve_runs_each_start_a_fresh_clock() {
     let temp = Temp::new("repeated-clock");
     let net = temp.write("net.json", &immediate_network());
 
-    let first = c.rpc(3, &run_call(&net, plain_inputs(), r#","timeout_ms":500"#));
-    assert_immediate_answer(&c, &first);
-    std::thread::sleep(Duration::from_millis(800));
-    let second = c.rpc(4, &run_call(&net, plain_inputs(), r#","timeout_ms":500"#));
-    assert_immediate_answer(&c, &second);
+    let first = c.rpc(3, &run_call(&net, plain_inputs(), r#","timeout_ms":2500"#));
+    assert_run_answer(&c, &first);
+    age_the_process();
+    let second = c.rpc(4, &run_call(&net, plain_inputs(), r#","timeout_ms":2500"#));
+    assert_run_answer(&c, &second);
 }
 
 #[cfg(unix)]
@@ -1089,22 +1096,22 @@ fn no_serve_time_zero_is_after_loading_and_planting() {
         "net.json",
         &network(
             "delayed-plant",
-            &[("e", "\"run\"", r#"["cat"]"#, r#", "timeout": 500, "env": ["COLOR"]"#)],
+            &[("e", "\"run\"", r#"["cat"]"#, r#", "timeout": 2500, "env": ["COLOR"]"#)],
         ),
     );
     let fifo = temp.dir.join(".env");
     make_fifo(&fifo);
 
     // Validation reads .env first and planting reads it again. Let validation
-    // through, then hold planting for 800 ms; time zero belongs after both.
+    // through, then hold planting for longer than `CLOCK_MS`; time zero belongs after both.
     let writer = std::thread::spawn(move || {
         std::fs::write(&fifo, "COLOR=teal\n").expect("validation settings");
-        std::thread::sleep(Duration::from_millis(800));
+        age_the_process();
         std::fs::write(&fifo, "COLOR=teal\n").expect("plant settings");
     });
-    let reply = c.rpc(3, &run_call(&net, plain_inputs(), r#","timeout_ms":2000"#));
+    let reply = c.rpc(3, &run_call(&net, plain_inputs(), r#","timeout_ms":10000"#));
     writer.join().expect("settings writer");
-    assert_immediate_answer(&c, &reply);
+    assert_run_answer(&c, &reply);
 }
 
 #[test]
@@ -1128,15 +1135,16 @@ for line in sys.stdin:
         "net.json",
         &network(
             "ready-clock",
-            &[("s", "\"serve\"", &format!("[\"python3\", \"{}\"]", prog), r#", "timeout": 1000"#)],
+            &[("s", "\"serve\"", &format!("[\"python3\", \"{}\"]", prog), r#", "timeout": 10000"#)],
         ),
     );
 
-    let first = c.rpc(3, &run_call(&net, plain_inputs(), r#","timeout_ms":1000"#));
-    assert_immediate_answer(&c, &first);
-    std::thread::sleep(Duration::from_millis(800));
-    let second = c.rpc(4, &run_call(&net, plain_inputs(), r#","timeout_ms":1000"#));
-    assert_immediate_answer(&c, &second);
+    // The limits leave Python time to start; the events do not count it.
+    let first = c.rpc(3, &run_call(&net, plain_inputs(), r#","timeout_ms":20000"#));
+    assert_run_answer(&c, &first);
+    age_the_process();
+    let second = c.rpc(4, &run_call(&net, plain_inputs(), r#","timeout_ms":20000"#));
+    assert_run_answer(&c, &second);
 }
 
 #[test]
@@ -1153,17 +1161,17 @@ fn concurrent_no_serve_jobs_have_independent_clocks() {
                 "e",
                 "\"run\"",
                 r#"["sh", "-c", "cat > /dev/null; sleep 0.6; echo '{\"ok\": true}'"]"#,
-                r#", "timeout": 1000"#,
+                r#", "timeout": 2500"#,
             )],
         ),
     );
-    let call = start_call_with(&slow, plain_inputs(), r#","timeout_ms":1000"#);
+    let call = start_call_with(&slow, plain_inputs(), r#","timeout_ms":2500"#);
 
     // Age the process-wide host clock first. The jobs overlap, but the second
     // starts 200 ms later: its signal must still be at its own time zero.
-    let warm_up = c.rpc(3, &run_call(&immediate, plain_inputs(), r#","timeout_ms":500"#));
-    assert_immediate_answer(&c, &warm_up);
-    std::thread::sleep(Duration::from_millis(1100));
+    let warm_up = c.rpc(3, &run_call(&immediate, plain_inputs(), r#","timeout_ms":2500"#));
+    assert_run_answer(&c, &warm_up);
+    age_the_process();
     c.send(&call.replace("\"ID\"", "4"));
     std::thread::sleep(Duration::from_millis(200));
     c.send(&call.replace("\"ID\"", "5"));
@@ -1174,9 +1182,9 @@ fn concurrent_no_serve_jobs_have_independent_clocks() {
     assert_ne!(first_job, second_job);
 
     let first = c.rpc(6, &poll_call(&first_job, 10_000));
-    assert_run_answer(&c, &first, 1000);
+    assert_run_answer(&c, &first);
     let second = c.rpc(7, &poll_call(&second_job, 10_000));
-    assert_run_answer(&c, &second, 1000);
+    assert_run_answer(&c, &second);
 }
 
 #[test]

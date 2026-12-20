@@ -1156,8 +1156,15 @@ fn a_cut_reaches_the_peer_and_the_run_is_not_held() {
 
     assert_eq!(stdout(&local), stdout(&remote), "the answers differ");
     assert_eq!(stdout(&remote).trim(), "{\"ok\":1}", "the quick answer: {}", stdout(&remote));
-    let a = events(&temp.path("local.json"));
-    let b = events(&temp.path("remote.json"));
+    // Event for event, one input at a time: the cut program's end and the quick
+    // answer are a few ms apart and owe each other no order, here or on a peer.
+    let by_input = |name: &str| {
+        let mut all = events(&temp.path(name));
+        all.sort_by_key(|e| e.get("trace").and_then(Value::as_str).map(str::to_string)); // stable
+        all
+    };
+    let a = by_input("local.json");
+    let b = by_input("remote.json");
     assert_eq!(a.len(), b.len(), "the event counts differ: {:?} vs {:?}", a, b);
     for (i, (x, y)) in a.iter().zip(&b).enumerate() {
         assert!(
@@ -4366,8 +4373,9 @@ fn a_capped_peers_calls_cross_as_the_places_free() {
 }
 
 /// A worker that states no `maxInflight` has no driver queue in front of it: a
-/// hundred slow calls are all open at once, none spends its timeout waiting,
-/// and the forward is one line.
+/// hundred slow calls are all open at once, none waits for a place, and the
+/// forward is one line. (The timeout is for a busy machine, which can take over
+/// 10 s to start them all.)
 #[test]
 fn a_peer_without_a_cap_has_every_call_open_at_once() {
     let temp = Temp::new("v2-uncapped");
@@ -4378,7 +4386,7 @@ fn a_peer_without_a_cap_has_every_call_open_at_once() {
   "name": "uncapped",
   "neurons": [
     {"id": "src", "description": "in", "source": true},
-    {"id": "d", "description": "echo", "run": ["/bin/sh", "-c", "cat; sleep 1.5"], "count": 250, "timeout": 10000}
+    {"id": "d", "description": "echo", "run": ["/bin/sh", "-c", "cat; sleep 1.5"], "count": 250, "timeout": 40000}
   ],
   "links": [{"from": "src", "to": "d", "group": true}]
 }
@@ -4409,6 +4417,7 @@ fn a_peer_without_a_cap_has_every_call_open_at_once() {
             .join(" | ")
     });
     assert_eq!((tap.of("calls"), tap.of("call")), (1, 0), "one line for the forward");
+    assert_eq!(tap.targets(), 250, "which carried every call: none waited for a place");
 }
 
 // -- Decision 0032: the copies of a counted entry across peers --------------
