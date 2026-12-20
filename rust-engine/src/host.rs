@@ -32,8 +32,6 @@ use std::time::{Duration, Instant};
 pub const CAP: usize = 1_048_576;
 /// A call settles this long after its process exits (decision 0001).
 pub const SETTLE_MS: u64 = 100;
-/// The longest input `l0_begin` writes itself: what an empty pipe always takes.
-const STDIN_DIRECT: usize = 4096;
 /// SIGTERM to a group, then SIGKILL 2 s later (SPEC 3.1, 3.2, 6.3).
 pub const GRACE_MS: u64 = 2000;
 /// The stderr head kept for crash messages (SPEC 6.1 wants the first 500).
@@ -753,7 +751,7 @@ impl Settle {
     }
 
     /// One reader is done: it reached the end of its stream, or took
-    /// everything the pipe held when the settle ended (or never started).
+    /// everything the pipe held when the settle ended.
     fn reader_done(&self) {
         let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
         s.1 = s.1.saturating_sub(1);
@@ -868,8 +866,9 @@ fn read_stderr_head<R: Read + Fd>(f: &mut R, settle: &Settle, head: &Mutex<Vec<u
     });
 }
 
-/// Start a thread, the one door every thread of the engine goes through. An
-/// `Err` is the system refusing (a limit on a process's threads): the caller
+/// Start a thread, the door of every thread a call needs (the host's and the
+/// peers'; a few best-effort ones elsewhere start their own, with a comment).
+/// An `Err` is the system refusing (a limit on a process's threads): the caller
 /// decides what that ends. A test can make a thread of a name be refused.
 fn start_thread(name: &str, f: impl FnOnce() + Send + 'static) -> std::io::Result<()> {
     #[cfg(test)]
@@ -1101,11 +1100,13 @@ impl Host {
 
     /// Start one level 0 program for the call the engine indexes at `l0`:
     /// spawn it in its own group, write the input to stdin and close it in a
-    /// thread of its own (a program that never reads a long input holds
-    /// nobody up), read stdout with the 1 MiB cap, and settle 100 ms after
+    /// thread of its own (a program that never reads holds nobody up), read
+    /// stdout with the 1 MiB cap, and settle 100 ms after
     /// the process exits before the whole outcome is delivered (decision
     /// 0001). `Ok(gid)` is the process group; a spawn failure is the error
-    /// text (an `exit 127:` at once, Appendix C).
+    /// text (an `exit 127:` at once, Appendix C). Its four threads (stdin,
+    /// stdout, stderr, the wait) are all taken before the program starts, so a
+    /// thread the system refuses is that `Err` and nothing runs.
     pub fn l0_begin(
         &mut self,
         l0: usize,
@@ -1123,19 +1124,17 @@ impl Host {
         let head = new_head();
         let stderr_head = Arc::new(Mutex::new(Vec::new()));
         let settle = Settle::new(2);
-        // An input that fits a pipe is written by this thread: an empty pipe
-        // always takes 4 KiB without blocking (the smallest a pipe holds, a
-        // page), so a program that never reads holds nobody up. A longer one
-        // needs a thread of its own.
-        let stdin_thread = if input.len() > STDIN_DIRECT {
+        // The input is always written by a thread of its own, never by the
+        // caller: a pipe holds as little as 512 bytes on macOS, so even a short
+        // input can block on a program that does not read, and the caller is
+        // the engine's thread, which fires the timeouts.
+        let stdin_thread = {
             let input = input.to_vec();
-            Some(park("l0-stdin", move |stdin: std::process::ChildStdin| {
+            park("l0-stdin", move |stdin: std::process::ChildStdin| {
                 let mut stdin = stdin;
                 let _ = stdin.write_all(&input);
                 drop(stdin); // closing ends the one JSON value
-            })?)
-        } else {
-            None
+            })?
         };
         let reader_events = self.shared.clone();
         let (head_reader, settle_out) = (head.clone(), settle.clone());
@@ -1211,16 +1210,7 @@ impl Host {
         let mut child = spawn(cmd, cwd, env_names, settings).map_err(|e| e.to_string())?;
         let gid = child.id() as i32;
         self.l0s.insert(l0, gid);
-        let mut stdin = child.stdin.take().expect("piped stdin");
-        match stdin_thread {
-            Some(tx) => {
-                let _ = tx.send(stdin);
-            }
-            None => {
-                let _ = stdin.write_all(input); // a program that closed its stdin is no error here
-                drop(stdin); // closing ends the one JSON value
-            }
-        }
+        let _ = stdin_thread.send(child.stdin.take().expect("piped stdin"));
         // The threads are parked and alive: a send fails only for a thread
         // that panicked, whose call the engine's timeout then ends.
         let _ = read_thread.send(child.stdout.take().expect("piped stdout"));
@@ -1728,15 +1718,15 @@ mod probe {
 
     /// The system refusing any one thread of a level 0 call ends the call with
     /// an error and no program run: not a program whose outcome nobody reports
-    /// (#111). A long input has a thread of its own, so it is refused too.
+    /// (#111). The input's writer is one of the threads.
     #[test]
     fn a_refused_thread_ends_a_level_0_call_before_the_program_runs() {
-        let long = vec![b'1'; STDIN_DIRECT + 1];
+        let input = b"{\"n\": 1}";
         for name in ["l0-stdin", "l0-read", "l0-stderr", "l0-wait"] {
             let (path, cmd) = marker(name);
             let _refuse = refusal::refuse(name);
             let mut h = Host::new();
-            let err = h.l0_begin(0, &cmd, None, &[], &[], &long).expect_err(name);
+            let err = h.l0_begin(0, &cmd, None, &[], &[], input).expect_err(name);
             assert!(err.contains("the system refused a thread") && err.contains(name), "{name}: {err}");
             sleep_ms(300);
             assert!(!path.exists(), "{name}: the program ran");
@@ -1744,7 +1734,7 @@ mod probe {
         }
     }
 
-    /// The same for the five threads of a level 1 process.
+    /// The same for the four threads of a level 1 process.
     #[test]
     fn a_refused_thread_ends_a_level_1_start_before_the_program_runs() {
         for name in ["l1-write", "l1-read", "l1-stderr", "l1-wait"] {
@@ -1759,15 +1749,18 @@ mod probe {
         }
     }
 
-    /// A small input is written by the caller, with no thread of its own, so a
-    /// system short of threads still runs the call.
+    /// The engine's thread never writes a program's stdin: an input far over
+    /// any pipe's size, to a program that never reads, returns at once (a
+    /// write on this thread would block it, and with it every timeout).
     #[test]
-    fn a_small_input_needs_no_thread() {
-        let _refuse = refusal::refuse("l0-stdin");
-        let cmd: Vec<String> = ["/bin/cat"].map(String::from).to_vec();
+    fn the_caller_never_writes_stdin() {
+        let cmd: Vec<String> = ["/bin/sh", "-c", "exec sleep 3"].map(String::from).to_vec();
+        let input = vec![b'x'; 1 << 20];
         let mut h = Host::new();
-        h.l0_begin(0, &cmd, None, &[], &[], b"{\"n\": 1}").expect("it starts");
-        let done = h.pump(Some(clock_ms() + 10_000)).expect("an outcome");
-        assert!(matches!(done.ev, Ev::L0Done { out: L0Out::Answer(_), .. }));
+        let began = Instant::now();
+        let gid = h.l0_begin(0, &cmd, None, &[], &[], &input).expect("it starts");
+        let took = began.elapsed();
+        kill_group(gid);
+        assert!(took < Duration::from_secs(1), "l0_begin took {took:?}: it wrote the input itself");
     }
 }

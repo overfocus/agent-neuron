@@ -160,14 +160,16 @@ pub fn begin(post: host::Post, idx: usize, url: &str, body: &[u8], deadline: Dur
     let (lock, cv) = &*origin;
     let mut o = lock.lock().unwrap_or_else(|e| e.into_inner());
     o.queue.push_back(job);
-    // Every queued call has an idle worker or a new one: none waits.
+    // Every queued call has an idle worker or a new one (unless the system
+    // refuses the thread, below).
     if o.queue.len() > o.idle {
         let w = origin.clone();
         match host::spawn_thread("http", move || worker(w)) {
             Ok(()) => o.workers += 1,
             // Refused with no worker alive, nobody would run the job: it is
             // this one (pushed last, under this lock) and it fails now. With
-            // a worker alive, that worker takes the queue before it idles.
+            // a worker alive (busy), the job waits for it, up to its own
+            // timeout: that worker takes the queue before it idles.
             Err(why) if o.workers == 0 => {
                 if let Some(job) = o.queue.pop_back() {
                     job.post.post(host::Ev::HttpDone {

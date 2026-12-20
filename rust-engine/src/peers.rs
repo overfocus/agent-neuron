@@ -2358,8 +2358,10 @@ fn serve_host_conn(stream: TcpStream, token: &str, name: &str) {
             return;
         }
     };
-    // Refused, the serve is stopped and the connection closes: the driver
-    // hears its process end, as it does for any other death.
+    // Refused, the serve is stopped and the connection closes. The `ok` of the
+    // start is already sent, so the driver sees a lost connection before the
+    // process's ready line, and reports the peer as away, once `stop_serve`
+    // has returned.
     let (stop_host, stop_gid) = (l1host.clone(), gid);
     let relay = host::spawn_thread("peer-serve-relay", move || {
         let mut first = true;

@@ -497,7 +497,8 @@ impl Desk {
                     let shared = conn_book.clone();
                     let wake = wake.clone();
                     // Refused, the stream drops: the page's request fails at
-                    // once and the browser asks again.
+                    // once (the page does not retry a failed fetch, a known
+                    // limit).
                     let _ = crate::host::spawn_thread("desk-conn", move || serve(stream, shared, move || wake()));
                 }
                 Err(_) => std::thread::sleep(TICK),
