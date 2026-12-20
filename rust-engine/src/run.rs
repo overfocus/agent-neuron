@@ -209,7 +209,11 @@ pub fn run_with_stream(file: &str, opts: &RunOpts, sink: Option<StreamSink>) -> 
             let _ = writeln!(out, "{}", answer);
             let _ = out.flush();
         }));
-        crate::host::spawn_thread("live-inputs", move || read_live_inputs(post));
+        // Without its reader no input would ever arrive: the run is refused.
+        if let Err(why) = crate::host::spawn_thread("live-inputs", move || read_live_inputs(post)) {
+            eng.stop_after_refusal();
+            return Err(format!("the engine refused the run: {}", why));
+        }
     }
     let carried = eng.carried();
     let outcome = eng.run();

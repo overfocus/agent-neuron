@@ -139,13 +139,10 @@ pub fn begin(post: host::Post, idx: usize, url: &str, body: &[u8], deadline: Dur
         deadline,
     };
     let Some((host, port, path)) = parse_url(url) else {
-        let (url, thread_cancel) = (url.to_string(), cancel.handle());
-        host::spawn_thread("http", move || {
-            if !cancelled(&thread_cancel) {
-                let out = HttpOut::Err(format!("http: the URL cannot be used as a plain http request: '{url}'"));
-                post.post(host::Ev::HttpDone { idx, out });
-            }
-        });
+        // Nothing to wait for: the answer is posted now, for the engine's
+        // next pump (a fresh cancel cannot have been called yet).
+        let out = HttpOut::Err(format!("http: the URL cannot be used as a plain http request: '{url}'"));
+        post.post(host::Ev::HttpDone { idx, out });
         return cancel;
     };
     let origin = origin_of(&host, port);
@@ -166,8 +163,20 @@ pub fn begin(post: host::Post, idx: usize, url: &str, body: &[u8], deadline: Dur
     // Every queued call has an idle worker or a new one: none waits.
     if o.queue.len() > o.idle {
         let w = origin.clone();
-        if std::thread::Builder::new().name("http".into()).spawn(move || worker(w)).is_ok() {
-            o.workers += 1;
+        match host::spawn_thread("http", move || worker(w)) {
+            Ok(()) => o.workers += 1,
+            // Refused with no worker alive, nobody would run the job: it is
+            // this one (pushed last, under this lock) and it fails now. With
+            // a worker alive, that worker takes the queue before it idles.
+            Err(why) if o.workers == 0 => {
+                if let Some(job) = o.queue.pop_back() {
+                    job.post.post(host::Ev::HttpDone {
+                        idx: job.idx,
+                        out: HttpOut::Err(format!("http: {why}")),
+                    });
+                }
+            }
+            Err(_) => {}
         }
     }
     cv.notify_one();

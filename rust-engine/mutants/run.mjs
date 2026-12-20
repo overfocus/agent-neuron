@@ -6,7 +6,8 @@
 // A rule the scripted fixtures cannot reach (an `http` neuron runs only on the
 // real host, CONFORMANCE section 9) names an engine test instead:
 // `"test": ["http", "http_timeout"]` is `cargo test --test http http_timeout`,
-// run on the mutant after the fixtures, and a failing test is a catch.
+// run on the mutant after the fixtures, and a failing test is a catch
+// (`["--lib", "<filter>"]` names unit tests inside src/, for what a test file cannot reach).
 //
 //   node rust-engine/mutants/run.mjs               every mutant; exit 1 if one survives
 //   node rust-engine/mutants/run.mjs --only <text> the mutants whose name contains <text>
@@ -114,7 +115,8 @@ function conform(stopAtFirst) {
 // The named engine test of a mutant: a test that fails shows the bug, and one
 // that cannot run shows nothing. Null when it passed.
 function engineTest(copy, test) {
-  const run = spawnSync('cargo', ['test', '-q', '--test', test[0], ...test.slice(1)], {
+  // `["--lib", "<filter>"]` is the crate's own unit tests (cargo test --lib <filter>).
+  const run = spawnSync('cargo', ['test', '-q', ...(test[0] === '--lib' ? test : ['--test', ...test])], {
     cwd: copy,
     env: { ...process.env, CARGO_TARGET_DIR: target },
     encoding: 'utf8',

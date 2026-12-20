@@ -455,7 +455,8 @@ impl Hosted {
         let post = std::sync::Arc::new(std::sync::Mutex::new(first.as_mut().ok().map(|eng| eng.post_handle())));
         let posts = post.clone();
         let name = name.to_string();
-        host::spawn_thread("hosted-graph", move || {
+        let name_for_say = name.clone();
+        let spawned = host::spawn_thread("hosted-graph", move || {
             let refused = match first {
                 Err(why) => why,
                 Ok(mut eng) => loop {
@@ -491,6 +492,14 @@ impl Hosted {
                 }
             }
         });
+        // At the worker's start, like its other refusals: with no thread for
+        // the graph's engine every call would wait for ever, so the worker
+        // ends (what it planted with it) and its supervisor sees why.
+        if let Err(why) = spawned {
+            host::say(&format!("peer {}: cannot host the network: {}", name_for_say, why));
+            host::kill_live_groups();
+            std::process::exit(1);
+        }
         Hosted { reqs, post, net_name }
     }
 
@@ -720,7 +729,21 @@ impl Peers {
         for (peer, calls) in std::mem::take(&mut self.pending) {
             let p = self.list[peer].clone();
             let local = self.local.clone();
-            let link = self.links.entry(peer).or_insert_with(|| spawn_link(p, local));
+            let link = match self.links.entry(peer) {
+                std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
+                std::collections::hash_map::Entry::Vacant(e) => match spawn_link(p, local) {
+                    Ok(tx) => e.insert(tx),
+                    // No thread for the link: its calls fail now, as a peer
+                    // that cannot be reached fails them, and the next flush
+                    // tries again.
+                    Err(why) => {
+                        for c in calls {
+                            c.report(exit_127(&self.list[peer].name, &why), false, false);
+                        }
+                        continue;
+                    }
+                },
+            };
             let _ = link.send(LinkMsg::Calls(calls));
         }
         for (key, outs) in std::mem::take(&mut self.serve_pending) {
@@ -821,7 +844,6 @@ impl Peers {
         let (sock, stderr, taken, gone) = (conn.sock.clone(), conn.stderr.clone(), conn.taken.clone(), conn.gone.clone());
         let multi = conn.multi.clone();
         let multi_writer = conn.multi.clone();
-        self.serves.insert((node, gen), conn);
         // The lines the engine writes for the process go out from a writer of
         // its own: the decision thread only ever queues one, and a wire that
         // cannot take the line loses it, as a closed stdin does.
@@ -833,8 +855,11 @@ impl Peers {
                     break;
                 }
             }
-        });
+        })?;
         let local = self.local.clone();
+        // A refusal here is a start failure (the engine's `Err` path). The
+        // writer above ends with it: its socket sender is dropped with the
+        // closure, so its `recv` fails.
         host::spawn_thread("peer-serve", move || {
             serve_dispatch(
                 &p,
@@ -852,7 +877,8 @@ impl Peers {
                 },
                 post,
             )
-        });
+        })?;
+        self.serves.insert((node, gen), conn);
         Ok(())
     }
 
@@ -1162,7 +1188,7 @@ struct Link {
     open: HashMap<i64, LinkCall>,
 }
 
-fn spawn_link(p: Peer, local: String) -> Sender<LinkMsg> {
+fn spawn_link(p: Peer, local: String) -> Result<Sender<LinkMsg>, String> {
     let (tx, rx) = std::sync::mpsc::channel::<LinkMsg>();
     let mut link = Link {
         p,
@@ -1174,8 +1200,8 @@ fn spawn_link(p: Peer, local: String) -> Sender<LinkMsg> {
         waiting: VecDeque::new(),
         open: HashMap::new(),
     };
-    host::spawn_thread("peer-link", move || link.run(rx));
-    tx
+    host::spawn_thread("peer-link", move || link.run(rx))?;
+    Ok(tx)
 }
 
 impl Link {
@@ -1268,14 +1294,19 @@ impl Link {
                     let _ = o.reader.get_ref().set_read_timeout(None);
                     self.gens += 1;
                     let (gen, tx, mut reader) = (self.gens, self.tx.clone(), o.reader);
-                    host::spawn_thread("peer-link-read", move || loop {
+                    // Refused, the connection (moved into the closure) closes
+                    // and the waiting calls fail, never wait for a reader.
+                    if let Err(why) = host::spawn_thread("peer-link-read", move || loop {
                         let got = read_line(&mut reader, WIRE_CAP)
                             .and_then(|t| json::parse(&t).map_err(|e| format!("the peer sent what is not JSON ({})", e)));
                         let end = got.is_err();
                         if tx.send(LinkMsg::Wire(gen, got)).is_err() || end {
                             return;
                         }
-                    });
+                    }) {
+                        self.fail_waiting(why);
+                        return false;
+                    }
                     self.wire = Wire::V2(Mux { stream, gen, max, mode });
                 } else {
                     // A peer that answered the offer with version 1 and went
@@ -1307,7 +1338,10 @@ impl Link {
     /// One call to a peer that speaks version 1: a thread and a connection.
     fn legacy(&self, c: LinkCall, pre: Option<Opened>) {
         let (p, local) = (self.p.clone(), self.local.clone());
-        host::spawn_thread("peer-call", move || {
+        // What a refused thread still owes: the call's end (the closure, and
+        // the call with it, is gone).
+        let (call, post, l0) = (c.call.handle(), c.post.clone(), c.l0);
+        let spawned = host::spawn_thread("peer-call", move || {
             let (out, answered, started) = dispatch(&p, &local, &c.req, &c.call, pre);
             if c.call.cancelled.load(Ordering::SeqCst) && !answered {
                 // The socket went away under us: nothing to report, and the
@@ -1320,6 +1354,16 @@ impl Link {
             }
             c.post.post(host::Ev::L0Done { l0: c.l0, out, started });
         });
+        if let Err(why) = spawned {
+            if !call.cancelled.load(Ordering::SeqCst) {
+                call.done.store(true, Ordering::SeqCst);
+                post.post(host::Ev::L0Done {
+                    l0,
+                    out: exit_127(&self.p.name, &why),
+                    started: false,
+                });
+            }
+        }
     }
 
     /// Write the batch: calls whose input is the same and that were started
@@ -1444,7 +1488,8 @@ impl Link {
 /// short window to deliver it in, and a socket that cannot take it is aborted.
 fn cancel_v1(sock: Arc<Mutex<Option<TcpStream>>>) {
     let line = Obj::new().str("type", "cancel").int("id", 1).build();
-    host::spawn_thread("peer-cancel", move || {
+    let aborted = sock.clone();
+    let spawned = host::spawn_thread("peer-cancel", move || {
         // Clone under the lock, write with no lock held: the dispatch
         // thread takes the lock too (to shut its socket down at the end),
         // and a hold across a stuck write would block it as well.
@@ -1470,6 +1515,15 @@ fn cancel_v1(sock: Arc<Mutex<Option<TcpStream>>>) {
             }
         }
     });
+    // No thread to write it: the socket is aborted, as one that cannot take
+    // the line is, and the kill grace owns the call's end.
+    if spawned.is_err() {
+        if let Ok(mut slot) = aborted.lock() {
+            if let Some(s) = slot.take() {
+                let _ = s.shutdown(std::net::Shutdown::Both);
+            }
+        }
+    }
 }
 
 /// What a worker answers for a call that was cut before it ran.
@@ -1887,13 +1941,18 @@ pub fn main(args: &[String]) {
                 let name = name.clone();
                 let graph = graph.clone();
                 let max = at_once;
-                host::spawn_thread("peer-conn", move || {
+                let said = name.clone();
+                // Refused, the connection drops with the closure: the driver
+                // sees it close at once (its call fails), and the log says why.
+                if let Err(why) = host::spawn_thread("peer-conn", move || {
                     if mode == "serve" {
                         serve_host_conn(s, &token, &name);
                     } else {
                         serve(s, &token, &name, graph, max);
                     }
-                });
+                }) {
+                    host::say(&format!("peer {}: a connection was dropped: {}", said, why));
+                }
             }
             // A probe that connected and left is not an error worth ending the
             // peer's service for (a test's readiness poll, a port scan).
@@ -1992,7 +2051,9 @@ fn serve(stream: TcpStream, token: &str, name: &str, graph: Option<Hosted>, max:
             g.nudge();
         }
     };
-    host::spawn_thread("peer-read", move || {
+    // Refused, this connection ends (its stream closes as the closure and the
+    // writer drop): the driver's call fails at once.
+    if host::spawn_thread("peer-read", move || {
         let mut reader = reader;
         loop {
             match read_line(&mut reader, WIRE_CAP) {
@@ -2040,7 +2101,11 @@ fn serve(stream: TcpStream, token: &str, name: &str, graph: Option<Hosted>, max:
                 }
             }
         }
-    });
+    })
+    .is_err()
+    {
+        return;
+    }
     while let Ok(msg) = rx.recv() {
         match msg {
             Msg::Call(call) => {
@@ -2105,7 +2170,9 @@ fn serve_mux(mut reader: BufReader<TcpStream>, writer: TcpStream, name: &str, gr
             ids.insert(id);
         }
         let open = open.clone();
-        host::spawn_thread("peer-call-run", move || {
+        let (refused_writer, refused_open, refused_cancels, is_graph) = (writer.clone(), open.clone(), cancels.clone(), graph.is_some());
+        let refused_name = name.clone();
+        let spawned = host::spawn_thread("peer-call-run", move || {
             let done = match &graph {
                 Some(hosted) => execute_graph(hosted, &call, &name, &cancels, &dead),
                 None => execute_program(&call, &name, &cancels, &dead),
@@ -2120,6 +2187,31 @@ fn serve_mux(mut reader: BufReader<TcpStream>, writer: TcpStream, name: &str, gr
                 let _ = write_or_hang_up(&mut w, &done);
             }
         });
+        // No thread to run it: the driver is told now that the call never
+        // ran, as it is for a call refused for its argv.
+        if let Err(why) = spawned {
+            let why = format!("peer {}: {}", refused_name, why);
+            let out = if is_graph {
+                Obj::new().str("kind", "inner").str("message", why).build()
+            } else {
+                outcome_json(&L0Out::Exit { code: 127, stderr: why })
+            };
+            let done = Obj::new()
+                .str("type", "done")
+                .int("id", id)
+                .set("out", out)
+                .set("started", Value::Bool(false))
+                .build();
+            if let Ok(mut ids) = refused_open.lock() {
+                ids.remove(&id);
+            }
+            if let Ok(mut ids) = refused_cancels.lock() {
+                ids.remove(&id);
+            }
+            if let Ok(mut w) = refused_writer.lock() {
+                let _ = write_or_hang_up(&mut w, &done);
+            }
+        }
     };
     while let Ok(Ok(msg)) = read_line(&mut reader, WIRE_CAP).map(|l| json::parse(&l)) {
         match msg.get("type").and_then(Value::as_str) {
@@ -2266,7 +2358,10 @@ fn serve_host_conn(stream: TcpStream, token: &str, name: &str) {
             return;
         }
     };
-    host::spawn_thread("peer-serve-relay", move || {
+    // Refused, the serve is stopped and the connection closes: the driver
+    // hears its process end, as it does for any other death.
+    let (stop_host, stop_gid) = (l1host.clone(), gid);
+    let relay = host::spawn_thread("peer-serve-relay", move || {
         let mut first = true;
         loop {
             if relay_eof.load(Ordering::SeqCst) {
@@ -2316,6 +2411,10 @@ fn serve_host_conn(stream: TcpStream, token: &str, name: &str) {
             }
         }
     });
+    if relay.is_err() {
+        stop_serve(&stop_host, stop_gid);
+        return;
+    }
     // The driver's lines into the process's stdin, one at a time. The wire's
     // EOF is the shutdown of 3.2 (the run ended, or cut this serve): stdin
     // closed first, then term and kill for whatever stayed (6.3).
@@ -2857,5 +2956,48 @@ mod tests {
         let last = text.lines().rfind(|l| l.contains("\"ground\"")).expect("a ground line");
         assert!(last.contains("\"v\":2"), "{text}");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A worker whose system refuses the thread of a call answers the driver
+    /// at once: the call never ran, and the driver is not left to its timeout.
+    #[test]
+    fn a_call_whose_thread_is_refused_is_answered_not_started() {
+        let marker = std::env::temp_dir().join(format!("an-refused-call-{}", std::process::id()));
+        let _ = std::fs::remove_file(&marker);
+        let listener = TcpListener::bind("127.0.0.1:0").expect("a listener");
+        let addr = listener.local_addr().expect("its address");
+        let worker = std::thread::spawn(move || {
+            let _refuse = host::refusal::refuse("peer-call-run");
+            let (stream, _) = listener.accept().expect("the driver");
+            serve_mux(BufReader::new(stream.try_clone().expect("a clone")), stream, "t", None);
+        });
+        let mut driver = TcpStream::connect(addr).expect("the worker");
+        driver.set_read_timeout(Some(Duration::from_secs(5))).expect("a timeout");
+        let script = format!("touch {}", marker.display());
+        let call = Obj::new()
+            .str("type", "call")
+            .int("id", 7)
+            .set(
+                "argv",
+                Value::Arr(["/bin/sh", "-c", &script].map(|a| Value::Str(a.into())).to_vec()),
+            )
+            .str("input", "1")
+            .int("timeout", 5000)
+            .build();
+        write_line(&mut driver, &call).expect("the call");
+        let mut reader = BufReader::new(driver.try_clone().expect("a clone"));
+        let done = read_line(&mut reader, WIRE_CAP).expect("an answer, not a wait");
+        let done = json::parse(&done).expect("JSON");
+        assert_eq!(done.get("id").and_then(Value::as_i64), Some(7));
+        assert_eq!(done.get("started"), Some(&Value::Bool(false)));
+        let out = json::write(done.get("out").expect("an outcome"));
+        assert!(
+            out.contains("exit") && out.contains("127") && out.contains("refused a thread"),
+            "{out}"
+        );
+        drop(reader);
+        let _ = driver.shutdown(std::net::Shutdown::Both);
+        worker.join().expect("the worker ends");
+        assert!(!marker.exists(), "the program ran");
     }
 }

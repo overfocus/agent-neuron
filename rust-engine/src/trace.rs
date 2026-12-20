@@ -407,6 +407,8 @@ impl Out {
         } else {
             // A stderr that is full and unread holds up this thread, never the
             // engine, which is what writes the events.
+            // Best effort: the line is only a note, and with no thread to be had
+            // the stream is closed all the same, the run unaffected.
             self.saying = std::thread::Builder::new().spawn(move || crate::host::say(&line)).ok();
         }
     }

@@ -488,25 +488,21 @@ impl Desk {
         });
         let accept_book = shared.clone();
         let conn_book = shared.clone();
-        std::thread::Builder::new()
-            .name("desk-listen".into())
-            .spawn(move || loop {
-                if accept_book.book.lock().map(|b| b.closed).unwrap_or(true) {
-                    break;
+        crate::host::spawn_thread("desk-listen", move || loop {
+            if accept_book.book.lock().map(|b| b.closed).unwrap_or(true) {
+                break;
+            }
+            match serving.accept() {
+                Ok((stream, _)) => {
+                    let shared = conn_book.clone();
+                    let wake = wake.clone();
+                    // Refused, the stream drops: the page's request fails at
+                    // once and the browser asks again.
+                    let _ = crate::host::spawn_thread("desk-conn", move || serve(stream, shared, move || wake()));
                 }
-                match serving.accept() {
-                    Ok((stream, _)) => {
-                        let shared = conn_book.clone();
-                        let wake = wake.clone();
-                        std::thread::Builder::new()
-                            .name("desk-conn".into())
-                            .spawn(move || serve(stream, shared, move || wake()))
-                            .ok();
-                    }
-                    Err(_) => std::thread::sleep(TICK),
-                }
-            })
-            .ok();
+                Err(_) => std::thread::sleep(TICK),
+            }
+        })?; // no listener, no desk: the run is refused with the reason
         Ok(Desk {
             shared,
             url: format!("http://127.0.0.1:{port}/?token={token}"),
