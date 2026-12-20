@@ -4250,8 +4250,8 @@ fn a_forward_to_many_neurons_on_a_peer_crosses_once() {
 /// the 100 ms settle's reader on a loaded machine, issue #100.) The count is
 /// 300, not a thousand: the worker is one process and holds four threads for
 /// each call at once (the call's, its stdout, stderr and wait; a fifth while
-/// the input is written), 1,611 to 1,996 sampled at 500 copies, and a macOS
-/// runner allows about 2,048 a process. The programs are one process each
+/// the input is written), about 1,200 sampled at 300 copies, and a macOS
+/// runner is thought to allow about 2,048 a process. The programs are one process each
 /// (`exec`: no `cat` and `sleep` after the shell), with about 1,300 processes
 /// a user there.
 #[test]

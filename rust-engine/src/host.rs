@@ -867,7 +867,7 @@ fn read_stderr_head<R: Read + Fd>(f: &mut R, settle: &Settle, head: &Mutex<Vec<u
 }
 
 /// Start a thread, the door of every thread a call needs (the host's and the
-/// peers'; a few best-effort ones elsewhere start their own, with a comment).
+/// peers'; a few elsewhere start their own, and each handles a refusal there).
 /// An `Err` is the system refusing (a limit on a process's threads): the caller
 /// decides what that ends. A test can make a thread of a name be refused.
 fn start_thread(name: &str, f: impl FnOnce() + Send + 'static) -> std::io::Result<()> {
