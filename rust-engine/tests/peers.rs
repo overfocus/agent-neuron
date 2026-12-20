@@ -4245,9 +4245,14 @@ fn a_forward_to_many_neurons_on_a_peer_crosses_once() {
     }
 }
 
-/// A thousand counted neurons placed on one peer use one connection. (Each
-/// lingers 0.3 s after it answers: a thousand programs ending in one instant
-/// can outrun the 100 ms settle's reader on a loaded machine, issue #100.)
+/// A large count of neurons placed on one peer use one connection. (Each
+/// lingers 0.3 s after it answers: programs ending in one instant can outrun
+/// the 100 ms settle's reader on a loaded machine, issue #100.) The count is
+/// 500, not the thousand the name says: the worker is one process and holds
+/// three threads for each call at once (a macOS runner allows about 2,048 a
+/// process, so 1,000 calls were refused threads), and the programs are one
+/// process each (`exec`: no `cat` and `sleep` after the shell), with about
+/// 1,300 processes a user there.
 #[test]
 fn a_thousand_counted_neurons_on_a_peer_use_one_connection() {
     let temp = Temp::new("v2-thousand");
@@ -4258,7 +4263,7 @@ fn a_thousand_counted_neurons_on_a_peer_use_one_connection() {
   "name": "thousand",
   "neurons": [
     {"id": "src", "description": "in", "source": true},
-    {"id": "d", "description": "echo", "run": ["/bin/sh", "-c", "cat; sleep 0.3"], "count": 1000, "timeout": 60000}
+    {"id": "d", "description": "echo", "run": ["/bin/sh", "-c", "read -r x; echo \"$x\"; exec sleep 0.3"], "count": 500, "timeout": 60000}
   ],
   "links": [{"from": "src", "to": "d", "group": true}]
 }
@@ -4268,7 +4273,7 @@ fn a_thousand_counted_neurons_on_a_peer_use_one_connection() {
     let port = free_port();
     let _peer = start_worker(port, TOKEN, "b", &[], &[]);
     let tap = tap(port);
-    let placed: Vec<String> = (0..1000).map(|i| format!("\"d-{i}\": \"b\"")).collect();
+    let placed: Vec<String> = (0..500).map(|i| format!("\"d-{i}\": \"b\"")).collect();
     let peers = temp.write("peers.json", &peers_text(tap.port, TOKEN, &format!("{{{}}}", placed.join(", "))));
     let out = run(
         &temp,
@@ -4283,15 +4288,15 @@ fn a_thousand_counted_neurons_on_a_peer_use_one_connection() {
     let errors: Vec<&str> = trace.lines().filter(|l| l.contains("\"type\":\"error\"")).take(3).collect();
     assert_eq!(
         count(&stdout(&out), "\"n\":1"),
-        1000,
-        "a thousand answers: {errors:?} answer events {} quiet {} unknown {} drops {} stderr {}",
+        500,
+        "all answers: {errors:?} answer events {} quiet {} unknown {} drops {} stderr {}",
         count(&trace, "\"type\":\"answer\""),
         count(&trace, "\"type\":\"quiet\""),
         count(&trace, "\"type\":\"unknown\""),
         count(&trace, "\"type\":\"drop\""),
         stderr(&out)
     );
-    assert_eq!(tap.conns.load(Ordering::SeqCst), 1, "one connection for a thousand neurons");
+    assert_eq!(tap.conns.load(Ordering::SeqCst), 1, "one connection for all the neurons");
     assert_eq!(tap.of("calls"), 1, "one line for the forward");
     assert_eq!(tap.of("call"), 0, "no call crossed alone");
 }
@@ -4680,8 +4685,10 @@ fn a_shared_serve_split_between_a_peer_and_this_machine_is_two_processes() {
     shared_split(r#"{"d-0..d-1": "b"}"#, 1, true);
 }
 
-/// A thousand counted neurons over four peers by four range keys: one
-/// connection to each, and every call answered.
+/// A large count of neurons over four peers by four range keys: one
+/// connection to each, and every call answered. The count is 500 (see the one
+/// peer's test above): its programs are one process each, and a runner allows
+/// about 1,300 processes a user.
 #[test]
 fn a_thousand_copies_over_four_peers_use_four_connections() {
     let temp = Temp::new("copies-thousand");
@@ -4692,7 +4699,7 @@ fn a_thousand_copies_over_four_peers_use_four_connections() {
   "name": "thousand",
   "neurons": [
     {"id": "src", "description": "in", "source": true},
-    {"id": "d", "description": "echo", "run": ["/bin/sh", "-c", "cat; sleep 0.3"], "count": 1000, "timeout": 60000}
+    {"id": "d", "description": "echo", "run": ["/bin/sh", "-c", "read -r x; echo \"$x\"; exec sleep 0.3"], "count": 500, "timeout": 60000}
   ],
   "links": [{"from": "src", "to": "d", "group": true}]
 }
@@ -4709,7 +4716,7 @@ fn a_thousand_copies_over_four_peers_use_four_connections() {
         .collect();
     let taps: Vec<Tap> = workers.iter().map(|(_, port)| tap(*port)).collect();
     let list: Vec<(&str, u16)> = names.iter().zip(&taps).map(|(n, t)| (*n, t.port)).collect();
-    let placement = r#"{"d-0..d-249": "p", "d-250..d-499": "q", "d-500..d-749": "r", "d-750..d-999": "s"}"#;
+    let placement = r#"{"d-0..d-124": "p", "d-125..d-249": "q", "d-250..d-374": "r", "d-375..d-499": "s"}"#;
     let peers = temp.write("peers.json", &peers_file("a", &list, placement));
     let out = run(
         &temp,
@@ -4720,10 +4727,10 @@ fn a_thousand_copies_over_four_peers_use_four_connections() {
         &[],
     );
     assert!(out.status.success(), "the run failed: {}", stderr(&out));
-    assert_eq!(count(&stdout(&out), "\"n\":1"), 1000, "a thousand answers");
+    assert_eq!(count(&stdout(&out), "\"n\":1"), 500, "all answers");
     for t in &taps {
         assert_eq!(t.conns.load(Ordering::SeqCst), 1, "one connection to each peer");
-        assert_eq!(t.targets(), 250, "each peer was sent its span");
+        assert_eq!(t.targets(), 125, "each peer was sent its span");
     }
 }
 
