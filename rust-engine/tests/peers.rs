@@ -4568,8 +4568,9 @@ fn same_trace(a: &Path, b: &Path) {
 }
 
 /// A counted entry split over two peers is the local run: the same answers and
-/// the same events. The copies wait 0.1 s times their number, so the answers
-/// come in one order wherever they run.
+/// the same events. The copies wait a second times their number, so the
+/// answers come in one order wherever they run (0.1 s was too close for a
+/// macOS runner, issue #110).
 #[test]
 fn a_counted_entry_split_over_two_peers_is_the_local_run() {
     let temp = Temp::new("copies-split");
@@ -4580,7 +4581,7 @@ fn a_counted_entry_split_over_two_peers_is_the_local_run() {
   "name": "split",
   "neurons": [
     {"id": "src", "description": "in", "source": true},
-    {"id": "d", "description": "echo", "run": ["/bin/sh", "-c", "read line; sleep 0.{i}; printf '{\"c\":{i},\"got\":%s}' \"$line\""], "count": 4, "timeout": 20000}
+    {"id": "d", "description": "echo", "run": ["/bin/sh", "-c", "read line; sleep {i}; printf '{\"c\":{i},\"got\":%s}' \"$line\""], "count": 4, "timeout": 20000}
   ],
   "links": [{"from": "src", "to": "d", "group": true}]
 }
