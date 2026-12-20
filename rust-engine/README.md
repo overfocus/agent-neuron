@@ -162,7 +162,7 @@ of my own, written into a scratch directory outside the repository.
 ```sh
 cargo fmt --check                                   # max_width 140 (rustfmt.toml)
 cargo clippy --all-targets -- -D warnings           # zero
-cargo test                                          # 441: unit 62, args 4, check 38, composed_depth 5, composed_identity 7, confine 24, desk 18, format 2, http 26, journal 8, layout 2, live 15, mcp 36, mcp_http 8, mounts 16, page 5, peers 79, real 71, result 5, settings 8, version 2
+cargo test                                          # 468: unit 74, args 4, check 40, composed_depth 8, composed_identity 7, confine 24, desk 19, format 2, gzip 4, http 26, journal 8, layout 2, live 15, mcp 37, mcp_http 8, mounts 16, page 5, peers 83, real 71, result 5, settings 8, version 2
 cargo run --manifest-path rust-engine/Cargo.toml -- conform spec/fixtures   # 486, 0, 0
 cargo run --manifest-path rust-engine/Cargo.toml -- conform spec/probes     # 10, 0, 0
 target/debug/neuron-engine run spec/examples/alerts.network.json --inputs spec/examples/alerts.inputs.jsonl --trace alert.json
@@ -258,13 +258,19 @@ end-to-end one.
   run will carry it (an approve's text is the proposal the engine computed,
   an edit's the person's, a `no`'s empty). The page fields stay as Appendix
   D has them; these ride beside them, and the page is unchanged.
+- The page asks for `/state` every 700 ms, one request at a time. A request
+  that fails, or takes over 5 s, is tried again, and the page says the desk
+  is not answering. It stops when the run is over, when its token is
+  refused, or after ten failures in a row, and says which. What a person
+  has typed and not sent stays. The desk closes with the run, so at a normal
+  end the page mostly sees failures: it says the run has most likely ended.
 - A human neuron inside a composed instance asks on the same page, its item
   named by instance path (`box/who`); `effect` human calls behave as the
   fixtures of M0 prove (a timeout is `unknown`); withdrawn and timed-out
   items refuse answers (410) as Appendix D says.
 - The M0 fixtures are unchanged: the virtual host still refuses `human`
   without its scripted person, and `conform` never serves a page.
-- Covered by `tests/desk.rs` (12): the three answers with the page's rules,
+- Covered by `tests/desk.rs`: the three answers with the page's rules,
   a withdrawn item, a timed-out effect, the credential and path refusals,
   the page's CSP and values-as-text, the composed instance — all driven
   through the API the browser uses, no browser needed — and the host

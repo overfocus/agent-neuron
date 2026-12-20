@@ -713,6 +713,32 @@ fn desk_page_has_a_nonce_csp_and_shows_values_as_text() {
     assert_eq!(run.out(), "");
 }
 
+/// The page's own script when the desk fails to answer (#112): `progs/desk_page.mjs` runs the page this engine serves
+/// against a made-up document, clock and desk.
+#[test]
+fn desk_page_retries_says_so_and_gives_up() {
+    let temp = Temp::new("poll");
+    let net = temp.write("network.json", &human_network("", false));
+    let inputs = inputs_file(&temp, &[("0", "src", "\"a question\"")]);
+    let mut run = Run::start(&temp, &net, &inputs, &[]);
+    let (port, token) = run.desk();
+    let page = temp.write("page.html", &get_page(port, &token).body);
+    let state = wait_items(&mut run, port, &token, 1);
+    let item = extract_id(&state, 0).expect("the item's id");
+    answer_ok(&mut run, port, &token, &item, "no", None);
+    let Ok(out) = Command::new("node")
+        .arg(progs("desk_page.mjs"))
+        .stdin(std::fs::File::open(&page).expect("the page"))
+        .output()
+    else {
+        assert!(std::env::var_os("CI").is_none(), "CI needs node for this test");
+        return; // no node here
+    };
+    let said = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "{said}{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(said.lines().filter(|l| l.starts_with("ok ")).count(), 17, "{said}");
+}
+
 #[test]
 fn desk_item_of_a_human_inside_a_composed_instance() {
     // The question of a human inside a composed file: its item is keyed by
