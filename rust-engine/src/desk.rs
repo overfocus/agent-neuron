@@ -497,8 +497,7 @@ impl Desk {
                     let shared = conn_book.clone();
                     let wake = wake.clone();
                     // Refused, the stream drops: the page's request fails at
-                    // once (the page does not retry a failed fetch, a known
-                    // limit).
+                    // once, and the page asks again.
                     let _ = crate::host::spawn_thread("desk-conn", move || serve(stream, shared, move || wake()));
                 }
                 Err(_) => std::thread::sleep(TICK),
@@ -1163,7 +1162,7 @@ const PAGE: &str = r#"<!doctype html>
 <body>
 <h1>agent-neuron <span id="who">desk</span></h1>
 <div id="table"></div>
-<div id="over">The run is over.</div>
+<div id="over"></div>
 <div id="items"></div>
 <h2 class="rec">Record</h2>
 <ol id="record"></ol>
@@ -1282,9 +1281,14 @@ async function answer(item, kind, text, option) {
   if (option !== undefined) { msg.option = option; }
   if (why) { msg.why = why; }
   const body = JSON.stringify(msg);
+  if (card) { card.querySelector(".err").textContent = ""; }
   try {
     const r = await fetch("/answer", { method: "POST", headers: HEADERS, body: body });
-    if (!r.ok) {
+    if (r.ok) {
+      // The desk is there: a page that had given it up asks again.
+      if (missed >= GIVE_UP) { closed = false; }
+      missed = 0;
+    } else {
       const j = await r.json().catch(() => null);
       if (j && j.error) {
         const card = document.querySelector('[data-item="' + item.id + '"]');
@@ -1293,7 +1297,8 @@ async function answer(item, kind, text, option) {
     }
   } catch (e) {
     const card = document.querySelector('[data-item="' + item.id + '"]');
-    if (card) { card.querySelector(".err").textContent = "the desk is not answering"; }
+    if (card) { card.querySelector(".err").textContent = "no reply: the desk may not have this answer"; }
+    return; // the loop is already asking: a failed answer is not one more miss
   }
   poll();
 }
@@ -1384,10 +1389,10 @@ function renderTable(state) {
   }
 }
 
+const UNSENT = [["textarea", "value"], [".whyline", "value"], [".err", "textContent"]];
 function render(state) {
   renderTable(state);
-  const over = document.getElementById("over");
-  over.style.display = state.over ? "block" : "none";
+  say(state.over ? "The run is over." : "");
   ITEMS = {};
   for (const it of state.items) { ITEMS[it.id] = it; }
   const recEl = document.getElementById("record");
@@ -1401,6 +1406,12 @@ function render(state) {
     return;
   }
   const root = document.getElementById("items");
+  // The cards are made again: what a person has typed and not sent, and what
+  // went wrong when they tried, moves to the new one.
+  const kept = {};
+  for (const card of document.querySelectorAll(".card")) {
+    kept[card.dataset.item] = UNSENT.map(([q, k]) => { const e = card.querySelector(q); return e ? e[k] : ""; });
+  }
   root.textContent = "";
   if (state.items.length === 0) {
     if (state.over) { root.appendChild(el("p", null, "No questions were asked.")); }
@@ -1447,30 +1458,61 @@ function render(state) {
       buttonsFor(card, item);
     }
     card.appendChild(el("span", "state", item.status));
+    if (item.status === "waiting" && kept[item.id]) {
+      UNSENT.forEach(([q, k], n) => { const e = card.querySelector(q); if (e) { e[k] = kept[item.id][n]; } });
+    }
     root.appendChild(card);
   }
 }
 
-let closed = false;
+// One request at a time, and one timer: an answer asks for a fresh state at
+// once, and never starts a second loop.
+const EVERY = 700, TOO_LONG = 5000, GIVE_UP = 10;
+let closed = false, asking = false, again = false, timer = 0, missed = 0;
+
+function say(text) {
+  const over = document.getElementById("over");
+  over.textContent = text;
+  over.style.display = text ? "block" : "none";
+}
+
 async function poll() {
   if (closed) { return; }
+  if (asking) { again = true; return; }
+  clearTimeout(timer);
+  asking = true;
+  const cut = new AbortController();
+  const late = setTimeout(() => cut.abort(), TOO_LONG);
+  let state = null, refused = false;
   try {
-    const r = await fetch("/state", { headers: HEADERS });
-    if (!r.ok) { throw new Error(String(r.status)); }
-    const j = await r.json();
-    if (j.over) { closed = true; render(j); return; }
-    render(j);
+    const r = await fetch("/state", { headers: HEADERS, signal: cut.signal });
+    refused = r.status === 401 || r.status === 403;
+    if (r.ok) { state = await r.json(); }
   } catch (e) {
-    // The desk is gone (the run ended, or the token is wrong): stop polling.
-    closed = true;
-    const over = document.getElementById("over");
-    if (document.querySelectorAll(".card").length === 0) {
-      over.textContent = "The page does not answer (the run ended, or the token is wrong).";
-      over.style.display = "block";
-    }
-    return;
+    // No answer, or not one the page can read: a miss, counted below.
   }
-  setTimeout(poll, 700);
+  clearTimeout(late);
+  asking = false;
+  if (state) {
+    missed = 0;
+    closed = Boolean(state.over);
+  } else if (refused) {
+    closed = true;
+    say("The desk refused this page's token. Open the address the run printed.");
+  } else if (++missed >= GIVE_UP) {
+    closed = true;
+    say("The desk stopped answering. The run has most likely ended; if it is still going, reload the page.");
+  } else {
+    say("The desk is not answering. Trying again.");
+  }
+  if (!closed) { timer = setTimeout(poll, again ? 0 : EVERY); }
+  again = false;
+  if (state) {
+    try { render(state); } catch (e) {
+      console.error(e);
+      say("The page could not show all of the desk's questions.");
+    }
+  }
 }
 
 poll();
