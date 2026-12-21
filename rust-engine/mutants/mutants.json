@@ -194,8 +194,8 @@
     "file": "src/engine.rs",
     "edits": [
       [
-        "    fn emit(&mut self, inst: u32, ev: Value) {\n        if inst != 0 {\n            return;\n        }",
-        "    fn emit(&mut self, inst: u32, ev: Value) {\n        let _ = inst;"
+        "        if inst != 0 {\n            // Sealed (2.6)",
+        "        if inst != 0 && false {\n            // Sealed (2.6)"
       ]
     ]
   },
@@ -447,6 +447,17 @@
       [
         "    spawn_thread(name, move || {\n        if let Ok(work) = rx.recv() {\n            f(work);\n        }\n    })?;",
         "    let _ = spawn_thread(name, move || {\n        if let Ok(work) = rx.recv() {\n            f(work);\n        }\n    });"
+      ]
+    ]
+  },
+  {
+    "name": "an operator's inspection writing nothing (decision 0039)",
+    "file": "src/engine.rs",
+    "test": ["inspect", "an_inspected_run_writes_the_inside_tagged_with_its_instance_path"],
+    "edits": [
+      [
+        "if let Some(path) = of.get(&inst) {",
+        "if let Some(path) = of.get(&inst).filter(|_| false) {"
       ]
     ]
   }
