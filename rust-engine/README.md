@@ -108,6 +108,13 @@ of my own, written into a scratch directory outside the repository.
   resumes keeps the run from exiting and, on stdout, from writing its trace.
   A write that fails (a full disk) ends the stream, not the run, with one
   message on stderr and the reason; a reader that closes its end gets none.
+- The inspection stream (`--inspect <instance path>`, given once for each path, with `--inspect-stream <path>`,
+  SPEC 2.6, decision 0039): the events of the inside of the named composed neurons and of everything nested in
+  them, one per line as the engine builds them, each with an added `"instance"` (their instance path). A file or
+  a pipe, gzip for `.gz`, failing open, as `--stream`. Only the operator's file has them: the outer trace, the
+  stream, the tallies and the answers are as they are without it. An unknown path, a composed neuron placed on a
+  peer, or one flag without the other refuses the run before it starts. The `exit`'s reply is the composed
+  neuron's own reply, in the outer trace, and is not an inner event.
 - Tallies (`--tally <path>`, `--tally-every <ms>`, SPEC 9.2, decision 0031 step 4): for watching a big run,
   one line a window (a second unless said, a day at most) for each neuron and link that had traffic: counts
   by event type, error code, drop reason and note, and the least, median and most call time. A counted

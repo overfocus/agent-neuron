@@ -966,6 +966,14 @@ pub struct Engine {
     /// The first live-stream copy of each reported event (the `--stream` pipe
     /// or file; SPEC 9.1). Never holds the run up.
     stream: Option<crate::run::StreamSink>,
+    /// The operator's inspection of composed neurons' insides (SPEC 2.6): the
+    /// sink and the instances it takes, each with its instance path. `None`
+    /// is the default, and then an inner event is dropped as ever.
+    inspect: Option<(crate::run::StreamSink, HashMap<u32, String>)>,
+    /// Every inner instance planted here, with its instance path (5.1), and the
+    /// paths of the `network` nodes placed on a peer (their inside runs there).
+    inst_paths: Vec<(u32, String)>,
+    placed_nets: Vec<String>,
     /// False on the real host while its serve programs are still starting:
     /// nothing is reported before the engine's clock starts.
     reporting: bool,
@@ -1122,6 +1130,9 @@ impl Engine {
             refused: None,
             real: None,
             stream: None,
+            inspect: None,
+            inst_paths: Vec::new(),
+            placed_nets: Vec::new(),
             reporting: false,
             root: PathBuf::new(),
             answers: Vec::new(),
@@ -1323,6 +1334,36 @@ impl Engine {
         self.stream = Some(sink);
     }
 
+    /// Offer every event of the inside of the composed neurons at `paths`
+    /// (instance paths, 5.1; the instances nested in them too), each tagged with
+    /// the path of the network it belongs to. An operator's tool: nothing it
+    /// writes is in the trace or the stream. Called after `plant`; a path that
+    /// names no composed instance this engine runs is refused.
+    pub fn set_inspect(&mut self, paths: &[String], sink: crate::run::StreamSink) -> Result<(), String> {
+        let mut of = HashMap::new();
+        for p in paths {
+            if !self.inst_paths.iter().any(|(_, q)| q == p) {
+                let placed = self.placed_nets.iter().any(|q| p == q || p.starts_with(&format!("{}/", q)));
+                return Err(if placed {
+                    format!(
+                        "--inspect {}: that composed neuron is placed on a peer, and its inside runs there",
+                        p
+                    )
+                } else {
+                    format!("--inspect {}: no composed neuron has that instance path", p)
+                });
+            }
+            let below = format!("{}/", p);
+            for (inst, q) in &self.inst_paths {
+                if q == p || q.starts_with(&below) {
+                    of.insert(*inst, q.clone());
+                }
+            }
+        }
+        self.inspect = Some((sink, of));
+        Ok(())
+    }
+
     /// A hard deadline for the run, `ms` from now on the real host's clock: a
     /// run still open at the instant stops as timed out (see the field). The
     /// deadline covers the plant and the serve start too, so a route may give
@@ -1441,10 +1482,18 @@ impl Engine {
     /// engine reports from its run's time zero on; a pre-time-zero fact is a
     /// process fact of the start-up, and the run that follows never sees it).
     fn emit(&mut self, inst: u32, ev: Value) {
-        if inst != 0 {
+        if self.real.is_some() && !self.reporting {
             return;
         }
-        if self.real.is_some() && !self.reporting {
+        if inst != 0 {
+            // Sealed (2.6) except to an operator's inspection, which has a
+            // sink of its own and is never in the trace, the stream or a tally.
+            if let (Some((sink, of)), Value::Obj(mut members)) = (self.inspect.as_mut(), ev) {
+                if let Some(path) = of.get(&inst) {
+                    members.push(("instance".to_string(), Value::Str(path.clone())));
+                    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| sink(Value::Obj(members))));
+                }
+            }
             return;
         }
         // The observer only reads the event, so it may go first; then the
@@ -1873,6 +1922,7 @@ impl Engine {
                 if self.nodes[node].peer.is_some() {
                     // Hosted by a peer: this engine keeps no inner instance
                     // (0013). The peer holds the file tree and plants it.
+                    self.placed_nets.push(format!("{}{}", prefix, n.id));
                     continue;
                 }
                 // Each entry gets the next vector slot immediately before its
@@ -1880,6 +1930,7 @@ impl Engine {
                 // unplanted sibling (SPEC 2.6: one instance per entry).
                 let inner_inst = self.insts.len() as u32;
                 self.inner_inst_of.insert(node, inner_inst);
+                self.inst_paths.push((inner_inst, format!("{}{}", prefix, n.id)));
                 let key = crate::net::composed_path(&dir, p);
                 let file = files.get(&key).ok_or_else(|| format!("the composed file '{}' is not loaded", p))?;
                 let (inner, inner_dir) = (file.net.clone(), file.dir.clone());

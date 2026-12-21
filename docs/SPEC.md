@@ -466,8 +466,8 @@ Per call:
 **Sealing** (MUST): inner ids, signals, traces and error text never appear in
 anything reported about the outer network; from outside, a signal goes in and
 a reply comes out, and an inner failure is only the composed neuron's own
-error or `unknown`. A separate inspection tool for the inside, keyed by instance path, is an
-operator's tool and is not in version 0.
+error or `unknown`. What an operator may read of the inside is the inspection stream below, which is
+not any of those.
 
 Sealing is between neurons, not against whoever holds the file. A composed network run from a
 local file is sealed from the other neurons of the outer network and from the outer trace; the
@@ -475,6 +475,24 @@ person or program that holds the file and runs the engine can read it, run it, a
 A boundary that must hold against the holder of the inside (one run by another party, say) is not a
 composed neuron: it is an `http` neuron (3.3) to that party's own engine, which keeps its inside and
 its accounting (10.5) to itself.
+
+**The inspection stream** (an operator's tool, MAY): an engine MAY let whoever runs it ask for the events
+of the inside of one or more composed neurons as they happen, keyed by instance path (5.1: `r0`,
+`diag/mid`). The reference engine's form is `run --inspect <instance path>` (given once for each path) with
+`--inspect-stream <path>`, a file or a pipe written as `--stream` is (9.1: one JSON object per line, gzip when
+the name ends in `.gz`, buffered, failing open), and the two are given together.
+
+- **What it carries.** Each event of the network of a named instance and of every instance nested in it,
+  exactly as the engine builds it for that network (7.2: the same fields as a trace event, with the ids and
+  `t` of the run's one clock), each with one more field, `"instance"`: the instance path of the network the
+  event belongs to. The `exit`'s first reply is the composed neuron's own reply (step 2), reported in the outer
+  trace, and is not an inner event.
+- **What it does not change.** It is not in the trace or the live stream (9.1), a tally (9.2), an observer's
+  view or a printed answer, and adds nothing to a trace; no neuron sees it. Nothing a run does, and nothing
+  else it writes, differs because it is on. An engine asked for none does no work for it.
+- **Refusals.** A path that names no composed neuron instance of the network is refused before the run
+  starts; so is a composed neuron the placement puts on a peer (P2P.md), whose inside is run, and so only
+  inspectable, there. One of the two flags without the other is a usage error.
 
 A run given a peers file (P2P.md) does not read the file of a `network` neuron the placement puts on a graph peer,
 and does not fold it (2.7): the file is the peer's, and the neuron's declared `may` and `effect` stand for it.
@@ -1579,7 +1597,9 @@ that writes one JSON object per line as they happen (the reference engine's is `
   stream is off and says so). It never holds the run back: the trace and results are written first, and a reader that
   does not take the rest within a short grace is cut off, with one message on stderr.
 
-The stream is not a second record: it adds no information to the trace and is not replayed.
+The stream is not a second record: it adds no information to the trace and is not replayed. The
+inspection stream of 2.6 is a separate thing: an operator's view of a composed neuron's inside, never in
+this stream.
 
 ### 9.2 Tallies (optional)
 

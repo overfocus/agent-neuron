@@ -73,7 +73,7 @@ The engine's own commands, with `neuron-engine` standing for
 
 ```sh
 neuron-engine check <file> [--peers <json>] # validates a network file (schema and SPEC 2.7 findings, with line and column)
-neuron-engine run <file> --inputs <jsonl | -> [--trace out.json[.gz]] [--stream path[.gz]] [--result path | -]
+neuron-engine run <file> --inputs <jsonl | -> [--trace out.json[.gz]] [--stream path[.gz]] [--inspect <instance path>]... [--inspect-stream path[.gz]] [--result path | -]
                                            # runs it; prints the answers of neurons with no outgoing links
 neuron-engine conform spec/fixtures [--only <text>]   # pass/fail/pending per fixture, non-zero exit on a failure (docs/CONFORMANCE.md)
 neuron-engine mcp                          # the MCP server on stdio
