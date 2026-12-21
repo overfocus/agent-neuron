@@ -86,6 +86,18 @@ pub fn read_inputs(path: &str) -> Result<Vec<fixture::Input>, String> {
 /// no outgoing links, in the order they happened (4.4), a text payload as its
 /// text and the rest as its JSON — the events, and the network's tree.
 pub fn run_with_stream(file: &str, opts: &RunOpts, sink: Option<StreamSink>) -> Result<RunResult, String> {
+    run_inspected(file, opts, sink, None)
+}
+
+/// `run_with_stream`, and an operator's inspection of composed neurons' insides:
+/// the instance paths to inspect (SPEC 2.6) and the sink their events go to. A
+/// path that names no composed instance refuses the run before it starts.
+pub fn run_inspected(
+    file: &str,
+    opts: &RunOpts,
+    sink: Option<StreamSink>,
+    inspect: Option<(Vec<String>, StreamSink)>,
+) -> Result<RunResult, String> {
     // `--inputs -` is a live run (decision 0020): the injections are read
     // from standard input as they arrive, and none is known in advance.
     let live = opts.inputs == LIVE;
@@ -168,6 +180,9 @@ pub fn run_with_stream(file: &str, opts: &RunOpts, sink: Option<StreamSink>) -> 
     }
     for line in eng.desk_people_lines() {
         crate::host::say(&line);
+    }
+    if let Some((paths, sink)) = inspect {
+        eng.set_inspect(&paths, sink).map_err(|e| format!("cannot run: {e}"))?;
     }
     // A run-level result (decision 0022) is folded from the events as they
     // are reported, beside the stream: a live run keeps none to read later.

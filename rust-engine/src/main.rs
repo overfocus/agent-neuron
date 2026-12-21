@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 
 fn usage() -> ! {
     eprintln!("usage: neuron-engine conform <dir> [--only <text>]");
-    eprintln!("       neuron-engine run <file> --inputs <jsonl | -> [--trace <out.json[.gz]>] [--stream <path[.gz]>] [--tally <path>] [--tally-every <ms>] [--ping <ms>] [--grants <json>] [--peers <json>] [--confine <json>] [--at-once <n>] [--journal <file>] [--result <path | ->] [--mount <uri>]... [--mount-root <dir>] [--mcpfs <path>]");
+    eprintln!("       neuron-engine run <file> --inputs <jsonl | -> [--trace <out.json[.gz]>] [--stream <path[.gz]>] [--inspect <instance path>]... [--inspect-stream <path[.gz]>] [--tally <path>] [--tally-every <ms>] [--ping <ms>] [--grants <json>] [--peers <json>] [--confine <json>] [--at-once <n>] [--journal <file>] [--result <path | ->] [--mount <uri>]... [--mount-root <dir>] [--mcpfs <path>]");
     eprintln!("       neuron-engine check <file> [--peers <json>]");
     eprintln!("       neuron-engine mcp [--listen <host:port>]");
     eprintln!("       neuron-engine peer --listen <host:port> --token <hex> [--name <name>]");
@@ -146,6 +146,8 @@ fn run(args: &[String]) {
             "inputs"
                 | "trace"
                 | "stream"
+                | "inspect"
+                | "inspect-stream"
                 | "tally"
                 | "tally-every"
                 | "ping"
@@ -191,6 +193,22 @@ fn run(args: &[String]) {
     if get("tally").is_some() && get("tally") == get("stream") {
         eprintln!("--tally and --stream name the same path: the tallies are a stream of their own");
         std::process::exit(1);
+    }
+    // An inspection (SPEC 2.6) names the insides to watch and the file it goes to.
+    let inspect_paths: Vec<String> = flags.named.iter().filter(|(n, _)| n == "inspect").map(|(_, v)| v.clone()).collect();
+    let inspect_path = get("inspect-stream");
+    if inspect_paths.is_empty() != inspect_path.is_none() {
+        eprintln!("--inspect and --inspect-stream go together: the instance paths to watch, and the file their events are written to");
+        std::process::exit(1);
+    }
+    if let Some(p) = &inspect_path {
+        if [get("stream"), get("tally"), get("trace"), get("result")]
+            .iter()
+            .any(|o| o.as_deref() == Some(p))
+        {
+            eprintln!("--inspect-stream names the path of another output: the inspection is a stream of its own");
+            std::process::exit(1);
+        }
     }
     // Every usage error is found above: `usage` exits at once, so nothing may
     // have started yet that a run would have to clean up.
@@ -305,6 +323,19 @@ fn run(args: &[String]) {
             }
         }));
     }
+    // The inspection stream (SPEC 2.6): the operator's file, apart from the
+    // stream and the tallies; it fails open as they do.
+    let inspect_out: Option<trace::Stream> =
+        inspect_path.and_then(|path| match trace::Stream::open_gz_as(&path, "the inspection stream") {
+            Ok(s) => Some(s),
+            Err(why) => {
+                host::say(&why);
+                None
+            }
+        });
+    let inspect = inspect_out
+        .clone()
+        .map(|s| (inspect_paths, Box::new(move |ev: json::Value| s.emit(&ev)) as run::StreamSink));
     let mut opts = RunOpts {
         result: false,
         inputs: inputs.clone(),
@@ -317,7 +348,7 @@ fn run(args: &[String]) {
     };
     let result_out = get("result");
     opts.result = result_out.is_some();
-    let code = match run::run_with_stream(&file, &opts, sink) {
+    let code = match run::run_inspected(&file, &opts, sink, inspect) {
         Ok(result) => {
             // The stream's record rides only when a stream opened: one that is
             // off (9.1) holds nothing to check the trace against.
@@ -334,6 +365,7 @@ fn run(args: &[String]) {
     // the mounts end with the run. (A signal has a teardown of its own, which
     // ends the stream where it is.)
     let unsaid = stream.as_ref().and_then(|s| s.finish());
+    let uninspected = inspect_out.as_ref().and_then(|s| s.finish());
     let untallied = tallies.and_then(|(out, t)| {
         if let Ok(mut t) = t.lock() {
             for line in t.finish() {
@@ -343,7 +375,7 @@ fn run(args: &[String]) {
         out.finish()
     });
     teardown_mounts(std::mem::take(&mut mounts.0));
-    for line in [unsaid, untallied].into_iter().flatten() {
+    for line in [unsaid, untallied, uninspected].into_iter().flatten() {
         host::say(&line);
     }
     if code != 0 {

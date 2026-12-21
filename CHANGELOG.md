@@ -3,6 +3,16 @@
 One section per release (a tag `v0.N.P` on `main`, [decision 0029](docs/decisions/0029-release-identity.md)).
 What each release speaks is in [docs/VERSIONS.md](docs/VERSIONS.md).
 
+## v0.20.2 (unreleased)
+
+Format minor 0.15, unchanged; trace 1; level 1 protocol 1; peer wire 2. 486 fixtures, unchanged.
+
+- **The inspection stream** ([decision 0039](docs/decisions/0039-inspecting-a-composed-neuron.md), SPEC 2.6):
+  `run --inspect <instance path> --inspect-stream <path>` writes, for an operator, the events inside the named
+  composed neurons (and what is nested in them), each tagged with the `instance` it belongs to. The outer
+  trace, the stream, the tallies and the answers are unchanged, and no format moves. A path that names no
+  composed instance, or one placed on a peer, refuses the run before it starts.
+
 ## v0.20.1 (2026-12-20)
 
 Format minor 0.15, unchanged; trace 1; level 1 protocol 1; peer wire 2. 486 fixtures, unchanged.
