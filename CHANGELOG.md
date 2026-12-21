@@ -3,7 +3,7 @@
 One section per release (a tag `v0.N.P` on `main`, [decision 0029](docs/decisions/0029-release-identity.md)).
 What each release speaks is in [docs/VERSIONS.md](docs/VERSIONS.md).
 
-## v0.20.2 (unreleased)
+## v0.20.2 (2026-12-21)
 
 Format minor 0.15, unchanged; trace 1; level 1 protocol 1; peer wire 2. 486 fixtures, unchanged.
 
@@ -12,6 +12,11 @@ Format minor 0.15, unchanged; trace 1; level 1 protocol 1; peer wire 2. 486 fixt
   composed neurons (and what is nested in them), each tagged with the `instance` it belongs to. The outer
   trace, the stream, the tallies and the answers are unchanged, and no format moves. A path that names no
   composed instance, or one placed on a peer, refuses the run before it starts.
+- **On macOS a program no longer inherits another call's pipe** (issue #116): macOS makes a pipe and marks it
+  close-on-exec in two steps, so a program a peer started between them kept another call's input open, and that
+  call did not see its input end until the program exited. Starts now take turns on macOS; one that hangs holds
+  the others up for a second in all.
+- **Peer, serve and clock tests no longer depend on the machine's speed** (issue #106).
 
 ## v0.20.1 (2026-12-20)
 
