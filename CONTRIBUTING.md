@@ -63,6 +63,7 @@ npm run engine:page:test   # not part of check (needs the wasm32 target): builds
 npm run engine:build   # cargo build --release → rust-engine/target/release/neuron-engine
 npm run demo:network   # builds, then runs the alert storm from its network file (about 7 s); `-- <network file>` for another
 npm run demo:human     # builds, then runs a network with a human neuron: open the address it prints on stderr and answer
+npm run demo:approval  # builds, then a signed approval, both sides on this machine; `-- --auto` answers by itself
 npm run demo:team      # the team-decisions demo (builds a debug engine itself); `-- --headless` and `-- --headless --tie` need no browser
 npm run demo:p2p       # builds, then four peer engines and a driver on this machine
 npm run mutants        # the mutation check: every mutant in rust-engine/mutants/ must fail a fixture (about 3 min)

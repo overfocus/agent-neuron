@@ -19,6 +19,7 @@
     "engine:page:check": "if rustup target list --installed 2>/dev/null | grep -q wasm32-unknown-unknown; then cargo check -q --target wasm32-unknown-unknown --manifest-path rust-engine/web/Cargo.toml; else echo 'engine:page:check skipped: rustup target add wasm32-unknown-unknown to build the page host'; fi",
     "demo:network": "npm run -s engine:build && node examples/network.mjs",
     "demo:human": "npm run -s engine:build && rust-engine/target/release/neuron-engine run examples/human/human.network.json --inputs examples/human/human.inputs.jsonl",
+    "demo:approval": "npm run -s engine:build && node examples/approval/demo.mjs",
     "demo:team": "node examples/team-demo.mjs",
     "demo:p2p": "npm run -s engine:build && node examples/p2p/launch.mjs",
     "engine:page": "cargo build --release --target wasm32-unknown-unknown --manifest-path rust-engine/web/Cargo.toml",
