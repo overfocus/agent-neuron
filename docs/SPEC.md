@@ -2218,7 +2218,8 @@ found by writing this map; decision 0017 answers the cut and G6 and parks G5, G7
 A person's answer to a `human` neuron's question, as two files that can be checked anywhere
 ([decision 0040](decisions/0040-approvals-across-machines.md)). None of it is normative: 3.4 leaves the interface to
 the engine. In the reference engine `run --grants <json> --asks <folder>` writes the questions and takes the answers,
-and `neuron-engine approval verify <ask> <answer> --grants <json>` checks a pair with no run involved.
+`neuron-engine desk --asks <folder> --as <person> --key <file>` is the page an approver answers on, and
+`neuron-engine approval verify <ask> <answer> --grants <json>` checks a pair with no run involved.
 
 **The ask** is one JSON object with these fields and no other:
 
@@ -2230,6 +2231,7 @@ and `neuron-engine approval verify <ask> <answer> --grants <json>` checks a pair
 | `neuron` | The `human` neuron that asks |
 | `nth` | From 1: which of the identical questions of this run it is |
 | `input` | The neuron's input, any JSON value (Appendix D says how a page shows it) |
+| `to` | Optional: the `id`s of the people who may answer, so that a page can show each person their own. The grants decide, not this |
 | `expires` | A UTC time, `2026-12-24T09:00:00Z` and no other spelling |
 
 **The answer** is one JSON object with these fields and no other:
@@ -2255,6 +2257,15 @@ answer is `<id>.<who>.answer.json` with its signature beside it. The run keeps t
 judges an answer against those, so a question rewritten in the folder is one nobody can answer. An answer is looked at
 once both its files are there, and again when they change; a refused one leaves the question waiting. The first that
 holds is taken, and later ones are refused.
+
+**How a question stands** is `<id>.status.json`, written by the run when an answer is refused and when the question
+closes: `status` (`waiting`, `answered`, `withdrawn` or `timed-out`), `by` when it was answered, and `refused`, a list of
+`{file, answer, why}` where `answer` is the digest of the refused file. It is news for the approvers' pages. Nothing signs
+it and the run never reads it.
+
+**An approver's page** is the page of Appendix D on the approver's own computer, 127.0.0.1 only. It shows the open
+questions addressed to its person, and with each the whole of what a signature covers, since the page's usual form
+leaves some fields of the input out.
 
 **A neuron granted to anyone with `keys` takes signed answers only.** Its items are on the page to read, and no address
 answers them, the owner's included.

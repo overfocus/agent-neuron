@@ -177,6 +177,7 @@ target/debug/neuron-engine run spec/examples/alerts-python-serve.network.json --
 target/debug/neuron-engine run spec/examples/alerts-budget.network.json --inputs spec/examples/alerts.inputs.jsonl
 target/debug/neuron-engine check <file>
 target/debug/neuron-engine run <file> --inputs <jsonl> --confine <json>   # every program held to its neuron's `may` (decision 0018, macOS)
+neuron-engine desk --asks <folder> --as <person> --key <file>  # the approver's page (decision 0040)
 neuron-engine approval verify <ask> <answer> --grants <json>   # a signed answer, checked with no run (decision 0040, SPEC Appendix F)
 neuron-engine --version                             # `neuron-engine <version> <commit>`: the release and the commit it was built from
 neuron-engine --version --contract                  # one JSON object: versions, format minor, the SHA-256 of the contract it embeds (decision 0029)
@@ -321,7 +322,18 @@ end-to-end one.
   `desk answer:`, and `file` on `desk refused:`. `/state` gains `signed: true` on such an item and `ask` in the record.
 - The run is refused at the start when no answer could ever be taken (the reasons are in the decision).
 - Without `--asks` and `keys`, nothing changes.
+- Set the neuron's `timeout`: the default is 30 seconds, too short for a person elsewhere (at most a day).
 - Covered by `tests/asks.rs`.
+
+### The approver's page: `neuron-engine desk` (decision 0040, step 4)
+
+- `desk --asks <folder> --as <person> --key <ssh key file>` opens the desk's page on the approver's own machine (its
+  address on stderr, 127.0.0.1 only) and runs until it is stopped. `src/approver.rs` reads the folder twice a second,
+  shows the open questions addressed to that person with all that a signature covers, signs an answer with
+  `ssh-keygen -Y sign` and puts it in the folder.
+- The run says in `<id>.status.json` when it refused an answer or closed a question; the page shows it, and a refused
+  question can be answered again.
+- Covered by `tests/asks.rs`, a run and a page on one folder.
 
 ### Gates measured when M2 closed
 

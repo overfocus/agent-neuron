@@ -4,6 +4,7 @@
 // WebAssembly (decision 0033): what only processes need is left out there.
 #![cfg_attr(not(unix), allow(dead_code, unused_mut))]
 pub mod approval;
+pub mod approver;
 pub mod asks;
 pub mod check;
 pub mod confine;

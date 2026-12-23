@@ -18,7 +18,8 @@
 // `/state` serves; it never enters the network, which still gets the
 // person's text (3.4).
 use crate::approval::{self, No};
-use crate::asks::{Ask, Asks};
+use crate::approver::Signer;
+use crate::asks::{Ask, Asks, Refusal};
 use crate::contract::sha256;
 use crate::json::{self, Value};
 use std::collections::BTreeMap;
@@ -88,6 +89,46 @@ pub struct NewItem {
     pub timeout: u64,
 }
 
+impl NewItem {
+    /// The item an input makes (Appendix D): `title` and `notes` are shown,
+    /// never sent; the `draft`/`proposal` pair is the diff convention; any
+    /// other input is shown as its text, else its JSON. A host recording the
+    /// run needs the ask itself: `payload` is the input, whole, and `t` its
+    /// run millisecond.
+    pub fn of(neuron: String, input: Value, t: u64, timeout: u64) -> NewItem {
+        let text_of = |v: Option<&Value>| v.and_then(|v| v.as_str()).map(str::to_string);
+        let title = text_of(input.get("title"));
+        let notes = match input.get("notes") {
+            Some(Value::Arr(items)) => items.iter().filter_map(|v| v.as_str().map(str::to_string)).collect::<Vec<String>>(),
+            _ => Vec::new(),
+        };
+        let (draft, proposal, text) = match (text_of(input.get("draft")), text_of(input.get("proposal"))) {
+            (Some(d), Some(p)) => (Some(d), Some(p), None),
+            (draft, proposal) => (draft, proposal, Some(display_text(&input))),
+        };
+        NewItem {
+            neuron,
+            title,
+            notes,
+            draft,
+            proposal,
+            text,
+            payload: input,
+            t,
+            timeout,
+        }
+    }
+}
+
+/// The desk item's display text (Appendix D): a string input is shown as its
+/// text; anything else as its JSON.
+fn display_text(input: &Value) -> String {
+    match input {
+        Value::Str(s) => s.clone(),
+        other => json::write(other),
+    }
+}
+
 impl Kind {
     pub(crate) fn name(self) -> &'static str {
         match self {
@@ -121,7 +162,7 @@ pub struct Grants {
     pub people: Vec<Person>,
 }
 
-fn is_grant_id(s: &str) -> bool {
+pub(crate) fn is_grant_id(s: &str) -> bool {
     let mut cs = s.chars();
     matches!(cs.next(), Some(c) if c.is_ascii_lowercase())
         && s.len() <= 32
@@ -331,6 +372,8 @@ struct Item {
     status: Status,
     /// The question as a file, when only a signed answer will do (decision 0040).
     ask: Option<Ask>,
+    /// On an approver's page: what the run said of the question or the answer.
+    news: Option<String>,
 }
 
 #[derive(Default)]
@@ -345,6 +388,9 @@ struct Book {
     replies: Vec<Reply>,
     /// Every accepted answer, in order: the shared record `/state` serves.
     record: Vec<Record>,
+    /// On an approver's page, who signs (decision 0040): it answers the items
+    /// that need a signature, and has no others.
+    signs: Option<String>,
 }
 
 impl Book {
@@ -363,6 +409,7 @@ impl Book {
             t: item.t,
             status: Status::Waiting,
             ask,
+            news: None,
         });
         id
     }
@@ -370,6 +417,9 @@ impl Book {
     fn set_status(&mut self, id: &str, status: Status) {
         if let Some(item) = self.items.iter_mut().find(|i| i.id == id) {
             item.status = status;
+            if let Some(ask) = &mut item.ask {
+                ask.told = false;
+            }
         }
     }
 
@@ -425,7 +475,7 @@ impl Book {
             .map(|i| {
                 let can: Vec<&Person> = people.iter().filter(|p| p.may_answer(&i.neuron, &i.payload)).collect();
                 let yours = match who {
-                    _ if i.ask.is_some() => false,
+                    _ if i.ask.is_some() => self.signs.is_some(),
                     Who::Owner => true,
                     Who::Person(k) => people[k].may_answer(&i.neuron, &i.payload),
                 };
@@ -442,6 +492,14 @@ impl Book {
                     .str("status", i.status.name())
                     .set("yours", Value::Bool(yours))
                     .set_if("signed", i.ask.is_some().then_some(Value::Bool(true)))
+                    .set_if(
+                        "signing",
+                        self.signs
+                            .as_ref()
+                            .and(i.ask.as_ref())
+                            .map(|a| Value::Str(String::from_utf8_lossy(&a.bytes).into_owned())),
+                    )
+                    .set_if("news", i.news.clone().map(Value::Str))
                     .set_if(
                         "answerable_by",
                         granted.then(|| Value::Arr(can.iter().map(|p| Value::Str(p.id.clone())).collect())),
@@ -467,6 +525,10 @@ impl Book {
             })
             .collect();
         let me = match who {
+            Who::Owner if self.signs.is_some() => {
+                let me = self.signs.clone().unwrap_or_default();
+                json::Obj::new().str("id", &me).str("name", me).build()
+            }
             Who::Owner => json::Obj::new().str("id", "owner").str("name", "owner").build(),
             Who::Person(k) => people[k].public(),
         };
@@ -489,7 +551,7 @@ impl Book {
             .set("over", Value::Bool(self.over))
             .set("items", Value::Arr(items))
             .set("record", Value::Arr(record))
-            .set_if("me", granted.then_some(me))
+            .set_if("me", (granted || self.signs.is_some()).then_some(me))
             .set_if("people", granted.then_some(Value::Arr(table)))
             .build()
     }
@@ -506,6 +568,8 @@ struct Shared {
     opened: Instant,
     /// Where questions that need a signature go (decision 0040).
     asks: Option<Asks>,
+    /// On an approver's page, what signs their answers.
+    signer: Option<Signer>,
 }
 
 impl Shared {
@@ -530,6 +594,7 @@ impl Shared {
 
     fn by(&self, who: Who) -> Option<String> {
         match who {
+            Who::Owner if self.signer.is_some() => self.signer.as_ref().map(|s| s.me.clone()),
             Who::Owner if self.people.is_empty() => None,
             Who::Owner => Some("owner".into()),
             Who::Person(k) => Some(self.people[k].id.clone()),
@@ -549,6 +614,21 @@ impl Desk {
     /// Bind the listener on 127.0.0.1 and start its accept loop. `wake` runs
     /// when an answer is accepted, so the engine's pump wakes at once.
     pub fn open(wake: Arc<dyn Fn() + Send + Sync>, grants: Option<Grants>, asks: Option<Asks>) -> Result<Desk, String> {
+        Desk::serving(wake, grants, asks, None)
+    }
+
+    /// An approver's page (decision 0040): its questions come from a folder,
+    /// and `signer` signs what is answered.
+    pub fn for_approver(signer: Signer) -> Result<Desk, String> {
+        Desk::serving(Arc::new(|| {}), None, None, Some(signer))
+    }
+
+    fn serving(
+        wake: Arc<dyn Fn() + Send + Sync>,
+        grants: Option<Grants>,
+        asks: Option<Asks>,
+        signer: Option<Signer>,
+    ) -> Result<Desk, String> {
         let listener = TcpListener::bind((IpAddr::from([127, 0, 0, 1]), 0)).map_err(|e| e.to_string())?;
         let port = listener.local_addr().map_err(|e| e.to_string())?.port();
         let _ = listener.set_nonblocking(true);
@@ -561,11 +641,15 @@ impl Desk {
             token: token.clone(),
             nonce: nonce.clone(),
             port,
-            book: Mutex::new(Book::default()),
+            book: Mutex::new(Book {
+                signs: signer.as_ref().map(|s| s.me.clone()),
+                ..Book::default()
+            }),
             people,
             tokens,
             opened: Instant::now(),
             asks,
+            signer,
         });
         if shared.asks.is_some() {
             let (shared, wake) = (shared.clone(), wake.clone());
@@ -648,8 +732,41 @@ impl Desk {
 
     /// Close the listener: the page ends with the run (Appendix D). Requests
     /// already accepted finish; new connections are refused by the OS.
+    ///
+    /// The run may exit next, so the approvers of its questions are told here.
     pub fn close(&self) {
+        if let Some(asks) = &self.shared.asks {
+            for i in &mut self.book().items {
+                if i.ask.is_some() && i.status == Status::Waiting {
+                    i.status = Status::Withdrawn;
+                }
+            }
+            tell(&self.shared, asks);
+        }
         self.book().closed = true;
+    }
+
+    /// A question from the folder, on an approver's page.
+    pub fn add(&self, item: NewItem, ask: Ask) -> String {
+        self.book().new_item(item, Some(ask))
+    }
+
+    /// How an item stands, on an approver's page.
+    pub fn status(&self, id: &str) -> Option<Status> {
+        self.book().items.iter().find(|i| i.id == id).map(|i| i.status)
+    }
+
+    /// What the run said: the item's status and a line about it. An item that
+    /// waits again has no answer on the record.
+    pub fn news(&self, id: &str, status: Status, news: String) {
+        let mut book = self.book();
+        if status == Status::Waiting {
+            book.record.retain(|r| r.item != id);
+        }
+        if let Some(i) = book.items.iter_mut().find(|i| i.id == id) {
+            i.status = status;
+            i.news = Some(news);
+        }
     }
 
     fn book(&self) -> MutexGuard<'_, Book> {
@@ -674,6 +791,30 @@ pub(crate) fn approve_text_of(input: &Value) -> String {
 
 /// How often the folder of questions is looked at.
 const ASKS_TICK: Duration = Duration::from_millis(200);
+
+/// Writes how each question stands where that changed.
+fn tell(shared: &Shared, asks: &Asks) {
+    let news: Vec<_> = {
+        let mut book = shared.book();
+        let by: HashMap<String, String> = book.record.iter().filter_map(|r| Some((r.item.clone(), r.by.clone()?))).collect();
+        book.items
+            .iter_mut()
+            .filter_map(|i| {
+                let ask = i.ask.as_mut().filter(|a| a.written && !a.told)?;
+                ask.told = true;
+                Some((i.id.clone(), ask.clone(), i.status, by.get(&i.id).cloned()))
+            })
+            .collect()
+    };
+    for (item, ask, status, by) in news {
+        if asks.tell(&ask, status.name(), by).is_err() {
+            // The folder may be back at the next look.
+            if let Some(a) = shared.book().items.iter_mut().find(|i| i.id == item).and_then(|i| i.ask.as_mut()) {
+                a.told = false;
+            }
+        }
+    }
+}
 
 /// The folder of questions (decision 0040), until the desk closes: writes each
 /// question that is not there yet and takes the signed answers that arrive. A
@@ -706,6 +847,7 @@ fn watch(shared: &Shared, wake: &(dyn Fn() + Send + Sync)) {
                 }
             }
         }
+        tell(shared, asks);
         for (item, neuron, ask) in unwritten {
             match asks.write(&ask) {
                 Ok(file) => {
@@ -783,7 +925,19 @@ fn watch(shared: &Shared, wake: &(dyn Fn() + Send + Sync)) {
                     drop(book);
                     wake();
                 }
-                Err(No::Refused(why)) => crate::host::say(&refused(&why)),
+                Err(No::Refused(why)) => {
+                    crate::host::say(&refused(&why));
+                    let mut book = shared.book();
+                    if let Some(ask) = book.items.iter_mut().find(|i| i.id == *item).and_then(|i| i.ask.as_mut()) {
+                        ask.refused.retain(|r| r.file != name);
+                        ask.refused.push(Refusal {
+                            file: name.clone(),
+                            answer: approval::digest(&answer),
+                            why,
+                        });
+                        ask.told = false;
+                    }
+                }
                 Err(No::Unable(why)) => {
                     seen.remove(&name); // the answer may be good: try again
                     complain(refused(&format!("cannot be checked: {why}")));
@@ -919,7 +1073,7 @@ fn serve(mut stream: TcpStream, shared: Arc<Shared>, wake: impl Fn() + Send + Sy
                 if let Some(item) = book
                     .items
                     .iter()
-                    .find(|i| i.id == id && i.ask.is_some() && i.status == Status::Waiting)
+                    .find(|i| i.id == id && i.ask.is_some() && i.status == Status::Waiting && shared.signer.is_none())
                 {
                     let note = json::Obj::new()
                         .str("item", &id)
@@ -959,7 +1113,31 @@ fn serve(mut stream: TcpStream, shared: Arc<Shared>, wake: impl Fn() + Send + Sy
                             option,
                             why,
                         };
-                        book.accept(&id, said, shared.by(who), None, shared.opened.elapsed().as_millis() as u64);
+                        let mut ask = None;
+                        if let Some(signer) = &shared.signer {
+                            // Not under the lock: signing may wait for a
+                            // passphrase or a touch. Answered meanwhile, so a
+                            // second click does not sign twice.
+                            let asked = book.items.iter().find(|i| i.id == id).and_then(|i| i.ask.clone());
+                            book.set_status(&id, Status::Answered);
+                            drop(book);
+                            let sent = asked.ok_or("no question to sign".to_string()).and_then(|a| signer.send(&a, &said));
+                            book = shared.book();
+                            match sent {
+                                Ok(digest) => ask = Some(digest),
+                                Err(e) => {
+                                    book.set_status(&id, Status::Waiting);
+                                    drop(book);
+                                    let body = error_body(&format!("not sent: {e}"));
+                                    let _ = write_csp_response(&mut stream, 500, &head, "", &body);
+                                    return;
+                                }
+                            }
+                            if let Some(i) = book.items.iter_mut().find(|i| i.id == id) {
+                                i.news = Some("signed and sent; the run has not taken it yet".into());
+                            }
+                        }
+                        book.accept(&id, said, shared.by(who), ask, shared.opened.elapsed().as_millis() as u64);
                         // The 200 goes out before the book is released and
                         // the engine woken: the engine can take this answer,
                         // settle the run and exit the process the moment it
@@ -1360,6 +1538,8 @@ const PAGE: &str = r#"<!doctype html>
   .card.theirs h2, .card.answered h2, .card.withdrawn h2, .card.timed-out h2 { color: #9ca3af; }
   .waits { color: #9ca3af; font-size: 13px; margin-top: 8px; }
   .options { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+  .news { color: #fbbf24; margin-top: 8px; }
+  .signs { font-size: 12px; max-height: 280px; overflow: auto; }
   .whyline { background: #060606; border: 1px solid #1f2937; color: #e5e7eb; font: inherit;
              margin-top: 8px; padding: 4px 8px; width: calc(100% - 18px); }
   .done { color: #06b6d4; font-size: 13px; margin-top: 8px; }
@@ -1650,10 +1830,17 @@ function render(state) {
       card.appendChild(el("div", "waits", item.status === "waiting"
         ? "waiting on " + (ids.length ? ids.map(nameOf).join(" or ") : "nobody at this table") + (item.signed ? ", with a signed answer" : "")
         : item.status));
+    } else if (item.news && item.status !== "waiting") {
+      // closed, or answered from here before: the line below says which
     } else if (options && options.length) {
       optionsFor(card, item, options);
     } else {
       buttonsFor(card, item);
+    }
+    if (item.news) { card.appendChild(el("div", "news", item.news)); }
+    if (item.signing && !compact) {
+      card.appendChild(el("div", "waits", "what your signature covers, whole:"));
+      card.appendChild(el("div", "single signs", JSON.stringify(JSON.parse(item.signing), null, 2)));
     }
     card.appendChild(el("span", "state", item.status));
     root.appendChild(card);
