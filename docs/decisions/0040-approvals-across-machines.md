@@ -1,7 +1,7 @@
 # Decision record 0040: approvals across machines and networks (2026-12-23)
 
-**Status: proposed. Nothing is built.** Kevin set the direction on 2026-12-23: approvals should work across a
-network, or a set of networks, on different machines. This record proposes how. The questions at the end are his.
+**Status: decided (Kevin, 2026-12-23), each question below as proposed. Step 1 is built; steps 2 to 5 are not.** Kevin
+set the direction the same day: approvals should work across a network, or a set of networks, on different machines.
 
 ## The need
 
@@ -136,9 +136,21 @@ Each step is useful alone and stops for a yes.
 Without the new flags nothing changes: no network format, trace, peer wire or fixture is touched, and 3.4 already
 leaves the interface to the engine.
 
-## Questions for Kevin
+## Step 1, as built
 
-| # | Question | Proposed |
+`rust-engine/src/approval.rs`, SPEC Appendix F and `tests/approval.rs`. What building it settled:
+
+- **`verify` makes checks 2 to 4, and part of 1.** It refuses an `at` later than `expires`, which catches a mistake and
+  not a lie, since `at` is the approver's own claim. Whether the question is still open is the run's to say.
+- **A valid answer is one JSON line on stdout and exit 0.** A refused one leaves stdout empty, says `refused: <why>` on
+  stderr and exits 1. Exit 2 means nothing could be checked: a file it cannot read, or no `ssh-keygen`.
+- **`run --grants` refuses a grants file with `keys`** until step 2 is built. Until then the page's links would answer
+  for a person who is meant to sign.
+- **The answer is written by hand for now**, and signed with `ssh-keygen`. Step 4 is the page that does both.
+
+## Kevin's decisions (2026-12-23)
+
+| # | Question | Decision |
 |---|---|---|
 | 1 | Is the signed statement the unit, with transport left open? | **Yes.** The rest follows from it |
 | 2 | First transport: a folder, or the peer link? | **A folder.** It works between networks that are not peers, and a test can read it |

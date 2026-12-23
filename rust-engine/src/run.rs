@@ -155,6 +155,14 @@ pub fn run_inspected(
             .map(|n| n.id.clone())
             .collect();
         grants.check_against(&humans).map_err(|e| format!("cannot run: {e}"))?;
+        // The desk cannot check a signature yet (decision 0040, step 2). Letting its
+        // links answer for someone who is to sign would be a way around the key.
+        if let Some(p) = grants.people.iter().find(|p| !p.keys.is_empty()) {
+            return Err(format!(
+                "cannot run: the grants give '{}' keys, and this engine's desk does not take signed answers yet (decision 0040)",
+                p.id
+            ));
+        }
         eng.set_grants(grants);
     }
     if let Some(peers) = peers {

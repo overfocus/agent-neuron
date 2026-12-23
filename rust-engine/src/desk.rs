@@ -83,7 +83,7 @@ pub struct NewItem {
 }
 
 impl Kind {
-    fn name(self) -> &'static str {
+    pub(crate) fn name(self) -> &'static str {
         match self {
             Kind::Approve => "approve",
             Kind::Edit => "edit",
@@ -104,9 +104,11 @@ pub struct Person {
     pub name: String,
     pub roles: Vec<String>,
     pub answers: Vec<String>,
+    /// The public keys that sign for them (decision 0040), each `<type> <base64>`.
+    pub keys: Vec<String>,
 }
 
-/// The grants file: `{"version": 0, "people": [{id, name?, roles?, answers}]}`,
+/// The grants file: `{"version": 0, "people": [{id, name?, roles?, answers, keys?}]}`,
 /// closed like the network file.
 #[derive(Debug, Clone, Default)]
 pub struct Grants {
@@ -152,7 +154,7 @@ impl Grants {
                 return Err(format!("{at} is not an object"));
             }
             for k in p.keys() {
-                if !matches!(k, "id" | "name" | "roles" | "answers") {
+                if !matches!(k, "id" | "name" | "roles" | "answers" | "keys") {
                     return Err(format!("{at} has a field '{k}' the grants do not know"));
                 }
             }
@@ -190,11 +192,17 @@ impl Grants {
             if answers.is_empty() {
                 return Err(format!("{at}: '{id}' answers no neuron"));
             }
+            let keys = strings("keys")?;
+            let keys = keys
+                .iter()
+                .map(|k| crate::approval::public_key(k).ok_or(format!("{at}: a key is not one line of an SSH public key file")))
+                .collect::<Result<Vec<_>, _>>()?;
             out.push(Person {
                 id: id.to_string(),
                 name,
                 roles,
                 answers,
+                keys,
             });
         }
         Ok(Grants { people: out })
@@ -220,7 +228,7 @@ impl Person {
     /// May this person answer an item of `neuron` whose ask is `payload`?
     /// The neuron must be granted, and the payload's `answerable_by` (a
     /// role, or a list of roles), when it has one, must name a role of theirs.
-    fn may_answer(&self, neuron: &str, payload: &Value) -> bool {
+    pub(crate) fn may_answer(&self, neuron: &str, payload: &Value) -> bool {
         if !self.answers.iter().any(|n| n == neuron) {
             return false;
         }
@@ -263,7 +271,7 @@ struct Record {
 
 /// What an item's `options` say: `[{id, label?, text?}]`; the reply of a
 /// choice is `text` when it is a string, else the `id`.
-fn option_text(payload: &Value, option: &str) -> Option<String> {
+pub(crate) fn option_text(payload: &Value, option: &str) -> Option<String> {
     let opts = payload.get("options")?.as_arr()?;
     let o = opts.iter().find(|o| o.get("id").and_then(|i| i.as_str()) == Some(option))?;
     Some(match o.get("text") {
@@ -858,6 +866,26 @@ fn answer_post(body: &[u8]) -> Result<Posted, String> {
         Some(Value::Str(s)) => s.clone(),
         _ => return Err("the body has no item".into()),
     };
+    let Said { kind, text, option, why } = said(&v)?;
+    Ok(Posted {
+        item,
+        kind,
+        text,
+        option,
+        why,
+    })
+}
+
+/// What a person said, whatever carried it: the page's POST or a signed
+/// answer (decision 0040).
+pub(crate) struct Said {
+    pub kind: Kind,
+    pub text: String,
+    pub option: Option<String>,
+    pub why: Option<String>,
+}
+
+pub(crate) fn said(v: &Value) -> Result<Said, String> {
     let kind = match v.get("kind") {
         Some(Value::Str(k)) => match k.as_str() {
             "approve" => Kind::Approve,
@@ -866,7 +894,7 @@ fn answer_post(body: &[u8]) -> Result<Posted, String> {
             "choose" => Kind::Choose,
             _ => return Err(format!("the kind '{}' is not approve, edit, no or choose", k)),
         },
-        _ => return Err("the body has no kind".into()),
+        _ => return Err("the answer has no kind".into()),
     };
     let text = match v.get("text") {
         Some(Value::Str(s)) => s.clone(),
@@ -893,13 +921,7 @@ fn answer_post(body: &[u8]) -> Result<Posted, String> {
         }
         Some(_) => return Err("the why is not a string".into()),
     };
-    Ok(Posted {
-        item,
-        kind,
-        text,
-        option,
-        why,
-    })
+    Ok(Said { kind, text, option, why })
 }
 
 /// A desk error reply's body, `{"error": msg}`: written by the JSON writer,
@@ -1489,7 +1511,7 @@ fn page(nonce: &str) -> String {
 /// mix of the clock, the pid and the buffer's own address (a desk token is a
 /// secret against the network it is not published on; /dev/urandom exists on
 /// both platforms the engine builds for).
-fn random_hex(bytes: usize) -> String {
+pub(crate) fn random_hex(bytes: usize) -> String {
     let mut buf = vec![0u8; bytes];
     let fresh = std::fs::File::open("/dev/urandom")
         .and_then(|mut f| {
