@@ -3,6 +3,24 @@
 One section per release (a tag `v0.N.P` on `main`, [decision 0029](docs/decisions/0029-release-identity.md)).
 What each release speaks is in [docs/VERSIONS.md](docs/VERSIONS.md).
 
+## v0.20.3 (2026-12-23)
+
+Format minor 0.15, unchanged; trace 1; level 1 protocol 1; peer wire 2. 486 fixtures, unchanged.
+
+Approvals across machines and networks ([decision 0040](docs/decisions/0040-approvals-across-machines.md), SPEC
+Appendix F). An approval is a signed statement by a named person about one exact question. A run without the
+new flags is as it was.
+
+- **`run --grants <json> --asks <folder>`**: a person in the grants may have `keys` (SSH public keys). A human neuron
+  granted to anyone with keys takes signed answers only: its questions are files in the folder, a signed answer that
+  arrives there releases it, and no address of the page answers it.
+- **`neuron-engine desk --asks <folder> --as <person> --key <file>`**: the approver's page, on their own computer.
+- **`run ... --run-file <file>`**: a run started again with it finds its open questions, takes the answers that came
+  meanwhile, and never uses an answer twice.
+- **`neuron-engine approval verify <ask> <answer> --grants <json>`**: checks an answer with no run involved.
+- Signatures are made and checked by the system's `ssh-keygen`; the engine still has no dependency.
+- `npm run demo:approval`, and [examples/approval](examples/approval/README.md) for two computers.
+
 ## v0.20.2 (2026-12-21)
 
 Format minor 0.15, unchanged; trace 1; level 1 protocol 1; peer wire 2. 486 fixtures, unchanged.
