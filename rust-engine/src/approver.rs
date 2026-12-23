@@ -31,7 +31,7 @@ impl Signer {
 
     /// Signs an answer and puts it in the folder; the digest it names.
     pub(crate) fn send(&self, ask: &Ask, said: &Said) -> Result<String, String> {
-        let (answer, sig) = approval::sign(&ask.bytes, &self.me, said, &asks::utc_in(0), &self.key)?;
+        let (answer, sig) = approval::sign(&ask.bytes, &self.me, said, &asks::utc_now(), &self.key)?;
         let name = self.answer_name(&ask.id);
         let sig_name = format!("{name}.sig");
         // An older answer's signature goes first: beside the new answer it
@@ -136,18 +136,15 @@ impl Folder {
             }
         };
         let mine = asked.to.as_ref().is_none_or(|to| to.contains(&self.signer.me));
-        if !mine || asks::utc_in(0) > asked.expires || self.status(id).is_some_and(|s| s.closed.is_some()) {
+        if !mine || asks::utc_now() > asked.expires || self.status(id).is_some_and(|s| s.closed.is_some()) {
             return false;
         }
-        let ask = Ask {
-            id: id.to_string(),
-            bytes,
-            expires: asked.expires.clone(),
-            written: true,
-            refused: Vec::new(),
-            told: true,
-        };
+        let mut ask = Ask::new(id.to_string(), String::new(), 0, bytes, 0);
+        ask.written = true;
         let item = desk.add(NewItem::of(asked.neuron, asked.input, 0, 0), ask);
+        if let Some(again) = asked.again {
+            desk.news(&item, Status::Waiting, again);
+        }
         if self.answered(id).is_some() {
             desk.news(
                 &item,
@@ -190,7 +187,7 @@ impl Folder {
                 }
             }
         }
-        if asks::utc_in(0) > *expires {
+        if asks::utc_now() > *expires {
             desk.news(item, Status::TimedOut, "it expired".into());
             return true;
         }

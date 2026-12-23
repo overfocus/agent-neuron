@@ -702,10 +702,16 @@ impl Desk {
     }
 
     /// One question, asked in order (the ask order is the page's).
-    pub fn register(&self, item: NewItem) -> String {
+    /// Its id, and how long it waits: less than its timeout when it was asked
+    /// before a restart (decision 0040).
+    pub fn register(&self, item: NewItem) -> (String, u64) {
         let mut book = self.book();
         let ask = self.shared.asks.as_ref().and_then(|a| a.ask(&item));
-        book.new_item(item, ask)
+        let waits = match &ask {
+            Some(a) => a.until.saturating_sub(crate::asks::now_ms()).min(item.timeout),
+            None => item.timeout,
+        };
+        (book.new_item(item, ask), waits)
     }
 
     /// A settled or withdrawn call's item takes its status (the page says it
@@ -737,7 +743,8 @@ impl Desk {
     pub fn close(&self) {
         if let Some(asks) = &self.shared.asks {
             for i in &mut self.book().items {
-                if i.ask.is_some() && i.status == Status::Waiting {
+                // One that a restarted run can take up again stays open.
+                if !asks.returns() && i.ask.is_some() && i.status == Status::Waiting {
                     i.status = Status::Withdrawn;
                 }
             }
@@ -807,7 +814,8 @@ fn tell(shared: &Shared, asks: &Asks) {
             .collect()
     };
     for (item, ask, status, by) in news {
-        if asks.tell(&ask, status.name(), by).is_err() {
+        let over = matches!(status, Status::Withdrawn | Status::TimedOut);
+        if (over && asks.closed(&ask.id).is_err()) || asks.tell(&ask, status.name(), by).is_err() {
             // The folder may be back at the next look.
             if let Some(a) = shared.book().items.iter_mut().find(|i| i.id == item).and_then(|i| i.ask.as_mut()) {
                 a.told = false;
@@ -855,7 +863,7 @@ fn watch(shared: &Shared, wake: &(dyn Fn() + Send + Sync)) {
                         .str("item", &item)
                         .str("neuron", neuron)
                         .str("file", file)
-                        .str("expires", ask.expires)
+                        .str("expires", ask.expires())
                         .build();
                     crate::host::say(&format!("desk ask: {}", json::write(&note)));
                     if let Some(a) = shared.book().items.iter_mut().find(|i| i.id == item).and_then(|i| i.ask.as_mut()) {
@@ -913,6 +921,14 @@ fn watch(shared: &Shared, wake: &(dyn Fn() + Send + Sync)) {
                     // It may have been withdrawn while the signature was checked.
                     if !book.items.iter().any(|i| i.id == *item && i.status == Status::Waiting) {
                         crate::host::say(&refused("the question is no longer waiting"));
+                        continue;
+                    }
+                    // Noted before it is handed on: after a crash in between, the
+                    // question is asked again, and no answer is used twice.
+                    if let Err(e) = asks.used(name.split('.').next().unwrap_or_default()) {
+                        seen.remove(&name);
+                        drop(book);
+                        complain(refused(&format!("cannot be taken: {e}")));
                         continue;
                     }
                     let said = Said {

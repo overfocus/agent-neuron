@@ -4493,7 +4493,7 @@ impl Engine {
             };
             let neuron = item.neuron.clone();
             let title = item.title.clone();
-            let id = desk.register(item);
+            let (id, waits) = desk.register(item);
             // One line per item, as it opens (decision 0024): a host watching
             // the stderr learns of every question, not only the first, since
             // the desk's address line is printed once per run.
@@ -4501,14 +4501,14 @@ impl Engine {
                 .str("item", &id)
                 .str("neuron", neuron)
                 .set_if("title", title.map(Value::Str))
-                .int("timeout", self.nodes[node].timeout as i64)
+                .int("timeout", waits as i64)
                 .build();
             host::say(&format!("desk item: {}", json::write(&note)));
             self.works[work].desk = Some(id);
             self.reserve_call(work);
             self.works[work].st = WSt::Running;
             self.effect_begun(work);
-            self.arm(self.now + self.nodes[node].timeout, Wake::CallTimeout { work });
+            self.arm(self.now + waits, Wake::CallTimeout { work });
             return;
         }
         let prog = self.nodes[node].prog.clone();

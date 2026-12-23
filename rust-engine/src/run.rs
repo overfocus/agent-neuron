@@ -42,6 +42,9 @@ pub struct RunOpts {
     /// A folder for the questions that need a signed answer, and for those
     /// answers (decision 0040).
     pub asks: Option<String>,
+    /// The file that keeps this run's name and its questions, so that it can be
+    /// started again and take the answers that came meanwhile (decision 0040).
+    pub run_file: Option<String>,
     /// A peers file (decision 0013): the machines that execute some of this
     /// run's neurons, and who runs which. Absent: every call is local.
     pub peers: Option<String>,
@@ -152,6 +155,9 @@ pub fn run_inspected(
     if opts.asks.is_some() && opts.grants.is_none() {
         return Err("cannot run: --asks needs --grants, which says who signs".into());
     }
+    if opts.run_file.is_some() && opts.asks.is_none() {
+        return Err("cannot run: --run-file keeps the questions of --asks, and there is no --asks folder".into());
+    }
     if let Some(g) = &opts.grants {
         let grants = crate::desk::Grants::load(g).map_err(|e| format!("cannot run: the grants {e}"))?;
         let humans: Vec<String> = outer
@@ -175,7 +181,8 @@ pub fn run_inspected(
                 crate::approval::can_check().map_err(|e| format!("cannot run: signed answers need it, and {e}"))?;
                 let network = crate::asks::network(&absolute, files.keys()).map_err(|e| format!("cannot run: {e}"))?;
                 eng.set_asks(
-                    crate::asks::Asks::open(folder, network, signed, grants.people.clone()).map_err(|e| format!("cannot run: {e}"))?,
+                    crate::asks::Asks::open(folder, network, signed, grants.people.clone(), opts.run_file.as_deref())
+                        .map_err(|e| format!("cannot run: {e}"))?,
                 );
             }
         }

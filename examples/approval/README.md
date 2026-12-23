@@ -74,6 +74,8 @@ The run prints `published: …` and ends, and the page says the run took the ans
   another question, and is refused.
 - **The run's own page.** The address the run prints shows the question and cannot
   answer it.
+- **A restart.** Add `--run-file refunds.run` to the run, stop it with Ctrl-C while it waits, answer, and start it
+  again: it takes the answer that came meanwhile.
 - **Later, or elsewhere.** `neuron-engine approval verify <ask> <answer> --grants grants.json`
   checks the pair with no run.
 

@@ -75,9 +75,17 @@ impl Table {
         c
     }
     fn run(&self) -> Run<'_> {
+        self.run_with(&[])
+    }
+    /// A run that can be started again.
+    fn run_again(&self) -> Run<'_> {
+        self.run_with(&["--run-file", "release.run"])
+    }
+    fn run_with(&self, more: &[&str]) -> Run<'_> {
         let file = |n: &str| std::fs::File::create(self.dir.join(n)).expect("a stream's file");
         let child = self
             .command(&["--grants", "grants.json", "--asks", "asks"])
+            .args(more)
             .stdout(file("out"))
             .stderr(file("err"))
             .spawn()
@@ -418,6 +426,135 @@ fn a_run_that_could_never_take_the_answers_does_not_start() {
     t.refused(&both, "list no key for them");
     t.write("grants.json", r#"{"version": 0, "people": [{"id": "ann", "answers": ["lead"]}]}"#);
     t.refused(&both, "list no key to sign");
+}
+
+// -- A restart (step 3) -------------------------------------------------------
+
+impl Run<'_> {
+    /// The engine dies, with no chance to say anything.
+    fn dies(mut self) {
+        self.child.kill().expect("kill");
+        self.child.wait().expect("it is gone");
+    }
+}
+
+#[test]
+fn a_restarted_run_takes_the_answer_that_came_while_it_was_down() {
+    let t = Table::new();
+    let mut run = t.run_again();
+    let ask = run.ask(1);
+    run.dies();
+    t.answer(&ask, "ann", APPROVE);
+    let mut run = t.run_again();
+    assert_eq!(run.ask(1), ask, "the same question, not a new one");
+    assert_eq!(run.ends().trim(), "merge it");
+}
+
+#[test]
+fn an_answer_used_before_the_crash_is_not_used_again() {
+    let t = Table::new();
+    // What follows the approval takes a while, and the engine dies in it.
+    t.write(
+        "n.json",
+        r#"{"version": 0, "name": "t", "neurons": [{"id": "s", "source": true}, {"id": "lead", "human": true}, {"id": "pay", "run": ["sh", "-c", "echo x >> paid; sleep 2; echo 1"], "effect": true}], "links": [{"from": "s", "to": "lead"}, {"from": "lead", "to": "pay"}]}"#,
+    );
+    let mut run = t.run_again();
+    let ask = run.ask(1);
+    t.answer(&ask, "ann", APPROVE);
+    let end = Instant::now() + Duration::from_secs(20);
+    while t.read("paid").is_empty() {
+        assert!(Instant::now() < end, "never paid");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    run.dies();
+    // The folder is as it was before the crash, as whoever can write to it could make it.
+    let _ = std::fs::remove_file(t.dir.join("asks").join(ask.replace(".ask.", ".status.")));
+    let mut run = t.run_again();
+    let again = run.ask(1);
+    assert_ne!(again, ask);
+    std::thread::sleep(Duration::from_millis(700));
+    run.waits();
+    assert_eq!(t.read("paid").lines().count(), 1, "paid once on one approval");
+    // The approver is told why it is asked again, and a new answer does it.
+    let page = Page::open(&t, "ann", "ann");
+    let items = page.items("the question again", |i| {
+        i.iter()
+            .any(|i| text(i, "status") == "waiting" && text(i, "news").contains("before the run was started again"))
+    });
+    let item = items.iter().find(|i| text(i, "news").contains("started again")).expect("it");
+    page.answer(&format!(
+        r#"{{"item":"{}","kind":"approve"}}"#,
+        text(item, "item").replace("(none)", &text(item, "id"))
+    ));
+    run.ends();
+    assert_eq!(t.read("paid").lines().count(), 2);
+}
+
+#[test]
+fn a_restart_does_not_give_a_question_more_time() {
+    let t = Table::new();
+    t.write("n.json", &network(&[r#""lead", "timeout": 3000"#]));
+    let mut run = t.run_again();
+    let ask = run.ask(1);
+    run.dies();
+    std::thread::sleep(Duration::from_millis(1500));
+    let mut run = t.run_again();
+    assert_eq!(run.ask(1), ask);
+    let left = run.said("desk item: ", 1)[0]
+        .get("timeout")
+        .and_then(|n| n.as_i64())
+        .expect("its timeout");
+    assert!((1..1600).contains(&left), "{left} ms of 3000 are left");
+    run.dies();
+    // Down until it expired: an answer then is too late, and it is asked anew.
+    t.answer(&ask, "ann", APPROVE);
+    std::thread::sleep(Duration::from_millis(1700));
+    let mut run = t.run_again();
+    assert_ne!(run.ask(1), ask);
+    run.waits();
+}
+
+#[test]
+fn a_replaced_question_stays_closed_after_a_restart() {
+    let t = Table::new();
+    t.write(
+        "in.jsonl",
+        "{\"at\":0,\"source\":\"s\",\"replaces\":\"k\",\"payload\":\"old\"}\n{\"at\":800,\"source\":\"s\",\"replaces\":\"k\",\"payload\":\"new\"}\n",
+    );
+    let mut run = t.run_again();
+    let (old, _) = (run.ask(1), run.ask(2));
+    let end = Instant::now() + Duration::from_secs(20);
+    while !t.read("release.run").contains(r#""closed""#) {
+        assert!(Instant::now() < end, "never closed");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    run.dies();
+    t.answer(&old, "ann", APPROVE);
+    let mut run = t.run_again();
+    assert_ne!(run.ask(1), old, "asked anew, for as long as it is not replaced");
+    run.ask(2);
+    run.waits();
+    assert!(!t.read("err").contains("desk answer"));
+}
+
+#[test]
+fn a_run_file_that_is_not_safe_to_use_is_refused() {
+    let t = Table::new();
+    let with = |f| ["--grants", "grants.json", "--asks", "asks", "--run-file", f];
+    t.refused(&with("asks/release.run"), "keep it elsewhere");
+    t.refused(&["--run-file", "release.run"], "there is no --asks folder");
+    let mut run = t.run_again();
+    let ask = run.ask(1);
+    t.refused(&with("release.run"), "another engine is running it");
+    run.dies();
+    // A line the engine died in is dropped; a damaged one before it is not.
+    let good = t.read("release.run");
+    t.write("release.run", &format!("{good}{{\"k\":\"used\",\"id"));
+    let mut run = t.run_again();
+    assert_eq!(run.ask(1), ask);
+    run.dies();
+    t.write("release.run", &good.replace(r#""k":"ask""#, r#""k":"task""#));
+    t.refused(&with("release.run"), "line 2: a line this engine does not know");
 }
 
 // -- The approver's page (step 4) ---------------------------------------------

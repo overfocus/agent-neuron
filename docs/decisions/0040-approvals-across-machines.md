@@ -1,6 +1,6 @@
 # Decision record 0040: approvals across machines and networks (2026-12-23)
 
-**Status: decided (Kevin, 2026-12-23), each question below as proposed. Steps 1, 2 and 4 are built; 3 and 5 are not.**
+**Status: decided (Kevin, 2026-12-23), each question below as proposed. Steps 1 to 4 are built; 5 is not.**
 Kevin set the direction the same day: approvals should work across a network, or a set of networks, on different machines.
 
 ## The need
@@ -151,8 +151,7 @@ leaves the interface to the engine.
 `run --grants <json> --asks <folder>`: `rust-engine/src/asks.rs`, the desk's thread in `desk.rs`, `tests/asks.rs`. What
 building it settled:
 
-- **The run names itself at random.** `--run-id` comes with step 3, where a restart needs a name to come back to. Until
-  then no answer can fit a question of another run.
+- **The run names itself at random**, so no answer can fit a question of another run. Step 3 keeps that name in a file.
 - **The folder is not trusted.** The run judges an answer against the question it holds in memory, not the file. Who can
   write to the folder can delay an approval, not make one.
 - **A run that could never take its answers does not start:** `keys` without `--asks`, `--asks` without `keys`, a person
@@ -176,6 +175,21 @@ own page. What building it settled:
 - **The key stays with `ssh-keygen`.** The engine never reads it. A passphrase or a touch is asked for in the terminal
   the desk was started from; both are untested, the tests use keys without one.
 - **`timeout` must be set.** A `human` neuron waits 30 seconds unless its file says otherwise, and a day at most.
+
+## Step 3, as built
+
+`run ... --asks <folder> --run-file <file>`: `rust-engine/src/asks.rs`, `tests/asks.rs`. What building it settled:
+
+- **`--run-file <file>`, not `--run-id <name>` as proposed above.** A name a person picks can be picked twice, or kept
+  when the notes behind it are lost. The file holds a random name and the notes together: without the file there is no
+  old run to mistake this one for.
+- **The notes are on the disk first.** A question is noted before it is put in the folder, and a used answer before it
+  is handed on. The engine syncs each line, and refuses a file with a damaged line that is not the last.
+- **One engine at a time.** The file is locked while a run has it, and a file inside the shared folder is refused.
+- **A restart gives no more time.** The question keeps its `expires`. One that expired while the engine was down is
+  asked anew, also when an answer was there: when it arrived cannot be known.
+- **Everything else starts over.** The steps before the question run again, and so does an effect among them. Only the
+  question and its answer are carried.
 
 ## Kevin's decisions (2026-12-23)
 

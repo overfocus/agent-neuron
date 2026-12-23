@@ -2232,6 +2232,7 @@ the engine. In the reference engine `run --grants <json> --asks <folder>` writes
 | `nth` | From 1: which of the identical questions of this run it is |
 | `input` | The neuron's input, any JSON value (Appendix D says how a page shows it) |
 | `to` | Optional: the `id`s of the people who may answer, so that a page can show each person their own. The grants decide, not this |
+| `again` | Optional: why an equal question is asked again after a restart, for the approver to read |
 | `expires` | A UTC time, `2026-12-24T09:00:00Z` and no other spelling |
 
 **The answer** is one JSON object with these fields and no other:
@@ -2266,6 +2267,12 @@ it and the run never reads it.
 **An approver's page** is the page of Appendix D on the approver's own computer, 127.0.0.1 only. It shows the open
 questions addressed to its person, and with each the whole of what a signature covers, since the page's usual form
 leaves some fields of the input out.
+
+**A restart.** With `run ... --asks <folder> --run-file <file>` the file keeps the run's name and a line for each
+question asked, used and closed. A run started again with it begins from its inputs. A question it asks again that is
+still open is the same file with the same `expires`, and an answer that came meanwhile is taken. An answer is noted as
+used before it is handed on, so none is used twice: after a crash that follows, the question is asked anew, with
+`again`. The file is the run's own and does not go in the shared folder.
 
 **A neuron granted to anyone with `keys` takes signed answers only.** Its items are on the page to read, and no address
 answers them, the owner's included.

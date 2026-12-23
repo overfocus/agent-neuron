@@ -161,11 +161,17 @@ pub struct Asked {
     pub input: Value,
     /// Who may answer, for their pages to show it; the grants decide.
     pub to: Option<Vec<String>>,
+    /// Why an equal question is asked again after a restart.
+    pub again: Option<String>,
     pub expires: String,
 }
 
 pub(crate) fn asked(bytes: &[u8]) -> Result<Asked, No> {
-    let ask = object(bytes, "ask", &["v", "network", "run", "neuron", "nth", "input", "to", "expires"])?;
+    let ask = object(
+        bytes,
+        "ask",
+        &["v", "network", "run", "neuron", "nth", "input", "to", "again", "expires"],
+    )?;
     let nth = ask
         .get("nth")
         .and_then(Value::as_i64)
@@ -186,6 +192,10 @@ pub(crate) fn asked(bytes: &[u8]) -> Result<Asked, No> {
         nth,
         input: ask.get("input").cloned().ok_or_else(|| refused("the ask has no input"))?,
         to,
+        again: match ask.has("again") {
+            true => Some(text(&ask, "ask", "again")?.to_string()),
+            false => None,
+        },
         expires: instant(&ask, "ask", "expires")?.to_string(),
     })
 }
