@@ -2212,3 +2212,45 @@ never reaches.
 
 Decision 0016 answers G1 to G3 and leaves G4 to a record of its own. G5 to G8 and the link cut were
 found by writing this map; decision 0017 answers the cut and G6 and parks G5, G7 and G8.
+
+## Appendix F. A signed answer (informative)
+
+A person's answer to a `human` neuron's question, as two files that can be checked anywhere
+([decision 0040](decisions/0040-approvals-across-machines.md)). None of it is normative: 3.4 leaves the interface to
+the engine. The reference engine checks a pair with `neuron-engine approval verify <ask> <answer> --grants <json>`;
+no run writes or takes these files yet.
+
+**The ask** is one JSON object with these fields and no other:
+
+| Field | What it is |
+|---|---|
+| `v` | `1` |
+| `network` | The digest of the network's files, as text |
+| `run` | The run's name |
+| `neuron` | The `human` neuron that asks |
+| `nth` | From 1: which of the identical questions of this run it is |
+| `input` | The neuron's input, any JSON value (Appendix D says how a page shows it) |
+| `expires` | A UTC time, `2026-12-24T09:00:00Z` and no other spelling |
+
+**The answer** is one JSON object with these fields and no other:
+
+| Field | What it is |
+|---|---|
+| `v` | `1` |
+| `ask` | `sha256:` and the SHA-256, in hexadecimal, of the ask file's bytes as they are |
+| `by` | The person's `id` in the grants |
+| `kind` | `approve`, `edit`, `choose` or `no`, as on the page (Appendix D) |
+| `text` | With `edit` only, and then required: the person's text |
+| `option` | With `choose` only, and then required: the `id` of one of the input's `options` |
+| `why` | Optional: one line for the record, at most 500 characters |
+| `at` | When the person answered, as they claim it, in the form of `expires` |
+
+**The signature** is over the answer file's bytes, made by `ssh-keygen -Y sign -n agent-neuron-approval -f <key>
+<answer>`, which writes `<answer>.sig`. The namespace keeps a signature made for something else from passing.
+
+**The grants** (Appendix D) gain `keys` on a person: a list of SSH public keys, each as its `.pub` file has it.
+
+An answer holds when its signature is by one of the person's `keys`, `ask` is the digest of the ask, `at` is not after
+`expires`, the grants let the person answer that neuron and that input (`answerable_by` included), and `kind` fits the
+input. That says who answered what. It does not say that the question is still open, that the answer came in time or
+that it has not been used before: only the run that asked can know that.

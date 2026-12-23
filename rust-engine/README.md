@@ -177,6 +177,7 @@ target/debug/neuron-engine run spec/examples/alerts-python-serve.network.json --
 target/debug/neuron-engine run spec/examples/alerts-budget.network.json --inputs spec/examples/alerts.inputs.jsonl
 target/debug/neuron-engine check <file>
 target/debug/neuron-engine run <file> --inputs <jsonl> --confine <json>   # every program held to its neuron's `may` (decision 0018, macOS)
+neuron-engine approval verify <ask> <answer> --grants <json>   # a signed answer, checked with no run (decision 0040, SPEC Appendix F)
 neuron-engine --version                             # `neuron-engine <version> <commit>`: the release and the commit it was built from
 neuron-engine --version --contract                  # one JSON object: versions, format minor, the SHA-256 of the contract it embeds (decision 0029)
 neuron-engine mcp                                   # the M3 server on stdin/stdout
@@ -300,6 +301,17 @@ end-to-end one.
   buttons, a why line, other people's items read-only ("waiting on …"), the
   record, and the viewer's waiting count in its title.
 - Covered by `tests/desk.rs` (4 more, 16 in all).
+
+### A signed answer: `approval verify` (decision 0040, step 1)
+
+- `src/approval.rs`: `approval verify <ask> <answer> --grants <json>` checks an answer made on any machine, with no
+  run involved: the signature beside it (`<answer>.sig`) by one of the person's `keys` in the grants, the digest of the
+  ask, its expiry, the grants, and that the kind fits the question. The formats are SPEC Appendix F.
+- It starts the system's `ssh-keygen` (`-Y verify`); the crate still has no dependency.
+- Valid: one JSON line with the `reply` the neuron would send, exit 0. Refused: `refused: <why>` on stderr, exit 1.
+  Not checkable: `cannot verify: <why>`, exit 2.
+- No run writes an ask or takes a signed answer yet, so `run --grants` refuses a grants file with `keys`.
+- Covered by `tests/approval.rs`, with real keys made for the test.
 
 ### Gates measured when M2 closed
 

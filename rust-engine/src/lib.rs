@@ -3,6 +3,7 @@
 // (M2), the MCP surface (M3). Off unix the library builds for the page host's
 // WebAssembly (decision 0033): what only processes need is left out there.
 #![cfg_attr(not(unix), allow(dead_code, unused_mut))]
+pub mod approval;
 pub mod check;
 pub mod confine;
 pub mod contract;
