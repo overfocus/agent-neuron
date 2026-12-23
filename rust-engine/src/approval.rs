@@ -10,7 +10,7 @@
 //
 // Every file is read once, and what is judged is what was read.
 use crate::contract::{hex, sha256};
-use crate::desk::{approve_text_of, option_text, random_hex, said, Grants, Kind, Said};
+use crate::desk::{approve_text_of, option_text, random_hex, said, Grants, Kind, Person, Said};
 use crate::json::{self, Obj, Value};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -19,7 +19,7 @@ use std::process::{Command, Stdio};
 /// What a signature is for: one made for anything else is refused.
 pub const PURPOSE: &str = "agent-neuron-approval";
 /// The format of both files.
-const VERSION: i64 = 1;
+pub(crate) const VERSION: i64 = 1;
 /// The wire's cap on a payload is 1 MiB (SPEC 3.2); an ask holds one, and a little more.
 const FILE_CAP: u64 = (1 << 20) + (64 << 10);
 
@@ -42,7 +42,7 @@ pub fn main(args: &[String]) {
         usage();
     }
     match verify_files(Path::new(ask), Path::new(answer), grants) {
-        Ok(v) => println!("{}", json::write(&v)),
+        Ok(v) => println!("{}", json::write(&v.line())),
         Err(No::Refused(why)) => {
             eprintln!("refused: {why}");
             std::process::exit(1);
@@ -59,14 +59,14 @@ fn usage() -> ! {
     std::process::exit(2)
 }
 
-fn verify_files(ask: &Path, answer: &Path, grants: &str) -> Result<Value, No> {
+fn verify_files(ask: &Path, answer: &Path, grants: &str) -> Result<Verdict, No> {
     let grants = Grants::load(grants).map_err(|e| No::Unable(format!("the grants {e}")))?;
     let mut sig = answer.as_os_str().to_owned();
     sig.push(".sig");
-    verify(&read(ask)?, &read(answer)?, &read(Path::new(&sig))?, &grants)
+    verify(&read(ask)?, &read(answer)?, &read(Path::new(&sig))?, &grants.people)
 }
 
-fn read(path: &Path) -> Result<Vec<u8>, No> {
+pub(crate) fn read(path: &Path) -> Result<Vec<u8>, No> {
     let unable = |why: String| No::Unable(format!("{}: {why}", path.display()));
     let file = std::fs::File::open(path).map_err(|e| unable(format!("cannot read ({e})")))?;
     let mut bytes = Vec::new();
@@ -82,13 +82,12 @@ fn read(path: &Path) -> Result<Vec<u8>, No> {
 /// The verdict on one answer: who said what to which question. It does not say
 /// that the question is still open or the answer unused: only the run that
 /// asked knows that.
-pub fn verify(ask_bytes: &[u8], answer_bytes: &[u8], sig: &[u8], grants: &Grants) -> Result<Value, No> {
+pub fn verify(ask_bytes: &[u8], answer_bytes: &[u8], sig: &[u8], people: &[Person]) -> Result<Verdict, No> {
     // The signature first: until it holds, the answer is a stranger's text,
     // and only its `by` is read, to know whose keys to try.
     let answer = object(answer_bytes, "answer", &["v", "ask", "by", "kind", "text", "option", "why", "at"])?;
     let by = text(&answer, "answer", "by")?;
-    let person = grants
-        .people
+    let person = people
         .iter()
         .find(|p| p.id == by)
         .ok_or_else(|| refused(format!("the grants do not name '{by}'")))?;
@@ -139,25 +138,70 @@ pub fn verify(ask_bytes: &[u8], answer_bytes: &[u8], sig: &[u8], grants: &Grants
             option_text(input, o).ok_or_else(|| refused(format!("the question has no option '{o}'")))?
         }
     };
-    let mut out = Obj::new()
-        .str("by", by)
-        .str("name", &person.name)
-        .str("kind", kind.name())
-        .str("reply", reply);
-    if let Some(o) = option {
-        out = out.str("option", o);
+    Ok(Verdict {
+        by: person.id.clone(),
+        name: person.name.clone(),
+        kind,
+        reply,
+        option,
+        why,
+        at: at.to_string(),
+        neuron: neuron.to_string(),
+        run: run.to_string(),
+        nth,
+        network: network.to_string(),
+        ask: digest,
+    })
+}
+
+/// An answer that holds.
+#[derive(Debug)]
+pub struct Verdict {
+    pub by: String,
+    pub name: String,
+    pub kind: Kind,
+    /// What the neuron replies: the text of an edit or a choice, the proposal
+    /// of an approval, empty for a no.
+    pub reply: String,
+    pub option: Option<String>,
+    pub why: Option<String>,
+    pub at: String,
+    pub neuron: String,
+    pub run: String,
+    pub nth: i64,
+    pub network: String,
+    pub ask: String,
+}
+
+impl Verdict {
+    fn line(self) -> Value {
+        Obj::new()
+            .str("by", self.by)
+            .str("name", self.name)
+            .str("kind", self.kind.name())
+            .str("reply", self.reply)
+            .set_if("option", self.option.map(Value::Str))
+            .set_if("why", self.why.map(Value::Str))
+            .str("at", self.at)
+            .str("neuron", self.neuron)
+            .str("run", self.run)
+            .int("nth", self.nth)
+            .str("network", self.network)
+            .str("ask", self.ask)
+            .build()
     }
-    if let Some(w) = why {
-        out = out.str("why", w);
-    }
-    Ok(out
-        .str("at", at)
-        .str("neuron", neuron)
-        .str("run", run)
-        .int("nth", nth)
-        .str("network", network)
-        .str("ask", digest)
-        .build())
+}
+
+/// Does this system have the `ssh-keygen` that checks signatures?
+pub fn can_check() -> Result<(), String> {
+    Command::new("ssh-keygen")
+        .arg("-?")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map(|_| ())
+        .map_err(|e| format!("ssh-keygen does not start ({e})"))
 }
 
 /// One JSON object of this format, with no field but `known`. The parser refuses

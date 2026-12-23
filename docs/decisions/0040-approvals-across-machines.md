@@ -1,6 +1,6 @@
 # Decision record 0040: approvals across machines and networks (2026-12-23)
 
-**Status: decided (Kevin, 2026-12-23), each question below as proposed. Step 1 is built; steps 2 to 5 are not.** Kevin
+**Status: decided (Kevin, 2026-12-23), each question below as proposed. Steps 1 and 2 are built; 3 to 5 are not.** Kevin
 set the direction the same day: approvals should work across a network, or a set of networks, on different machines.
 
 ## The need
@@ -144,9 +144,25 @@ leaves the interface to the engine.
   not a lie, since `at` is the approver's own claim. Whether the question is still open is the run's to say.
 - **A valid answer is one JSON line on stdout and exit 0.** A refused one leaves stdout empty, says `refused: <why>` on
   stderr and exits 1. Exit 2 means nothing could be checked: a file it cannot read, or no `ssh-keygen`.
-- **`run --grants` refuses a grants file with `keys`** until step 2 is built. Until then the page's links would answer
-  for a person who is meant to sign.
 - **The answer is written by hand for now**, and signed with `ssh-keygen`. Step 4 is the page that does both.
+
+## Step 2, as built
+
+`run --grants <json> --asks <folder>`: `rust-engine/src/asks.rs`, the desk's thread in `desk.rs`, `tests/asks.rs`. What
+building it settled:
+
+- **The run names itself at random.** `--run-id` comes with step 3, where a restart needs a name to come back to. Until
+  then no answer can fit a question of another run.
+- **The folder is not trusted.** The run judges an answer against the question it holds in memory, not the file. Who can
+  write to the folder can delay an approval, not make one.
+- **A run that could never take its answers does not start:** `keys` without `--asks`, `--asks` without `keys`, a person
+  granted a signed neuron and listed with no key, no such folder, or no `ssh-keygen`.
+- **A refused answer leaves the question waiting** and is said once, as `desk refused:` on stderr. A folder that is
+  synced may hold half an answer for a while, so its files are looked at again when they change.
+- **A question that is replaced or times out keeps its file.** The run refuses a late answer, but nothing in the folder
+  tells the approver yet. That belongs to the approver's page, step 4.
+- **Tried on one computer.** The tests answer from the files alone, as another machine would; no two machines have done
+  it yet.
 
 ## Kevin's decisions (2026-12-23)
 

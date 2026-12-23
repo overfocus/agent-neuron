@@ -265,22 +265,3 @@ fn a_key_that_is_not_one_public_key_refuses_the_grants() {
         t.fails(2, "a key is not one line");
     }
 }
-
-/// Until the desk takes signed answers, its links would answer for someone who
-/// is to sign.
-#[test]
-fn a_run_refuses_grants_with_keys() {
-    let t = Table::new();
-    t.write(
-        "n.json",
-        r#"{"version": 0, "neurons": [{"id": "s", "source": true}, {"id": "maintainer", "human": true}], "links": [{"from": "s", "to": "maintainer"}]}"#,
-    );
-    t.write("in.jsonl", "");
-    let o = Command::new(env!("CARGO_BIN_EXE_neuron-engine"))
-        .args(["run", "n.json", "--inputs", "in.jsonl", "--grants", "grants.json"])
-        .current_dir(&t.dir)
-        .output()
-        .expect("the engine runs");
-    assert_ne!(o.status.code(), Some(0));
-    assert!(String::from_utf8_lossy(&o.stderr).contains("does not take signed answers yet"));
-}

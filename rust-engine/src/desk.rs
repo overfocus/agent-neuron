@@ -17,8 +17,12 @@
 // Who answered rides on the `desk answer:` line and in the shared record
 // `/state` serves; it never enters the network, which still gets the
 // person's text (3.4).
+use crate::approval::{self, No};
+use crate::asks::{Ask, Asks};
+use crate::contract::sha256;
 use crate::json::{self, Value};
 use std::collections::BTreeMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{Read, Write};
 use std::net::{IpAddr, TcpListener, TcpStream};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -80,6 +84,8 @@ pub struct NewItem {
     pub text: Option<String>,
     pub payload: Value,
     pub t: u64,
+    /// How long the call waits, in ms.
+    pub timeout: u64,
 }
 
 impl Kind {
@@ -222,6 +228,26 @@ impl Grants {
         }
         Ok(())
     }
+
+    /// The human neurons that take signed answers only (decision 0040): those
+    /// granted to anyone with a key. Everyone granted one of them needs a key.
+    pub fn signed(&self) -> Result<Vec<String>, String> {
+        let signed: Vec<String> = self
+            .people
+            .iter()
+            .filter(|p| !p.keys.is_empty())
+            .flat_map(|p| p.answers.clone())
+            .collect();
+        for p in self.people.iter().filter(|p| p.keys.is_empty()) {
+            if let Some(n) = p.answers.iter().find(|n| signed.contains(n)) {
+                return Err(format!(
+                    "the grants let '{}' answer '{n}', which takes signed answers only, and list no key for them",
+                    p.id
+                ));
+            }
+        }
+        Ok(signed)
+    }
 }
 
 impl Person {
@@ -266,6 +292,8 @@ struct Record {
     by: Option<String>,
     option: Option<String>,
     why: Option<String>,
+    /// The digest of the question a signed answer named (decision 0040).
+    ask: Option<String>,
     ms: u64,
 }
 
@@ -301,6 +329,8 @@ struct Item {
     payload: Value,
     t: u64,
     status: Status,
+    /// The question as a file, when only a signed answer will do (decision 0040).
+    ask: Option<Ask>,
 }
 
 #[derive(Default)]
@@ -318,7 +348,7 @@ struct Book {
 }
 
 impl Book {
-    fn new_item(&mut self, item: NewItem) -> String {
+    fn new_item(&mut self, item: NewItem, ask: Option<Ask>) -> String {
         let id = format!("i-{}", self.next + 1);
         self.next += 1;
         self.items.push(Item {
@@ -332,6 +362,7 @@ impl Book {
             payload: item.payload,
             t: item.t,
             status: Status::Waiting,
+            ask,
         });
         id
     }
@@ -340,6 +371,42 @@ impl Book {
         if let Some(item) = self.items.iter_mut().find(|i| i.id == id) {
             item.status = status;
         }
+    }
+
+    /// Take a person's answer to a waiting item: `said.text` is what the run
+    /// will carry. The run can end the moment this settles, and the desk closes
+    /// with it, so the answer goes out as one `desk answer:` line in the same
+    /// breath. `ask` is the digest a signed answer named (decision 0040).
+    fn accept(&mut self, id: &str, said: Said, by: Option<String>, ask: Option<String>, ms: u64) {
+        let Said { kind, text, option, why } = said;
+        let note = json::Obj::new()
+            .str("item", id)
+            .str("kind", kind.name())
+            .str("text", text.clone())
+            .set_if("by", by.clone().map(Value::Str))
+            .set_if("option", option.clone().map(Value::Str))
+            .set_if("why", why.clone().map(Value::Str))
+            .set_if("ask", ask.clone().map(Value::Str))
+            .build();
+        crate::host::say(&format!("desk answer: {}", json::write(&note)));
+        let neuron = self.items.iter().find(|i| i.id == id).map(|i| i.neuron.clone()).unwrap_or_default();
+        self.record.push(Record {
+            item: id.to_string(),
+            neuron,
+            kind,
+            text: text.clone(),
+            by,
+            option,
+            why,
+            ask,
+            ms,
+        });
+        self.replies.push(Reply {
+            item: id.to_string(),
+            kind,
+            text,
+        });
+        self.set_status(id, Status::Answered);
     }
 
     fn take_reply(&mut self) -> Option<Reply> {
@@ -358,6 +425,7 @@ impl Book {
             .map(|i| {
                 let can: Vec<&Person> = people.iter().filter(|p| p.may_answer(&i.neuron, &i.payload)).collect();
                 let yours = match who {
+                    _ if i.ask.is_some() => false,
                     Who::Owner => true,
                     Who::Person(k) => people[k].may_answer(&i.neuron, &i.payload),
                 };
@@ -373,6 +441,7 @@ impl Book {
                     .int("t", i.t as i64)
                     .str("status", i.status.name())
                     .set("yours", Value::Bool(yours))
+                    .set_if("signed", i.ask.is_some().then_some(Value::Bool(true)))
                     .set_if(
                         "answerable_by",
                         granted.then(|| Value::Arr(can.iter().map(|p| Value::Str(p.id.clone())).collect())),
@@ -392,6 +461,7 @@ impl Book {
                     .set_if("by", r.by.clone().map(Value::Str))
                     .set_if("option", r.option.clone().map(Value::Str))
                     .set_if("why", r.why.clone().map(Value::Str))
+                    .set_if("ask", r.ask.clone().map(Value::Str))
                     .int("ms", r.ms as i64)
                     .build()
             })
@@ -434,6 +504,8 @@ struct Shared {
     people: Vec<Person>,
     tokens: Vec<String>,
     opened: Instant,
+    /// Where questions that need a signature go (decision 0040).
+    asks: Option<Asks>,
 }
 
 impl Shared {
@@ -476,7 +548,7 @@ pub struct Desk {
 impl Desk {
     /// Bind the listener on 127.0.0.1 and start its accept loop. `wake` runs
     /// when an answer is accepted, so the engine's pump wakes at once.
-    pub fn open(wake: Arc<dyn Fn() + Send + Sync>, grants: Option<Grants>) -> Result<Desk, String> {
+    pub fn open(wake: Arc<dyn Fn() + Send + Sync>, grants: Option<Grants>, asks: Option<Asks>) -> Result<Desk, String> {
         let listener = TcpListener::bind((IpAddr::from([127, 0, 0, 1]), 0)).map_err(|e| e.to_string())?;
         let port = listener.local_addr().map_err(|e| e.to_string())?.port();
         let _ = listener.set_nonblocking(true);
@@ -493,7 +565,12 @@ impl Desk {
             people,
             tokens,
             opened: Instant::now(),
+            asks,
         });
+        if shared.asks.is_some() {
+            let (shared, wake) = (shared.clone(), wake.clone());
+            crate::host::spawn_thread("desk-asks", move || watch(&shared, &*wake))?;
+        }
         let accept_book = shared.clone();
         let conn_book = shared.clone();
         crate::host::spawn_thread("desk-listen", move || loop {
@@ -542,7 +619,9 @@ impl Desk {
 
     /// One question, asked in order (the ask order is the page's).
     pub fn register(&self, item: NewItem) -> String {
-        self.book().new_item(item)
+        let mut book = self.book();
+        let ask = self.shared.asks.as_ref().and_then(|a| a.ask(&item));
+        book.new_item(item, ask)
     }
 
     /// A settled or withdrawn call's item takes its status (the page says it
@@ -591,6 +670,128 @@ pub(crate) fn approve_text_of(input: &Value) -> String {
         return s.clone();
     }
     json::write(input)
+}
+
+/// How often the folder of questions is looked at.
+const ASKS_TICK: Duration = Duration::from_millis(200);
+
+/// The folder of questions (decision 0040), until the desk closes: writes each
+/// question that is not there yet and takes the signed answers that arrive. A
+/// refused answer is reported once and looked at again when its files change:
+/// a folder that is synced may hold half of one for a while.
+fn watch(shared: &Shared, wake: &(dyn Fn() + Send + Sync)) {
+    let Some(asks) = &shared.asks else { return };
+    let mut seen: HashMap<String, [u8; 32]> = HashMap::new();
+    let mut complained: HashSet<String> = HashSet::new();
+    let mut complain = |line: String| {
+        if complained.insert(line.clone()) {
+            crate::host::say(&line);
+        }
+    };
+    loop {
+        // What to write, and what each question is, read under the lock; the
+        // files and ssh-keygen are not touched while it is held.
+        let mut unwritten = Vec::new();
+        let mut known = HashMap::new();
+        {
+            let book = shared.book();
+            if book.closed {
+                return;
+            }
+            for i in &book.items {
+                let Some(ask) = &i.ask else { continue };
+                known.insert(ask.id.clone(), (i.id.clone(), i.neuron.clone()));
+                if !ask.written && i.status == Status::Waiting {
+                    unwritten.push((i.id.clone(), i.neuron.clone(), ask.clone()));
+                }
+            }
+        }
+        for (item, neuron, ask) in unwritten {
+            match asks.write(&ask) {
+                Ok(file) => {
+                    let note = json::Obj::new()
+                        .str("item", &item)
+                        .str("neuron", neuron)
+                        .str("file", file)
+                        .str("expires", ask.expires)
+                        .build();
+                    crate::host::say(&format!("desk ask: {}", json::write(&note)));
+                    if let Some(a) = shared.book().items.iter_mut().find(|i| i.id == item).and_then(|i| i.ask.as_mut()) {
+                        a.written = true;
+                    }
+                }
+                Err(e) => complain(format!("desk: cannot write a question to the --asks folder, trying again: {e}")),
+            }
+        }
+        for name in if known.is_empty() { Vec::new() } else { asks.answers() } {
+            let Some((item, neuron)) = name.split('.').next().and_then(|id| known.get(id)) else {
+                continue; // another run's
+            };
+            let (bytes, waiting) = {
+                let book = shared.book();
+                let i = book.items.iter().find(|i| i.id == *item).expect("an item stays in the book");
+                (
+                    i.ask.as_ref().map(|a| a.bytes.clone()).unwrap_or_default(),
+                    i.status == Status::Waiting,
+                )
+            };
+            if !waiting && seen.contains_key(&name) {
+                continue; // the answer taken, or one refused already
+            }
+            let refused = |why: &str| {
+                let note = json::Obj::new()
+                    .str("item", item)
+                    .str("neuron", neuron)
+                    .str("file", &name)
+                    .str("why", why)
+                    .build();
+                format!("desk refused: {}", json::write(&note))
+            };
+            let (answer, sig) = match asks.read(&name) {
+                Ok(Some(pair)) => pair,
+                Ok(None) => continue, // its signature is not here yet
+                Err(why) => {
+                    complain(refused(&why));
+                    continue;
+                }
+            };
+            let mut both = sha256(&answer).to_vec();
+            both.extend(sha256(&sig));
+            let mark = sha256(&both);
+            if seen.insert(name.clone(), mark) == Some(mark) {
+                continue;
+            }
+            let verdict = match waiting {
+                true => approval::verify(&bytes, &answer, &sig, &shared.people),
+                false => Err(No::Refused("the question is no longer waiting".into())),
+            };
+            match verdict {
+                Ok(v) => {
+                    let mut book = shared.book();
+                    // It may have been withdrawn while the signature was checked.
+                    if !book.items.iter().any(|i| i.id == *item && i.status == Status::Waiting) {
+                        crate::host::say(&refused("the question is no longer waiting"));
+                        continue;
+                    }
+                    let said = Said {
+                        kind: v.kind,
+                        text: v.reply,
+                        option: v.option,
+                        why: v.why,
+                    };
+                    book.accept(item, said, Some(v.by), Some(v.ask), shared.opened.elapsed().as_millis() as u64);
+                    drop(book);
+                    wake();
+                }
+                Err(No::Refused(why)) => crate::host::say(&refused(&why)),
+                Err(No::Unable(why)) => {
+                    seen.remove(&name); // the answer may be good: try again
+                    complain(refused(&format!("cannot be checked: {why}")));
+                }
+            }
+        }
+        std::thread::sleep(ASKS_TICK);
+    }
 }
 
 // One connection: parse what arrived, check the Host, the Origin and the
@@ -713,66 +914,52 @@ fn serve(mut stream: TcpStream, shared: Arc<Shared>, wake: impl Fn() + Send + Sy
                         return;
                     }
                 }
+                // A question that needs a signature takes no other answer, the
+                // owner's included (decision 0040).
+                if let Some(item) = book
+                    .items
+                    .iter()
+                    .find(|i| i.id == id && i.ask.is_some() && i.status == Status::Waiting)
+                {
+                    let note = json::Obj::new()
+                        .str("item", &id)
+                        .str("neuron", &item.neuron)
+                        .set_if("by", shared.by(who).map(Value::Str))
+                        .str("why", "needs a signed answer")
+                        .build();
+                    crate::host::say(&format!("desk refused: {}", json::write(&note)));
+                    drop(book);
+                    let body = error_body("this item takes a signed answer only");
+                    let _ = write_csp_response(&mut stream, 403, &head, "", &body);
+                    return;
+                }
                 match book.items.iter().find(|i| i.id == id).map(|i| i.status) {
                     Some(Status::Waiting) => {
-                        let (neuron, chosen) = {
-                            let item = book.items.iter().find(|i| i.id == id).expect("the waiting item");
-                            let chosen = option.as_deref().map(|o| option_text(&item.payload, o));
-                            (item.neuron.clone(), chosen)
+                        let payload = &book.items.iter().find(|i| i.id == id).expect("the waiting item").payload;
+                        // What the run will carry (an approve sends the
+                        // proposal, else the input; an edit the person's
+                        // text; a choice its option's; a no empty). The item's
+                        // `payload` holds the input value whole, the same rule
+                        // the engine's settle reads.
+                        let accepted = match kind {
+                            Kind::Approve => Some(approve_text_of(payload)),
+                            Kind::Edit => Some(text),
+                            Kind::Choose => option_text(payload, option.as_deref().unwrap_or_default()),
+                            Kind::No => Some(String::new()),
                         };
-                        if let Some(None) = chosen {
+                        let Some(accepted) = accepted else {
                             drop(book);
                             let body = error_body(&format!("the item has no option '{}'", option.as_deref().unwrap_or("")));
                             let _ = write_csp_response(&mut stream, 400, &head, "", &body);
                             return;
-                        }
-                        let text = match chosen {
-                            Some(Some(t)) => t,
-                            _ => text,
                         };
-                        // What the run will carry (an approve sends the
-                        // proposal, else the input; an edit the person's
-                        // text; a no empty), and the host's own channel for
-                        // it: the run can end the moment this settles and
-                        // the desk closes with it, so the answer goes out as
-                        // one `desk answer:` line in the same breath. The
-                        // item's `payload` holds the input value whole, the
-                        // same rule the engine's settle reads.
-                        let accepted = {
-                            let item = book.items.iter().find(|i| i.id == id).expect("the waiting item");
-                            match kind {
-                                Kind::Approve => approve_text_of(&item.payload),
-                                Kind::Edit | Kind::Choose => text.clone(),
-                                Kind::No => String::new(),
-                            }
-                        };
-                        let by = shared.by(who);
-                        let note = json::Obj::new()
-                            .str("item", &id)
-                            .str("kind", kind.name())
-                            .str("text", accepted.clone())
-                            .set_if("by", by.clone().map(Value::Str))
-                            .set_if("option", option.clone().map(Value::Str))
-                            .set_if("why", why.clone().map(Value::Str))
-                            .build();
-                        crate::host::say(&format!("desk answer: {}", json::write(&note)));
-                        let ms = shared.opened.elapsed().as_millis() as u64;
-                        book.record.push(Record {
-                            item: id.clone(),
-                            neuron,
+                        let said = Said {
                             kind,
                             text: accepted,
-                            by,
                             option,
                             why,
-                            ms,
-                        });
-                        book.replies.push(Reply {
-                            item: id.clone(),
-                            kind,
-                            text: text.clone(),
-                        });
-                        book.set_status(&id, Status::Answered);
+                        };
+                        book.accept(&id, said, shared.by(who), None, shared.opened.elapsed().as_millis() as u64);
                         // The 200 goes out before the book is released and
                         // the engine woken: the engine can take this answer,
                         // settle the run and exit the process the moment it
@@ -1461,7 +1648,7 @@ function render(state) {
     } else if (item.yours === false) {
       const ids = item.answerable_by || [];
       card.appendChild(el("div", "waits", item.status === "waiting"
-        ? "waiting on " + (ids.length ? ids.map(nameOf).join(" or ") : "nobody at this table")
+        ? "waiting on " + (ids.length ? ids.map(nameOf).join(" or ") : "nobody at this table") + (item.signed ? ", with a signed answer" : "")
         : item.status));
     } else if (options && options.length) {
       optionsFor(card, item, options);
