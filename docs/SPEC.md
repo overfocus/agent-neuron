@@ -2217,16 +2217,16 @@ found by writing this map; decision 0017 answers the cut and G6 and parks G5, G7
 
 A person's answer to a `human` neuron's question, as two files that can be checked anywhere
 ([decision 0040](decisions/0040-approvals-across-machines.md)). None of it is normative: 3.4 leaves the interface to
-the engine. The reference engine checks a pair with `neuron-engine approval verify <ask> <answer> --grants <json>`;
-no run writes or takes these files yet.
+the engine. In the reference engine `run --grants <json> --asks <folder>` writes the questions and takes the answers,
+and `neuron-engine approval verify <ask> <answer> --grants <json>` checks a pair with no run involved.
 
 **The ask** is one JSON object with these fields and no other:
 
 | Field | What it is |
 |---|---|
 | `v` | `1` |
-| `network` | The digest of the network's files, as text |
-| `run` | The run's name |
+| `network` | `sha256:` and a digest of the network's files by what they hold: the SHA-256 of the network file's own digest and then those of its composed files, sorted, each in hexadecimal on a line of its own. It covers the files, not the programs they name |
+| `run` | The run's name, different for every run |
 | `neuron` | The `human` neuron that asks |
 | `nth` | From 1: which of the identical questions of this run it is |
 | `input` | The neuron's input, any JSON value (Appendix D says how a page shows it) |
@@ -2249,6 +2249,15 @@ no run writes or takes these files yet.
 <answer>`, which writes `<answer>.sig`. The namespace keeps a signature made for something else from passing.
 
 **The grants** (Appendix D) gain `keys` on a person: a list of SSH public keys, each as its `.pub` file has it.
+
+**In the folder** a question is `<id>.ask.json`, where `id` is the SHA-256 of the question without its `expires`, and an
+answer is `<id>.<who>.answer.json` with its signature beside it. The run keeps the bytes of its questions itself and
+judges an answer against those, so a question rewritten in the folder is one nobody can answer. An answer is looked at
+once both its files are there, and again when they change; a refused one leaves the question waiting. The first that
+holds is taken, and later ones are refused.
+
+**A neuron granted to anyone with `keys` takes signed answers only.** Its items are on the page to read, and no address
+answers them, the owner's included.
 
 An answer holds when its signature is by one of the person's `keys`, `ask` is the digest of the ask, `at` is not after
 `expires`, the grants let the person answer that neuron and that input (`answerable_by` included), and `kind` fits the

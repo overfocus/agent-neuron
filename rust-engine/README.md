@@ -310,8 +310,18 @@ end-to-end one.
 - It starts the system's `ssh-keygen` (`-Y verify`); the crate still has no dependency.
 - Valid: one JSON line with the `reply` the neuron would send, exit 0. Refused: `refused: <why>` on stderr, exit 1.
   Not checkable: `cannot verify: <why>`, exit 2.
-- No run writes an ask or takes a signed answer yet, so `run --grants` refuses a grants file with `keys`.
 - Covered by `tests/approval.rs`, with real keys made for the test.
+
+### Signed answers in a run: `--asks <folder>` (decision 0040, step 2)
+
+- A human neuron granted to anyone with `keys` takes signed answers only. `src/asks.rs` writes each of its questions to
+  the folder; the desk's thread looks there five times a second, checks what arrives as `approval verify` does, and
+  releases the neuron. How the folder reaches the approver (a share, a synced folder, a repository) is not the engine's.
+- stderr gains `desk ask: {item, neuron, file, expires}` for each question written, `ask` (the digest signed) on
+  `desk answer:`, and `file` on `desk refused:`. `/state` gains `signed: true` on such an item and `ask` in the record.
+- The run is refused at the start when no answer could ever be taken (the reasons are in the decision).
+- Without `--asks` and `keys`, nothing changes.
+- Covered by `tests/asks.rs`.
 
 ### Gates measured when M2 closed
 

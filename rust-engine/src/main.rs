@@ -1,5 +1,5 @@
 // The command line: `neuron-engine conform <dir> [--only <text>]` and
-// `neuron-engine run <file> --inputs <jsonl> [--trace <out.json>] [--grants <json>] [--stream
+// `neuron-engine run <file> --inputs <jsonl> [--trace <out.json>] [--grants <json>] [--asks <folder>] [--stream
 // <path>] [--ping <ms>]`. `neuron-engine --version` prints the crate version and
 // the commit the binary was built from (`build.rs`).
 //
@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 
 fn usage() -> ! {
     eprintln!("usage: neuron-engine conform <dir> [--only <text>]");
-    eprintln!("       neuron-engine run <file> --inputs <jsonl | -> [--trace <out.json[.gz]>] [--stream <path[.gz]>] [--inspect <instance path>]... [--inspect-stream <path[.gz]>] [--tally <path>] [--tally-every <ms>] [--ping <ms>] [--grants <json>] [--peers <json>] [--confine <json>] [--at-once <n>] [--journal <file>] [--result <path | ->] [--mount <uri>]... [--mount-root <dir>] [--mcpfs <path>]");
+    eprintln!("       neuron-engine run <file> --inputs <jsonl | -> [--trace <out.json[.gz]>] [--stream <path[.gz]>] [--inspect <instance path>]... [--inspect-stream <path[.gz]>] [--tally <path>] [--tally-every <ms>] [--ping <ms>] [--grants <json>] [--asks <folder>] [--peers <json>] [--confine <json>] [--at-once <n>] [--journal <file>] [--result <path | ->] [--mount <uri>]... [--mount-root <dir>] [--mcpfs <path>]");
     eprintln!("       neuron-engine check <file> [--peers <json>]");
     eprintln!("       neuron-engine approval verify <ask> <answer> --grants <json>");
     eprintln!("       neuron-engine mcp [--listen <host:port>]");
@@ -154,6 +154,7 @@ fn run(args: &[String]) {
                 | "tally-every"
                 | "ping"
                 | "grants"
+                | "asks"
                 | "peers"
                 | "confine"
                 | "at-once"
@@ -343,6 +344,7 @@ fn run(args: &[String]) {
         inputs: inputs.clone(),
         ping_every,
         grants: get("grants"),
+        asks: get("asks"),
         peers: get("peers"),
         confine: get("confine"),
         at_once,

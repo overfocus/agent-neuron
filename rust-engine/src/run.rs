@@ -39,6 +39,9 @@ pub struct RunOpts {
     pub ping_every: u64,
     /// A grants file for the desk (decision 0010): who may answer what.
     pub grants: Option<String>,
+    /// A folder for the questions that need a signed answer, and for those
+    /// answers (decision 0040).
+    pub asks: Option<String>,
     /// A peers file (decision 0013): the machines that execute some of this
     /// run's neurons, and who runs which. Absent: every call is local.
     pub peers: Option<String>,
@@ -146,6 +149,9 @@ pub fn run_inspected(
         .map(std::path::Path::to_path_buf)
         .unwrap_or_else(|| std::path::PathBuf::from("."));
     let mut eng = Engine::new_real(inputs, opts.ping_every);
+    if opts.asks.is_some() && opts.grants.is_none() {
+        return Err("cannot run: --asks needs --grants, which says who signs".into());
+    }
     if let Some(g) = &opts.grants {
         let grants = crate::desk::Grants::load(g).map_err(|e| format!("cannot run: the grants {e}"))?;
         let humans: Vec<String> = outer
@@ -155,13 +161,21 @@ pub fn run_inspected(
             .map(|n| n.id.clone())
             .collect();
         grants.check_against(&humans).map_err(|e| format!("cannot run: {e}"))?;
-        // The desk cannot check a signature yet (decision 0040, step 2). Letting its
-        // links answer for someone who is to sign would be a way around the key.
-        if let Some(p) = grants.people.iter().find(|p| !p.keys.is_empty()) {
-            return Err(format!(
-                "cannot run: the grants give '{}' keys, and this engine's desk does not take signed answers yet (decision 0040)",
-                p.id
-            ));
+        let signed = grants.signed().map_err(|e| format!("cannot run: {e}"))?;
+        match &opts.asks {
+            Some(_) if signed.is_empty() => return Err("cannot run: --asks, and the grants list no key to sign an answer with".into()),
+            None if !signed.is_empty() => {
+                return Err(format!(
+                    "cannot run: '{}' takes signed answers only (the grants list keys), and there is no --asks folder for its questions",
+                    signed[0]
+                ))
+            }
+            None => {}
+            Some(folder) => {
+                crate::approval::can_check().map_err(|e| format!("cannot run: signed answers need it, and {e}"))?;
+                let network = crate::asks::network(&absolute, files.keys()).map_err(|e| format!("cannot run: {e}"))?;
+                eng.set_asks(crate::asks::Asks::open(folder, network, signed).map_err(|e| format!("cannot run: {e}"))?);
+            }
         }
         eng.set_grants(grants);
     }

@@ -1006,6 +1006,8 @@ pub struct Engine {
     wants_desk: bool,
     /// The people at the desk (decision 0010), when the run names them.
     grants: Option<crate::desk::Grants>,
+    /// Where the questions that need a signed answer go (decision 0040).
+    asks: Option<crate::asks::Asks>,
     /// The ground of the network that declared one, if any (SPEC 4.5,
     /// decision 0012): 4.5 refuses a ground in a composed file, so only the
     /// outer network's — instance 0 — can ever sit here.
@@ -1144,6 +1146,7 @@ impl Engine {
             deadline: None,
             wants_desk: true,
             grants: None,
+            asks: None,
             ground: None,
             carry_in: None,
             journal: None,
@@ -1376,6 +1379,12 @@ impl Engine {
     /// the human neurons each may answer. Set before the plant.
     pub fn set_grants(&mut self, grants: crate::desk::Grants) {
         self.grants = Some(grants);
+    }
+
+    /// The folder for questions that need a signed answer (decision 0040). Set
+    /// before the plant.
+    pub fn set_asks(&mut self, asks: crate::asks::Asks) {
+        self.asks = Some(asks);
     }
 
     /// A live run (decision 0020): the producer injects while the run is
@@ -1741,7 +1750,11 @@ impl Engine {
             // the page "at the first question"; this engine opens it at the
             // plant; with no questions it closes again, unanswered.
             let post = self.host().post_handle();
-            match crate::desk::Desk::open(std::sync::Arc::new(move || post.post(host::Ev::Desk)), self.grants.take()) {
+            match crate::desk::Desk::open(
+                std::sync::Arc::new(move || post.post(host::Ev::Desk)),
+                self.grants.take(),
+                self.asks.take(),
+            ) {
                 Ok(desk) => self.desk = Some(desk),
                 Err(why) => {
                     self.refused = Some(format!("the desk for the network's human neurons could not be opened ({why})"));
@@ -4586,6 +4599,7 @@ impl Engine {
             text,
             payload: input.clone(),
             t: self.now,
+            timeout: self.nodes[node].timeout,
         }
     }
 
