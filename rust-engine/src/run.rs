@@ -174,7 +174,9 @@ pub fn run_inspected(
             Some(folder) => {
                 crate::approval::can_check().map_err(|e| format!("cannot run: signed answers need it, and {e}"))?;
                 let network = crate::asks::network(&absolute, files.keys()).map_err(|e| format!("cannot run: {e}"))?;
-                eng.set_asks(crate::asks::Asks::open(folder, network, signed).map_err(|e| format!("cannot run: {e}"))?);
+                eng.set_asks(
+                    crate::asks::Asks::open(folder, network, signed, grants.people.clone()).map_err(|e| format!("cannot run: {e}"))?,
+                );
             }
         }
         eng.set_grants(grants);

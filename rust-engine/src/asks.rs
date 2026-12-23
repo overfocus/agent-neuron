@@ -7,8 +7,8 @@
 // question itself and judges an answer against those, never against the file.
 use crate::approval;
 use crate::contract::{hex, sha256};
-use crate::desk::{random_hex, NewItem};
-use crate::json::{self, Obj};
+use crate::desk::{random_hex, NewItem, Person};
+use crate::json::{self, Obj, Value};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -21,6 +21,18 @@ pub struct Ask {
     pub bytes: Vec<u8>,
     pub expires: String,
     pub written: bool,
+    /// The answers refused so far, the latest of each file.
+    pub refused: Vec<Refusal>,
+    /// Does the status file say how the question stands now?
+    pub told: bool,
+}
+
+/// An answer the run refused: its file, the digest of what the file held, why.
+#[derive(Clone)]
+pub struct Refusal {
+    pub file: String,
+    pub answer: String,
+    pub why: String,
 }
 
 /// An answer file's bytes and its signature's.
@@ -33,6 +45,7 @@ pub struct Asks {
     run: String,
     /// The human neurons that take signed answers only.
     signed: Vec<String>,
+    people: Vec<Person>,
     /// How often each question was asked: two equal ones need two answers.
     asked: Mutex<HashMap<[u8; 32], i64>>,
 }
@@ -40,7 +53,7 @@ pub struct Asks {
 impl Asks {
     /// The run is named at random, so no answer to another run's question fits
     /// one of this run.
-    pub fn open(folder: &str, network: String, signed: Vec<String>) -> Result<Asks, String> {
+    pub fn open(folder: &str, network: String, signed: Vec<String>, people: Vec<Person>) -> Result<Asks, String> {
         let folder = PathBuf::from(folder);
         if !folder.is_dir() {
             return Err(format!("the --asks folder {} is not there", folder.display()));
@@ -50,6 +63,7 @@ impl Asks {
             network,
             run: format!("run-{}", random_hex(16)),
             signed,
+            people,
             asked: Mutex::default(),
         })
     }
@@ -59,6 +73,12 @@ impl Asks {
         if !self.signed.contains(&item.neuron) {
             return None;
         }
+        let to: Vec<Value> = self
+            .people
+            .iter()
+            .filter(|p| p.may_answer(&item.neuron, &item.payload))
+            .map(|p| Value::Str(p.id.clone()))
+            .collect();
         let of = |nth: i64| {
             Obj::new()
                 .int("v", approval::VERSION)
@@ -67,6 +87,7 @@ impl Asks {
                 .str("neuron", &item.neuron)
                 .int("nth", nth)
                 .set("input", item.payload.clone())
+                .set("to", Value::Arr(to.clone()))
         };
         let nth = {
             let mut asked = self.asked.lock().unwrap_or_else(|e| e.into_inner());
@@ -74,40 +95,43 @@ impl Asks {
             *n += 1;
             *n
         };
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_millis() as u64)
-            .unwrap_or(0);
-        let expires = utc((now + item.timeout) / 1000);
+        let expires = utc_in(item.timeout);
         Some(Ask {
             id: hex(&sha256(json::write(&of(nth).build()).as_bytes())),
             bytes: json::write(&of(nth).str("expires", &expires).build()).into_bytes(),
             expires,
             written: false,
+            refused: Vec::new(),
+            told: true, // that it waits is what the ask says
         })
     }
 
     /// Writes a question whole or not at all; its file name.
     pub fn write(&self, ask: &Ask) -> Result<String, String> {
         let name = format!("{}.ask.json", ask.id);
-        let part = self.folder.join(format!(".{name}.part"));
-        std::fs::write(&part, &ask.bytes)
-            .and_then(|_| std::fs::rename(&part, self.folder.join(&name)))
-            .map_err(|e| e.to_string())?;
+        put(&self.folder, &name, &ask.bytes)?;
         Ok(name)
+    }
+
+    /// Tells the approvers how a question stands: `<id>.status.json`. For their
+    /// pages only; the run never reads it.
+    pub fn tell(&self, ask: &Ask, status: &str, by: Option<String>) -> Result<(), String> {
+        let refused = ask
+            .refused
+            .iter()
+            .map(|r| Obj::new().str("file", &r.file).str("answer", &r.answer).str("why", &r.why).build());
+        let v = Obj::new()
+            .int("v", approval::VERSION)
+            .str("status", status)
+            .set_if("by", by.map(Value::Str))
+            .set("refused", Value::Arr(refused.collect()))
+            .build();
+        put(&self.folder, &format!("{}.status.json", ask.id), json::write(&v).as_bytes())
     }
 
     /// The names of the answers in the folder, any run's: `<id>.<who>.answer.json`.
     pub fn answers(&self) -> Vec<String> {
-        let Ok(entries) = std::fs::read_dir(&self.folder) else {
-            return Vec::new(); // a share that is away for a moment
-        };
-        let mut names: Vec<String> = entries
-            .filter_map(|e| e.ok()?.file_name().into_string().ok())
-            .filter(|n| n.ends_with(".answer.json"))
-            .collect();
-        names.sort();
-        names
+        names(&self.folder, ".answer.json")
     }
 
     /// An answer and its signature; `None` until both are there.
@@ -123,6 +147,38 @@ impl Asks {
         };
         Ok(Some((read(&answer)?, read(&sig)?)))
     }
+}
+
+/// The files of `folder` whose name ends in `end`, in order.
+pub fn names(folder: &Path, end: &str) -> Vec<String> {
+    let Ok(entries) = std::fs::read_dir(folder) else {
+        return Vec::new(); // a share that is away for a moment
+    };
+    let mut names: Vec<String> = entries
+        .filter_map(|e| e.ok()?.file_name().into_string().ok())
+        .filter(|n| n.ends_with(end) && !n.starts_with('.'))
+        .collect();
+    names.sort();
+    names
+}
+
+/// Writes a file whole or not at all.
+pub fn put(folder: &Path, name: &str, bytes: &[u8]) -> Result<(), String> {
+    let part = folder.join(format!(".{name}.{}.part", random_hex(4)));
+    let done = std::fs::write(&part, bytes).and_then(|_| std::fs::rename(&part, folder.join(name)));
+    if done.is_err() {
+        let _ = std::fs::remove_file(&part);
+    }
+    done.map_err(|e| e.to_string())
+}
+
+/// The time `ms` from now, as `utc` writes it.
+pub fn utc_in(ms: u64) -> String {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+    utc((now + ms) / 1000)
 }
 
 /// The digest of a network's files by what they hold: SHA-256 over the digest

@@ -14,13 +14,14 @@ use rust_engine::mounts;
 use rust_engine::run::{self, RunOpts};
 use rust_engine::runner;
 use rust_engine::trace;
-use rust_engine::{approval, check, host, json, net, peers, tally};
+use rust_engine::{approval, approver, check, host, json, net, peers, tally};
 use std::path::{Path, PathBuf};
 
 fn usage() -> ! {
     eprintln!("usage: neuron-engine conform <dir> [--only <text>]");
     eprintln!("       neuron-engine run <file> --inputs <jsonl | -> [--trace <out.json[.gz]>] [--stream <path[.gz]>] [--inspect <instance path>]... [--inspect-stream <path[.gz]>] [--tally <path>] [--tally-every <ms>] [--ping <ms>] [--grants <json>] [--asks <folder>] [--peers <json>] [--confine <json>] [--at-once <n>] [--journal <file>] [--result <path | ->] [--mount <uri>]... [--mount-root <dir>] [--mcpfs <path>]");
     eprintln!("       neuron-engine check <file> [--peers <json>]");
+    eprintln!("       neuron-engine desk --asks <folder> --as <person> --key <ssh key file>");
     eprintln!("       neuron-engine approval verify <ask> <answer> --grants <json>");
     eprintln!("       neuron-engine mcp [--listen <host:port>]");
     eprintln!("       neuron-engine peer --listen <host:port> --token <hex> [--name <name>]");
@@ -62,6 +63,7 @@ fn main() {
         "run" => run(&args[1..]),
         "check" => check::main(&args[1..]),
         "approval" => approval::main(&args[1..]),
+        "desk" => approver::main(&args[1..]),
         "mcp" => mcp::main(&args[1..]),
         "peer" => peers::main(&args[1..]),
         // One line of three words, which tools read as such; `--contract`

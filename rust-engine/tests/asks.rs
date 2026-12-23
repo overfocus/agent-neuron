@@ -168,13 +168,20 @@ impl Run<'_> {
     fn post(&self, tag: &str, body: &str) -> String {
         let err = self.t.read("err");
         let line = err.lines().find(|l| l.starts_with(tag)).expect("the address");
+        request(line, "POST /answer", body)
+    }
+}
+
+/// One request to the desk whose address is in `line`.
+fn request(line: &str, what: &str, body: &str) -> String {
+    {
         let rest = line.split("http://127.0.0.1:").nth(1).expect("the address");
         let (port, rest) = rest.split_once("/?token=").expect("the token");
         let token = rest.trim_end_matches(['"', '}']);
         let mut s = TcpStream::connect(("127.0.0.1", port.parse::<u16>().expect("a port"))).expect("the desk");
         write!(
             s,
-            "POST /answer HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nOrigin: http://127.0.0.1:{port}\r\nX-Desk-Token: {token}\r\nContent-Length: {}\r\n\r\n{body}",
+            "{what} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nOrigin: http://127.0.0.1:{port}\r\nX-Desk-Token: {token}\r\nContent-Length: {}\r\n\r\n{body}",
             body.len()
         )
         .expect("the request");
@@ -411,4 +418,181 @@ fn a_run_that_could_never_take_the_answers_does_not_start() {
     t.refused(&both, "list no key for them");
     t.write("grants.json", r#"{"version": 0, "people": [{"id": "ann", "answers": ["lead"]}]}"#);
     t.refused(&both, "list no key to sign");
+}
+
+// -- The approver's page (step 4) ---------------------------------------------
+
+/// `neuron-engine desk` for one person, on the run's folder.
+struct Page {
+    child: Child,
+    line: String,
+}
+
+impl Page {
+    fn open(t: &Table, who: &str, key: &str) -> Page {
+        let log = format!("{who}-{}.log", COUNTER.fetch_add(1, Ordering::SeqCst));
+        let child = Command::new(env!("CARGO_BIN_EXE_neuron-engine"))
+            .args(["desk", "--asks", "asks", "--as", who, "--key", key])
+            .current_dir(&t.dir)
+            .stdin(Stdio::null())
+            .stderr(std::fs::File::create(t.dir.join(&log)).expect("its log"))
+            .spawn()
+            .expect("the desk runs");
+        let mut page = Page {
+            child,
+            line: String::new(),
+        };
+        let end = Instant::now() + Duration::from_secs(20);
+        while page.line.is_empty() {
+            assert!(Instant::now() < end, "the desk never said its address");
+            let text = t.read(&log);
+            page.line = text
+                .lines()
+                .find(|l| l.starts_with("desk: http") && text.ends_with('\n'))
+                .unwrap_or("")
+                .to_string();
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        page
+    }
+    fn state(&self) -> Value {
+        let r = request(&self.line, "GET /state", "");
+        json::parse(r.split_once("\r\n\r\n").expect("a body").1).expect("the state")
+    }
+    /// The items, once `ready` holds for them.
+    fn items(&self, what: &str, ready: impl Fn(&[Value]) -> bool) -> Vec<Value> {
+        let end = Instant::now() + Duration::from_secs(20);
+        loop {
+            let items = self.state().get("items").and_then(|i| i.as_arr()).expect("items").to_vec();
+            if ready(&items) {
+                return items;
+            }
+            let now: Vec<String> = items.iter().map(json::write).collect();
+            assert!(Instant::now() < end, "never {what}: {now:?}");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+    /// The one item, once its news holds `line`.
+    fn hears(&self, line: &str) -> Value {
+        self.items(line, |i| i.len() == 1 && text(&i[0], "news").contains(line)).remove(0)
+    }
+    fn answer(&self, body: &str) {
+        let r = request(&self.line, "POST /answer", body);
+        assert!(r.starts_with("HTTP/1.1 200"), "{r}");
+    }
+}
+
+impl Drop for Page {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+const YES: &str = r#"{"item":"i-1","kind":"approve","why":"looked at it"}"#;
+
+#[test]
+fn an_answer_given_on_the_approvers_page_releases_the_run() {
+    let t = Table::new();
+    let mut run = t.run();
+    run.ask(1);
+    let page = Page::open(&t, "ann", "ann");
+    let item = page.items("the question", |i| i.len() == 1).remove(0);
+    assert_eq!(
+        (text(&item, "status").as_str(), text(&item, "neuron").as_str()),
+        ("waiting", "lead")
+    );
+    assert_eq!(item.get("yours").and_then(|y| y.as_bool()), Some(true));
+    // What is signed is on the page, whole.
+    assert_eq!(text(&item, "signing"), t.read(&format!("asks/{}", run.ask(1))));
+    page.answer(YES);
+    assert_eq!(run.ends().trim(), "merge it");
+    let taken = &run.said("desk answer: ", 1)[0];
+    assert_eq!((text(taken, "by").as_str(), text(taken, "why").as_str()), ("ann", "looked at it"));
+    let item = page.hears("the run took ann's answer");
+    assert_eq!(text(&item, "status"), "answered");
+}
+
+#[test]
+fn each_kind_of_answer_from_the_page_is_one_the_run_takes() {
+    for (body, out) in [
+        (r#"{"item":"i-1","kind":"edit","text":"merge on Monday"}"#, "merge on Monday"),
+        (r#"{"item":"i-1","kind":"choose","option":"b"}"#, "later"),
+        (r#"{"item":"i-1","kind":"no"}"#, ""),
+    ] {
+        let t = Table::new();
+        t.write(
+            "in.jsonl",
+            "{\"at\":0,\"source\":\"s\",\"payload\":{\"options\":[{\"id\":\"b\",\"text\":\"later\"}]}}\n",
+        );
+        let mut run = t.run();
+        let page = Page::open(&t, "ann", "ann");
+        page.items("the question", |i| i.len() == 1);
+        page.answer(body);
+        assert_eq!(run.ends().trim(), out);
+    }
+}
+
+#[test]
+fn a_refused_answer_comes_back_to_its_approver_to_be_given_again() {
+    let t = Table::new();
+    let mut run = t.run();
+    // ann's page with a key the grants do not list for her.
+    let wrong = Page::open(&t, "ann", "bob");
+    wrong.items("the question", |i| i.len() == 1);
+    wrong.answer(YES);
+    let item = wrong.hears("the run refused your answer: the signature is not 'ann's");
+    assert_eq!(text(&item, "status"), "waiting");
+    drop(wrong);
+    run.waits();
+    // Her own key, over the refused answer: its old refusal is not this one's.
+    let page = Page::open(&t, "ann", "ann");
+    page.items("the question again", |i| i.len() == 1 && text(&i[0], "status") == "waiting");
+    page.answer(YES);
+    assert_eq!(run.ends().trim(), "merge it");
+    page.hears("the run took ann's answer");
+}
+
+#[test]
+fn a_page_shows_only_its_persons_questions_and_says_when_they_close() {
+    let t = Table::new();
+    t.write("n.json", &network(&[r#""lead""#, r#""clerk""#]));
+    let grants = t.read("grants.json");
+    // bob answers the clerk's questions, and not the lead's.
+    let (ann, bob) = grants.split_once(r#"{"id": "bob""#).expect("bob");
+    t.write("grants.json", &format!(r#"{ann}{{"id": "bob"{}"#, bob.replace("lead", "clerk")));
+    t.write(
+        "in.jsonl",
+        "{\"at\":0,\"source\":\"s\",\"replaces\":\"k\",\"payload\":\"old\"}\n{\"at\":4000,\"source\":\"s\",\"replaces\":\"k\",\"payload\":\"new\"}\n",
+    );
+    let mut run = t.run();
+    let page = Page::open(&t, "bob", "bob");
+    let first = page.items("bob's question", |i| !i.is_empty());
+    assert!(first.iter().all(|i| text(i, "neuron") == "clerk"), "only bob's");
+    let items = page.items("the new question", |i| i.len() == 2);
+    assert!(items.iter().all(|i| text(i, "neuron") == "clerk"));
+    page.items("the old one withdrawn", |i| {
+        text(&i[0], "status") == "withdrawn" && text(&i[0], "news").contains("no longer asks") && text(&i[1], "status") == "waiting"
+    });
+    run.waits();
+}
+
+#[test]
+fn a_page_that_could_not_answer_does_not_open() {
+    let t = Table::new();
+    for (args, says) in [
+        (["--asks", "nowhere", "--as", "ann", "--key", "ann"], "is not there"),
+        (["--asks", "asks", "--as", "Ann B", "--key", "ann"], "is not a person's id"),
+        (["--asks", "asks", "--as", "ann", "--key", "none"], "the key none is not there"),
+        (["--asks", "asks", "--as", "ann", "--as", "bob"], "usage"),
+    ] {
+        let o = Command::new(env!("CARGO_BIN_EXE_neuron-engine"))
+            .arg("desk")
+            .args(args)
+            .current_dir(&t.dir)
+            .output()
+            .expect("the engine runs");
+        let err = String::from_utf8_lossy(&o.stderr);
+        assert!(o.status.code() == Some(2) && err.contains(says), "wanted '{says}', got: {err}");
+    }
 }

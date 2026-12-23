@@ -96,27 +96,25 @@ pub fn verify(ask_bytes: &[u8], answer_bytes: &[u8], sig: &[u8], people: &[Perso
     }
     signed(answer_bytes, sig, &person.id, &person.keys)?;
 
-    let digest = format!("sha256:{}", hex(&sha256(ask_bytes)));
-    if text(&answer, "answer", "ask")? != digest {
+    let ask = digest(ask_bytes);
+    if text(&answer, "answer", "ask")? != ask {
         return Err(refused("the answer is about another question: it names a different digest"));
     }
-    let ask = object(ask_bytes, "ask", &["v", "network", "run", "neuron", "nth", "input", "expires"])?;
-    let network = text(&ask, "ask", "network")?;
-    let run = text(&ask, "ask", "run")?;
-    let neuron = text(&ask, "ask", "neuron")?;
-    let nth = ask
-        .get("nth")
-        .and_then(Value::as_i64)
-        .filter(|n| *n >= 1)
-        .ok_or_else(|| refused("the ask has no nth, a whole number from 1"))?;
-    let input = ask.get("input").ok_or_else(|| refused("the ask has no input"))?;
-    let expires = instant(&ask, "ask", "expires")?;
+    let Asked {
+        network,
+        run,
+        neuron,
+        nth,
+        input,
+        expires,
+        ..
+    } = asked(ask_bytes)?;
     let at = instant(&answer, "answer", "at")?;
     // `at` is the approver's own claim, so this catches a mistake, not a lie.
-    if at > expires {
+    if at > expires.as_str() {
         return Err(refused(format!("answered at {at}, after the question expired at {expires}")));
     }
-    if !person.may_answer(neuron, input) {
+    if !person.may_answer(&neuron, &input) {
         return Err(refused(format!("the grants do not let '{by}' answer this question of '{neuron}'")));
     }
 
@@ -130,12 +128,12 @@ pub fn verify(ask_bytes: &[u8], answer_bytes: &[u8], sig: &[u8], people: &[Perso
         return Err(refused("only an edit carries a text"));
     }
     let reply = match kind {
-        Kind::Approve => approve_text_of(input),
+        Kind::Approve => approve_text_of(&input),
         Kind::Edit => words,
         Kind::No => String::new(),
         Kind::Choose => {
             let o = option.as_deref().unwrap_or_default();
-            option_text(input, o).ok_or_else(|| refused(format!("the question has no option '{o}'")))?
+            option_text(&input, o).ok_or_else(|| refused(format!("the question has no option '{o}'")))?
         }
     };
     Ok(Verdict {
@@ -146,12 +144,87 @@ pub fn verify(ask_bytes: &[u8], answer_bytes: &[u8], sig: &[u8], people: &[Perso
         option,
         why,
         at: at.to_string(),
-        neuron: neuron.to_string(),
-        run: run.to_string(),
+        neuron,
+        run,
         nth,
-        network: network.to_string(),
-        ask: digest,
+        network,
+        ask,
     })
+}
+
+/// What an ask file says.
+pub struct Asked {
+    pub network: String,
+    pub run: String,
+    pub neuron: String,
+    pub nth: i64,
+    pub input: Value,
+    /// Who may answer, for their pages to show it; the grants decide.
+    pub to: Option<Vec<String>>,
+    pub expires: String,
+}
+
+pub(crate) fn asked(bytes: &[u8]) -> Result<Asked, No> {
+    let ask = object(bytes, "ask", &["v", "network", "run", "neuron", "nth", "input", "to", "expires"])?;
+    let nth = ask
+        .get("nth")
+        .and_then(Value::as_i64)
+        .filter(|n| *n >= 1)
+        .ok_or_else(|| refused("the ask has no nth, a whole number from 1"))?;
+    let to = match ask.get("to") {
+        None => None,
+        Some(v) => Some(
+            v.as_arr()
+                .and_then(|a| a.iter().map(|p| p.as_str().map(str::to_string)).collect::<Option<Vec<_>>>())
+                .ok_or_else(|| refused("the ask's to is not a list of people"))?,
+        ),
+    };
+    Ok(Asked {
+        network: text(&ask, "ask", "network")?.to_string(),
+        run: text(&ask, "ask", "run")?.to_string(),
+        neuron: text(&ask, "ask", "neuron")?.to_string(),
+        nth,
+        input: ask.get("input").cloned().ok_or_else(|| refused("the ask has no input"))?,
+        to,
+        expires: instant(&ask, "ask", "expires")?.to_string(),
+    })
+}
+
+/// The answer file of `by` to the ask in `ask_bytes`, and its signature by
+/// `key`. ssh-keygen asks for a passphrase, or a touch, in this terminal.
+pub(crate) fn sign(ask_bytes: &[u8], by: &str, said: &Said, at: &str, key: &Path) -> Result<(Vec<u8>, Vec<u8>), String> {
+    let answer = Obj::new()
+        .int("v", VERSION)
+        .str("ask", digest(ask_bytes))
+        .str("by", by)
+        .str("kind", said.kind.name())
+        .set_if("text", (said.kind == Kind::Edit).then(|| Value::Str(said.text.clone())))
+        .set_if("option", said.option.clone().map(Value::Str))
+        .set_if("why", said.why.clone().map(Value::Str))
+        .str("at", at)
+        .build();
+    let answer = json::write(&answer).into_bytes();
+    let dir = Private::new().map_err(|e| format!("a temporary folder: {e}"))?;
+    let file = dir.0.join("answer.json");
+    std::fs::write(&file, &answer).map_err(|e| format!("a temporary file: {e}"))?;
+    let status = Command::new("ssh-keygen")
+        .args(["-q", "-Y", "sign", "-n", PURPOSE, "-f"])
+        .arg(key)
+        .arg(&file)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .status()
+        .map_err(|e| format!("ssh-keygen does not start ({e})"))?;
+    if !status.success() {
+        return Err("ssh-keygen did not sign it; its terminal says why".into());
+    }
+    let sig = std::fs::read(dir.0.join("answer.json.sig")).map_err(|e| format!("no signature came out ({e})"))?;
+    Ok((answer, sig))
+}
+
+/// `sha256:<hex>` of a file's bytes.
+pub(crate) fn digest(bytes: &[u8]) -> String {
+    format!("sha256:{}", hex(&sha256(bytes)))
 }
 
 /// An answer that holds.

@@ -4571,36 +4571,12 @@ impl Engine {
 
     // -- The desk (decision 0008, Appendix D) --------------------------------
 
-    /// The desk item's shape (Appendix D): `title` and `notes` are shown,
-    /// never sent; the `draft`/`proposal` pair is the diff convention; any
-    /// other input is shown as its text, else its JSON. The neuron is named
-    /// by its instance path (a human inside a composed instance is its own
-    /// item: "outer/inner"). A host recording the run needs the ask itself:
-    /// the item's `payload` is the input, whole, and `t` its run millisecond.
+    /// The question of a `human` call, as the desk shows it. The neuron is
+    /// named by its instance path (a human inside a composed instance is its
+    /// own item: "outer/inner").
     fn desk_item_of(&self, work: usize) -> crate::desk::NewItem {
-        let node = self.works[work].node;
-        let input = self.input_value_of(work);
-        let text_of = |v: Option<&Value>| v.and_then(|v| v.as_str()).map(str::to_string);
-        let title = text_of(input.get("title"));
-        let notes = match input.get("notes") {
-            Some(Value::Arr(items)) => items.iter().filter_map(|v| v.as_str().map(str::to_string)).collect::<Vec<String>>(),
-            _ => Vec::new(),
-        };
-        let (draft, proposal, text) = match (text_of(input.get("draft")), text_of(input.get("proposal"))) {
-            (Some(d), Some(p)) => (Some(d), Some(p), None),
-            (draft, proposal) => (draft, proposal, Some(display_text(&input))),
-        };
-        crate::desk::NewItem {
-            neuron: self.nodes[node].prog.clone(),
-            title,
-            notes,
-            draft,
-            proposal,
-            text,
-            payload: input.clone(),
-            t: self.now,
-            timeout: self.nodes[node].timeout,
-        }
+        let node = &self.nodes[self.works[work].node];
+        crate::desk::NewItem::of(node.prog.clone(), self.input_value_of(work).clone(), self.now, node.timeout)
     }
 
     /// The desk's accepted answers, taken and settled; each at its own now.
@@ -5146,15 +5122,6 @@ fn payload_of(v: Value) -> PVal {
     match v {
         Value::Str(s) => PVal::Text(s),
         other => PVal::Json(other),
-    }
-}
-
-/// The desk item's display text (Appendix D): a string input is shown as its
-/// text; anything else as its JSON.
-fn display_text(input: &Value) -> String {
-    match input {
-        Value::Str(s) => s.clone(),
-        other => json::write(other),
     }
 }
 

@@ -1,7 +1,7 @@
 # Decision record 0040: approvals across machines and networks (2026-12-23)
 
-**Status: decided (Kevin, 2026-12-23), each question below as proposed. Steps 1 and 2 are built; 3 to 5 are not.** Kevin
-set the direction the same day: approvals should work across a network, or a set of networks, on different machines.
+**Status: decided (Kevin, 2026-12-23), each question below as proposed. Steps 1, 2 and 4 are built; 3 and 5 are not.**
+Kevin set the direction the same day: approvals should work across a network, or a set of networks, on different machines.
 
 ## The need
 
@@ -159,10 +159,23 @@ building it settled:
   granted a signed neuron and listed with no key, no such folder, or no `ssh-keygen`.
 - **A refused answer leaves the question waiting** and is said once, as `desk refused:` on stderr. A folder that is
   synced may hold half an answer for a while, so its files are looked at again when they change.
-- **A question that is replaced or times out keeps its file.** The run refuses a late answer, but nothing in the folder
-  tells the approver yet. That belongs to the approver's page, step 4.
+- **A question that is replaced or times out keeps its file.** Step 4 added the status file that says so.
 - **Tried on one computer.** The tests answer from the files alone, as another machine would; no two machines have done
   it yet.
+
+## Step 4, as built (before step 3, on Kevin's yes)
+
+`neuron-engine desk --asks <folder> --as <person> --key <ssh key file>`: `rust-engine/src/approver.rs`, over the desk's
+own page. What building it settled:
+
+- **Two additions to the files.** A question names the people it is `to`, so a page shows each person their own. The
+  run writes `<id>.status.json` when it refuses an answer or closes a question, so the page can say so and offer a
+  refused question again. Neither is trusted: the grants decide, and a false status can delay an approval, not make one.
+- **The page shows all that is signed.** The usual form leaves fields out (a `commit` beside a `proposal`), which is
+  fine for an answer and not for a signature.
+- **The key stays with `ssh-keygen`.** The engine never reads it. A passphrase or a touch is asked for in the terminal
+  the desk was started from; both are untested, the tests use keys without one.
+- **`timeout` must be set.** A `human` neuron waits 30 seconds unless its file says otherwise, and a day at most.
 
 ## Kevin's decisions (2026-12-23)
 
