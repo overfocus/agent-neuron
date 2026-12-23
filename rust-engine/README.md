@@ -325,6 +325,16 @@ end-to-end one.
 - Set the neuron's `timeout`: the default is 30 seconds, too short for a person elsewhere (at most a day).
 - Covered by `tests/asks.rs`.
 
+### A restart: `--run-file <file>` (decision 0040, step 3)
+
+- With `--asks`, the file keeps the run's name and a line for each question asked, used and closed, each synced before
+  what it notes happens. Started again with it, the run begins from its inputs, finds its open questions with the time
+  they had left, and takes the answers that came meanwhile. A used answer is never used again: the question is asked
+  anew and says why.
+- The file is made owner-only, locked while a run has it, and refused inside the `--asks` folder. Without it a restart
+  asks everything anew, as before.
+- Covered by `tests/asks.rs`, with engines killed while they wait and after they used an answer.
+
 ### The approver's page: `neuron-engine desk` (decision 0040, step 4)
 
 - `desk --asks <folder> --as <person> --key <ssh key file>` opens the desk's page on the approver's own machine (its
@@ -972,7 +982,8 @@ runs; `conform py/probes` 10/0/0. Sizes: 14,599 lines of `src` in 15 files,
 
 - `describe_network` does not carry `ground`: the demos' run manifest loses it.
 - The `http` failure row has no fixture (decision 0004).
-- Durable state is the ground only (`--journal`): an open hold and the grants die with the run.
+- Durable state is the ground (`--journal`) and the questions that take signed answers (`--run-file`): any other open hold
+  dies with the run.
 - No presence event and no quiescence trigger: "the run settled" has no shape.
 - Peers carry `run` and `network` nodes only; there is no `cancel` message (the
   socket's shutdown plus the worker's deadline is the backstop); budgets stay
