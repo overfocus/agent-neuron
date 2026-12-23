@@ -554,6 +554,7 @@ their own recorded runs as social videos in that repo's `video/`.
 npm run demo:network                    # the alert storm from its network file (about 7 s)
 npm run demo:network -- spec/examples/alerts-budget.network.json   # the same with a budget; also alerts-python and alerts-python-serve (need python3)
 npm run demo:human                      # a person in the loop: open the address it prints on stderr and answer the three items
+npm run demo:approval                  # a signed approval from another computer, both sides on this one; `-- --auto` answers by itself
 npm run demo:team                       # the team decision on three pages; `-- --headless` and `-- --headless --tie` need no browser
 npm run demo:p2p                        # four peer engines and a driver on this machine
 ```
