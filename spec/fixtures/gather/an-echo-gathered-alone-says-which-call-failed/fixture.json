@@ -1,0 +1,161 @@
+{
+  "fixture": 0,
+  "description": "gather: a call that fails sends nothing back, so an echo linked beside it is gathered alone, and its payload says which call failed (5.5).",
+  "inputs": [
+    {
+      "at": 0,
+      "source": "s",
+      "payload": {
+        "round": 1
+      }
+    },
+    {
+      "at": 200,
+      "source": "s",
+      "payload": {
+        "round": 2
+      }
+    }
+  ],
+  "script": {
+    "w": {
+      "calls": [
+        {
+          "when": {
+            "round": 1
+          },
+          "after": 5,
+          "reply": {
+            "answer": {
+              "trial": 1
+            }
+          }
+        },
+        {
+          "when": {
+            "payload": {
+              "trial": 1
+            },
+            "inputs": [
+              {
+                "trial": 1
+              }
+            ],
+            "from": [
+              "echo"
+            ]
+          },
+          "after": 5,
+          "reply": {
+            "quiet": true
+          }
+        },
+        {
+          "when": {
+            "round": 2
+          },
+          "after": 5,
+          "reply": {
+            "answer": {
+              "trial": 2
+            }
+          }
+        },
+        {
+          "when": {
+            "payload": {
+              "trial": 2,
+              "gain": 5
+            },
+            "inputs": [
+              {
+                "trial": 2
+              },
+              {
+                "trial": 2,
+                "gain": 5
+              }
+            ],
+            "from": [
+              "echo",
+              "work"
+            ]
+          },
+          "after": 5,
+          "reply": {
+            "quiet": true
+          }
+        }
+      ]
+    },
+    "work": {
+      "calls": [
+        {
+          "when": {
+            "trial": 1
+          },
+          "reply": {
+            "hang": true
+          }
+        },
+        {
+          "when": {
+            "trial": 2
+          },
+          "after": 20,
+          "reply": {
+            "answer": {
+              "trial": 2,
+              "gain": 5
+            }
+          }
+        }
+      ]
+    },
+    "echo": {
+      "calls": [
+        {
+          "when": {
+            "trial": 1
+          },
+          "after": 1,
+          "reply": {
+            "answer": {
+              "trial": 1
+            }
+          }
+        },
+        {
+          "when": {
+            "trial": 2
+          },
+          "after": 1,
+          "reply": {
+            "answer": {
+              "trial": 2
+            }
+          }
+        }
+      ]
+    }
+  },
+  "expect": [
+    {"type":"signal","t":0,"id":"#1","from":"s","to":["w"],"trace":"#1","hops":0,"payload":{"type":"json","data":{"round":1}}},
+    {"type":"answer","t":5,"id":"#2","from":"w","to":["s"],"trace":"#1","replyTo":"#1","hops":1,"payload":{"type":"json","data":{"trial":1}}},
+    {"type":"signal","t":5,"id":"#3","from":"w","to":["work","echo"],"trace":"#1","cause":"#2","hops":2,"payload":{"type":"json","data":{"trial":1}}},
+    {"type":"answer","t":6,"id":"#4","from":"echo","to":["w"],"trace":"#1","replyTo":"#3","hops":3,"payload":{"type":"json","data":{"trial":1}}},
+    {"type":"signal","t":6,"id":"#5","from":"echo","to":["w"],"trace":"#1","cause":"#4","hops":4,"payload":{"type":"json","data":{"trial":1}}},
+    {"type":"error","t":105,"id":"#3","from":"w","to":["work","echo"],"trace":"#1","cause":"#2","hops":2,"neuron":"work","message":"timed out after 100 ms","code":"timeout","payload":{"type":"json","data":{"trial":1}}},
+    {"type":"quiet","t":110,"id":"#6","from":"w","to":["echo"],"trace":"#1","replyTo":"#5","hops":5},
+    {"type":"finished","t":110,"trace":"#1","status":"done"},
+    {"type":"signal","t":200,"id":"#7","from":"s","to":["w"],"trace":"#7","hops":0,"payload":{"type":"json","data":{"round":2}}},
+    {"type":"answer","t":205,"id":"#8","from":"w","to":["s"],"trace":"#7","replyTo":"#7","hops":1,"payload":{"type":"json","data":{"trial":2}}},
+    {"type":"signal","t":205,"id":"#9","from":"w","to":["work","echo"],"trace":"#7","cause":"#8","hops":2,"payload":{"type":"json","data":{"trial":2}}},
+    {"type":"answer","t":206,"id":"#10","from":"echo","to":["w"],"trace":"#7","replyTo":"#9","hops":3,"payload":{"type":"json","data":{"trial":2}}},
+    {"type":"signal","t":206,"id":"#11","from":"echo","to":["w"],"trace":"#7","cause":"#10","hops":4,"payload":{"type":"json","data":{"trial":2}}},
+    {"type":"answer","t":225,"id":"#12","from":"work","to":["w"],"trace":"#7","replyTo":"#9","hops":3,"payload":{"type":"json","data":{"trial":2,"gain":5}}},
+    {"type":"signal","t":225,"id":"#13","from":"work","to":["w"],"trace":"#7","cause":"#12","hops":4,"payload":{"type":"json","data":{"trial":2,"gain":5}}},
+    {"type":"quiet","t":230,"id":"#14","from":"w","to":["work"],"trace":"#7","replyTo":"#13","hops":5},
+    {"type":"finished","t":230,"trace":"#7","status":"done"}
+  ]
+}

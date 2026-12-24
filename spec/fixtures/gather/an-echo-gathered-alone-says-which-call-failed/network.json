@@ -1,0 +1,55 @@
+{
+  "version": 0,
+  "name": "an-echo-gathered-alone-says-which-call-failed",
+  "description": "gather: a call that fails sends nothing back, so an echo linked beside it is gathered alone, and its payload says which call failed (5.5).",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "w",
+      "serve": [
+        "neuron-w"
+      ],
+      "maxHops": 6,
+      "gather": true,
+      "within": 1000
+    },
+    {
+      "id": "work",
+      "run": [
+        "neuron-work"
+      ],
+      "timeout": 100
+    },
+    {
+      "id": "echo",
+      "run": [
+        "cat"
+      ]
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "w"
+    },
+    {
+      "from": "w",
+      "to": "work"
+    },
+    {
+      "from": "w",
+      "to": "echo"
+    },
+    {
+      "from": "work",
+      "to": "w"
+    },
+    {
+      "from": "echo",
+      "to": "w"
+    }
+  ]
+}
