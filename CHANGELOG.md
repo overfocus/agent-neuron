@@ -3,6 +3,11 @@
 One section per release (a tag `v0.N.P` on `main`, [decision 0029](docs/decisions/0029-release-identity.md)).
 What each release speaks is in [docs/VERSIONS.md](docs/VERSIONS.md).
 
+## v0.20.4 (unreleased)
+
+- **The approver's page says when a question has expired by its own computer's clock**, and opens it again when the
+  clock is put right. It used to leave the question out, so with a clock two hours fast the page was empty.
+
 ## v0.20.3 (2026-12-23)
 
 Format minor 0.15, unchanged; trace 1; level 1 protocol 1; peer wire 2. 486 fixtures, unchanged.

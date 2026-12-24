@@ -99,7 +99,7 @@ struct Folder {
     signer: Signer,
     /// The open questions: the ask's id, its item on the page and its expiry.
     shown: HashMap<String, (String, String)>,
-    /// The questions not to look at again: closed, for others, or not one.
+    /// The questions not to look at again: closed by the run, for others, or not one.
     passed: HashSet<String>,
 }
 
@@ -136,7 +136,7 @@ impl Folder {
             }
         };
         let mine = asked.to.as_ref().is_none_or(|to| to.contains(&self.signer.me));
-        if !mine || asks::utc_now() > asked.expires || self.status(id).is_some_and(|s| s.closed.is_some()) {
+        if !mine || self.status(id).is_some_and(|s| s.closed.is_some()) {
             return false;
         }
         let mut ask = Ask::new(id.to_string(), String::new(), 0, bytes, 0);
@@ -187,9 +187,21 @@ impl Folder {
                 }
             }
         }
-        if asks::utc_now() > *expires {
-            desk.news(item, Status::TimedOut, "it expired".into());
-            return true;
+        // By this computer's clock, which can be wrong: the question stays on the
+        // page and says so, and is open again once the clock is put right.
+        let now = asks::utc_now();
+        let over = desk.status(item) == Some(Status::TimedOut);
+        if now > *expires {
+            let line = format!(
+                "it expired at {expires}. This computer's clock says {now}: if that is wrong, set it right and the question opens again"
+            );
+            desk.news(item, Status::TimedOut, line);
+        } else if over {
+            desk.news(
+                item,
+                Status::Waiting,
+                "this computer's clock was changed, and the question is open".into(),
+            );
         }
         false
     }

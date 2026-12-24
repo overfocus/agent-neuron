@@ -343,6 +343,8 @@ end-to-end one.
   `ssh-keygen -Y sign` and puts it in the folder.
 - The run says in `<id>.status.json` when it refused an answer or closed a question; the page shows it, and a refused
   question can be answered again.
+- A question whose time is over by this computer's clock stays on the page and says what the clock shows. It cannot be
+  answered, and opens again if the clock is put right.
 - Covered by `tests/asks.rs`, a run and a page on one folder.
 
 ### Gates measured when M2 closed

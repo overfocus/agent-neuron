@@ -715,6 +715,30 @@ fn a_page_shows_only_its_persons_questions_and_says_when_they_close() {
 }
 
 #[test]
+fn a_question_expired_by_this_clock_is_shown_and_says_so() {
+    let t = Table::new();
+    let mut run = t.run_again();
+    let ask = run.ask(1);
+    run.dies(); // so that nothing closes it
+    let file = format!("asks/{ask}");
+    let open = json::parse(&t.read(&file)).expect("the ask");
+    let expires = text(&open, "expires").to_string();
+    t.write(&file, &t.read(&file).replace(&expires, "2026-01-02T03:04:05Z"));
+    let page = Page::open(&t, "ann", "ann");
+    let item = page.hears("This computer's clock says 20");
+    assert_eq!(text(&item, "status"), "timed-out");
+    assert!(text(&item, "news").contains("expired at 2026-01-02T03:04:05Z"));
+    let r = request(&page.line, "POST /answer", YES);
+    assert!(!r.starts_with("HTTP/1.1 200"), "{r}");
+    // Once the run itself has closed it, that is what the page says.
+    t.write(
+        &format!("asks/{}", ask.replace(".ask.", ".status.")),
+        r#"{"v":1,"status":"withdrawn","refused":[]}"#,
+    );
+    page.hears("the run no longer asks this");
+}
+
+#[test]
 fn a_page_that_could_not_answer_does_not_open() {
     let t = Table::new();
     for (args, says) in [
