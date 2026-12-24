@@ -178,7 +178,9 @@ by them.
   trace's `library` and MCP's `serverInfo.version`, so a test reads
   `env!("CARGO_PKG_VERSION")`, never a literal. An edit to SPEC, CONFORMANCE,
   TRACE or either schema changes the contract digest `--version --contract`
-  prints; `docs/VERSIONS.md` records the digest at each tag.
+  prints; `docs/VERSIONS.md` records the digest at each tag. The site shows the
+  spec's and the engine's versions from these files: after a release, run
+  `npm run versions` in `agent-neuron-site`.
 - Run one fixture with `neuron-engine conform spec/fixtures --only <text>`.
   Format and command-line contract: [docs/CONFORMANCE.md](docs/CONFORMANCE.md).
 - `docs/SPEC.md`, `docs/CONFORMANCE.md`, `docs/TRACE.md` and
