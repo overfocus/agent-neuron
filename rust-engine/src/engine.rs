@@ -5445,12 +5445,12 @@ impl Engine {
     /// cancelled `re` is discarded, but the slot frees, which commits the cut
     /// call and starts the next one in the queue.
     fn fire_cancel_reply(&mut self, work: usize) {
+        if self.works[work].done {
+            return; // its record may be let go, and names no neuron
+        }
         let node = self.srv(self.works[work].node);
         let Some(slot_ix) = self.slot_index_of(work) else { return };
         if !self.slot_index_cancelled(node, slot_ix) {
-            return;
-        }
-        if self.works[work].done {
             return;
         }
         let Some(entry) = self.works[work].entry.clone() else { return };
@@ -6104,9 +6104,13 @@ impl Engine {
     /// The peer is still away, and this call has waited for it long enough.
     /// Nothing of it ever started.
     fn fire_away_limit(&mut self, work: usize, outage: usize) {
+        // Answered since, its record may be let go, and names no neuron.
+        if self.works[work].done {
+            return;
+        }
         let node = self.srv(self.works[work].node);
         let Some(s) = self.serves.get_mut(&node) else { return };
-        if s.away == 0 || s.outage != outage || self.works[work].done || self.works[work].st != WSt::Queued {
+        if s.away == 0 || s.outage != outage || self.works[work].st != WSt::Queued {
             return;
         }
         s.queue.retain(|&w| w != work);

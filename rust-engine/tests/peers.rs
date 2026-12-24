@@ -2330,6 +2330,27 @@ impl Drop for BadLink {
     }
 }
 
+/// An input that waited for a peer that was away, and was answered once it was
+/// back, leaves the end of its wait behind. By then a live run has let the
+/// call's record go: the engine used to look it up all the same, and died.
+#[test]
+fn the_end_of_a_wait_that_is_over_does_nothing() {
+    let temp = Temp::new("wait-over");
+    let port = free_port();
+    let peer = start_worker(port, TOKEN, "b", &[], &["--serve"]);
+    let mut live = Outage::start(&temp, port, 4000);
+    assert!(live.answers_again());
+    drop(peer);
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    live.say();
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    let _peer = start_worker(port, TOKEN, "b", &[], &["--serve"]);
+    assert!(live.answer(10_000).is_some(), "{:?}", live.events());
+    std::thread::sleep(std::time::Duration::from_millis(4500));
+    assert_eq!(live.child.try_wait().expect("its state"), None, "the run died: {:?}", live.events());
+    assert!(live.answers_again(), "{:?}", live.events());
+}
+
 /// An attempt the engine gave up while it was still connecting gets through
 /// when the link is back: it must not start a program nobody would end.
 #[test]
