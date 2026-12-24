@@ -1,6 +1,7 @@
 # Decision record 0040: approvals across machines and networks (2026-12-23)
 
-**Status: decided (Kevin, 2026-12-23), each question below as proposed. Steps 1 to 4 are built; 5 is not.**
+**Status: decided (Kevin, 2026-12-23), each question below as proposed. All five steps are built. Nobody has used it between two
+real computers yet.**
 Kevin set the direction the same day: approvals should work across a network, or a set of networks, on different machines.
 
 ## The need
@@ -190,6 +191,23 @@ own page. What building it settled:
   asked anew, also when an answer was there: when it arrived cannot be known.
 - **Everything else starts over.** The steps before the question run again, and so does an effect among them. Only the
   question and its answer are carried.
+
+## Step 5, as built
+
+In `agent-neuron-aidlc`, not published yet: `review` and `watch` take `--grants` and `--asks`, and each report on a
+finished Unit becomes a question for a teammate. What building it settled:
+
+- **A second network, not a step in the first.** The finished report is the input of a small network whose one job is
+  to ask. Without the flags there is no question and no page, and after a restart the same report asks the same question
+  without the reviews being paid for again.
+- **The question holds the whole finding**, since the person who answers may not have the project: the commit, the
+  check and what each reviewer said, all under the signature.
+- **A withdrawal has to go down the chain.** A signal makes stale only what its own sender sent before, so the neuron
+  that asked also sends the word that nobody waits any more.
+- **Who answered is read from the engine's output.** The neuron after a person gets the reply alone, without who gave
+  it or why, and the shared folder is not trusted. The signed files are copied out of it and verified again before the
+  decision says there is proof.
+- **Set-up is checked before anything is paid for**, by a run with no inputs and the same flags.
 
 ## Kevin's decisions (2026-12-23)
 
