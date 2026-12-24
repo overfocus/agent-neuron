@@ -1,7 +1,9 @@
 # Decision record 0040: approvals across machines and networks (2026-12-23)
 
-**Status: decided (Kevin, 2026-12-23), each question below as proposed. All five steps are built. Nobody has used it between two
-real computers yet.**
+**Status: decided (Kevin, 2026-12-23), each question below as proposed. All five steps are built.** Tried on 2026-12-23 between two Linux
+containers with nothing in common but SSH: a key with a passphrase, a connection cut while the question waited, the
+network's machine killed and started again, somebody else's key, a wrong clock, and step 5's sign-off. Two physical
+computers, a synced folder and a hardware key are still untried.
 Kevin set the direction the same day: approvals should work across a network, or a set of networks, on different machines.
 
 ## The need
@@ -160,8 +162,8 @@ building it settled:
 - **A refused answer leaves the question waiting** and is said once, as `desk refused:` on stderr. A folder that is
   synced may hold half an answer for a while, so its files are looked at again when they change.
 - **A question that is replaced or times out keeps its file.** Step 4 added the status file that says so.
-- **Tried on one computer.** The tests answer from the files alone, as another machine would; no two machines have done
-  it yet.
+- **The tests run on one computer** and answer from the files alone, as another machine would. The status above says what
+  was tried between two.
 
 ## Step 4, as built (before step 3, on Kevin's yes)
 

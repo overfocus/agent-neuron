@@ -79,6 +79,6 @@ The run prints `published: …` and ends, and the page says the run took the ans
 - **Later, or elsewhere.** `neuron-engine approval verify <ask> <answer> --grants grants.json`
   checks the pair with no run.
 
-The clocks of both computers should be right: an answer dated after the question
-expired is refused. The files are not encrypted, so the folder is what keeps them
+The clocks of both computers should be right: a question whose time is over by the
+approver's clock cannot be answered, and their page says so. The files are not encrypted, so the folder is what keeps them
 private.
