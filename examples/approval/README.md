@@ -26,7 +26,7 @@ Both need `git`, a Rust toolchain and `ssh-keygen`; the network's also needs Nod
 Install the same engine on both:
 
 ```sh
-cargo install --git https://github.com/overfocus/agent-neuron --locked agent-neuron-engine-rs
+cargo install --git https://github.com/overfocus/agent-neuron --branch main --locked agent-neuron-engine-rs
 ```
 
 **1. The approver** makes a key for this and sends `ann.pub`, never `ann`, to the

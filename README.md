@@ -14,7 +14,7 @@ and the standard library only, runs it.
 the browser, the architecture and the spec.
 
 ```sh
-git clone https://github.com/overfocus/agent-neuron && cd agent-neuron
+git clone --branch main https://github.com/overfocus/agent-neuron && cd agent-neuron
 npm run demo:network   # 40 alerts, 10 slow calls instead of 40, the stale work cut; about 7 seconds
 ```
 
@@ -53,7 +53,7 @@ Pull requests are welcome, and so are issues. The project is small enough that o
 - **Write another engine.** The fixtures are the contract: an engine in another language that passes them all
   is exactly what they are for.
 
-Fork, branch, run `npm run check` (the same gate CI runs), open the PR. For anything that changes the SPEC, open
+Fork, branch from `dev`, run `npm run check` (the same gate CI runs), open the PR against `dev`. For anything that changes the SPEC, open
 an issue first so we can talk it through. [CONTRIBUTING.md](CONTRIBUTING.md) has the commands, the layout and
 the rules that keep the spec and the code in step.
 
@@ -126,7 +126,7 @@ version 0.1 leaves out. Where another document disagrees with them, they are rig
 You need a Rust toolchain (`cargo`; the engine uses the standard library only, so the build fetches nothing) and Node 22 or later (the demo's neurons are small Node and shell programs; there is nothing to `npm install`). It makes no network requests. Run it on macOS or Linux.
 
 ```sh
-git clone https://github.com/overfocus/agent-neuron && cd agent-neuron
+git clone --branch main https://github.com/overfocus/agent-neuron && cd agent-neuron
 npm run demo:network
 ```
 

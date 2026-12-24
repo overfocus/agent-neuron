@@ -32,6 +32,24 @@ Pull requests are welcome, from a one-line doc fix to a new engine. What makes o
 
 Not sure where to start? The README's [Come build it](README.md#come-build-it) lists ways in.
 
+## Branches and releases
+
+- **`dev` is the integration branch** and the default one. Branch from it, and open your pull request against it.
+- **`main` is the released line.** It changes only by a pull request from `dev`, so a clone of `main` is what the
+  last release was, or what the next is about to be.
+- Both take changes only through a pull request with CI green (`check` on macOS and on Linux, and `mutants`), and
+  neither can be force-pushed or deleted. This binds the maintainer too.
+- The engine's tests use real processes and timing, so a job can fail on a busy runner for a reason that is not
+  yours. Read the failing test first; if it has nothing to do with the change, re-run the failed job.
+
+A release, for the maintainer:
+
+1. A `chore: release v0.N.P` pull request to `dev` raises the versions and adds the `CHANGELOG.md` section and the
+   `docs/VERSIONS.md` row ([decision 0029](docs/decisions/0029-release-identity.md)).
+2. A pull request from `dev` to `main`, merged with a **merge commit** (the only method `main` allows: a squash
+   would make the two branches diverge).
+3. The tag `v0.N.P` on that merge commit of `main`.
+
 ## Set-up
 
 - A Rust toolchain (`cargo` on your PATH, for example from rustup). The engine
@@ -47,7 +65,7 @@ npm run check   # fmt, clippy, the engine's tests, a release build, the fixtures
 ```
 
 `npm run check` is the gate: run it before you open a pull request. CI runs the same gate on macOS and Linux
-for every pull request and every push to `main` (`.github/workflows/check.yml`), and the mutation check on Linux.
+for every pull request and every push to `dev` or `main` (`.github/workflows/check.yml`), and the mutation check on Linux.
 After changing a line `rust-engine/mutants/mutants.json` names, or adding a rule, run `npm run mutants` too.
 
 ## Commands

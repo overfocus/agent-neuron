@@ -1,3 +1,5 @@
+<!-- Open this against `dev`. Only a release goes to `main`. -->
+
 ## What and why
 
 <!-- One change. What it does, and why. For a bug: what you observed, what you expected, how to reproduce it. -->
