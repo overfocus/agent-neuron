@@ -5,6 +5,9 @@ What each release speaks is in [docs/VERSIONS.md](docs/VERSIONS.md).
 
 ## v0.20.4 (unreleased)
 
+- **A live run no longer dies after a peer comes back.** An input that waited for a `serve` on a peer that was away,
+  and was answered once it was back, left a timer behind; when it went off, the engine looked up a record that a live
+  run (`--inputs -`) had let go, and panicked. In releases since v0.18.0.
 - **The approver's page says when a question has expired by its own computer's clock**, and opens it again when the
   clock is put right. It used to leave the question out, so with a clock two hours fast the page was empty.
 
