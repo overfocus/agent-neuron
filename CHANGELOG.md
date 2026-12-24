@@ -3,7 +3,9 @@
 One section per release (a tag `v0.N.P` on `main`, [decision 0029](docs/decisions/0029-release-identity.md)).
 What each release speaks is in [docs/VERSIONS.md](docs/VERSIONS.md).
 
-## v0.20.4 (unreleased)
+## v0.20.4 (2026-12-24)
+
+Format minor 0.15, unchanged; trace 1; level 1 protocol 1; peer wire 2. 486 fixtures, unchanged.
 
 - **A live run no longer dies after a peer comes back.** An input that waited for a `serve` on a peer that was away,
   and was answered once it was back, left a timer behind; when it went off, the engine looked up a record that a live
