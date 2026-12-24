@@ -37,6 +37,7 @@ Not sure where to start? The README's [Come build it](README.md#come-build-it) l
 - **`dev` is the integration branch** and the default one. Branch from it, and open your pull request against it.
 - **`main` is the released line.** It changes only by a pull request from `dev`, so a clone of `main` is what the
   last release was, or what the next is about to be.
+  The `main-from-dev` check fails a pull request to `main` from anywhere else.
 - Both take changes only through a pull request with CI green (`check` on macOS and on Linux, and `mutants`), and
   neither can be force-pushed or deleted. This binds the maintainer too.
 - The engine's tests use real processes and timing, so a job can fail on a busy runner for a reason that is not
