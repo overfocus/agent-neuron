@@ -1210,6 +1210,18 @@ emission when *r* is a forward of an answer to one of the emission's forwards
 - A gather holds no slot and reserves nothing (10); its held returns are
   waiting work and keep their trace unfinished.
 
+**Hearing of a failure** (informative; [decision 0041](decisions/0041-how-the-calls-ended.md)). A call that
+fails forwards nothing (6.1), so *N* is not told of it. To hear of it, link an **echo** beside the work, a
+neuron that answers with its input (`"run": ["cat"]`), each with a link back to *N*:
+
+    N (gather) -> work -> N
+               -> echo -> N
+
+The gather closes when both calls have ended. A gathered call whose `from` has the echo and not the work says
+that the work sent nothing back, and the echo's payload says for which input. It does not say why: a failure and
+a quiet look alike, and so does work that is still running if the gather closed at `within`, so give `within`
+more time than the work can take, its waits included.
+
 ## 6. Failures and event order (normative)
 
 ### 6.1 Failures

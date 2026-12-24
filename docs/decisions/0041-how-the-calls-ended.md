@@ -1,8 +1,9 @@
 # Decision record 0041: telling a neuron how the calls it caused ended (2026-12-24)
 
-**Status: proposed. Recommendation: do not build it now.** Nothing in the SPEC, the schema, a fixture or the
-engine changes in this record. The experiment is the `mosan` demo in
-[agent-neuron-demos](https://github.com/overfocus/agent-neuron-demos), on its branch `feat/mosan` (not merged).
+**Status: decided (Kevin, 2026-12-24): A, do not build it.** The engine and the schema do not change. The pattern
+that does the job today is written down as an informative note in SPEC 5.5, pinned by the fixture
+`gather/an-echo-gathered-alone-says-which-call-failed`. The experiment is the `mosan` demo in
+[agent-neuron-demos](https://github.com/overfocus/agent-neuron-demos) (`npm run demo mosan`).
 
 ## Where the question comes from
 
@@ -105,14 +106,11 @@ format minor, and needs an answer to which input a call answers when nothing cam
 
 **C. An observer that injects failures.** Refused: section 9's test.
 
-## Recommendation
+## Decision
 
-**A.** The measured gain from B is nil here, and the pattern gives a neuron the part that mattered. Reopen B when
+**A**, as recommended. The measured gain from B is nil here, and the pattern gives a neuron the part that mattered. Reopen B when
 a real network has to act differently on the *kind* of failure (try again after a time limit, stop on a refused
 budget) and cannot learn it any other way.
 
-## Questions for Kevin
-
-1. A, as recommended?
-2. If A: should the pattern go into the SPEC as an informative note under 5.5, or into the docs only? Proposed: a
-   note under 5.5, with a fixture that pins an echo gathered alone after a failure.
+The pattern goes into the SPEC as a note under 5.5, not into the docs only, so that a fixture holds every engine to
+what it rests on: a gather closes when a failed call has ended.
