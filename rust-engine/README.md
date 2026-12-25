@@ -995,7 +995,7 @@ runs; `conform py/probes` 10/0/0. Sizes: 14,599 lines of `src` in 15 files,
   composed exit at its timeout instant), #21, #20, #19, #23, #22, #26, #25, #27,
   #28, #29.
 - POSIX only; no TLS. CI (`.github/workflows/check.yml`) runs the whole gate on macOS and
-  Linux for every pull request and every push to `main`, with Rust pinned there.
+  Linux for every pull request and every push to `dev` or `main`, with Rust pinned there.
 
 **Roadmap.**
 
