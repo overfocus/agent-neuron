@@ -4994,7 +4994,9 @@ fn a_call_a_peer_would_cut_short_is_not_sent() {
                 }
                 let ok = format!("{{\"type\":\"hello\",\"v\":{v},\"peer\":\"b\",\"mode\":\"program\",\"ok\":true}}\n");
                 let _ = writer.write_all(ok.as_bytes());
-                for line in lines.map_while(Result::ok) {
+                // A line that does come closes the connection, which ends the
+                // call: nothing here would answer it for two hours.
+                if let Some(Ok(line)) = lines.next() {
                     let _ = tx.send(line);
                 }
             }
