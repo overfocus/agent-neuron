@@ -3,6 +3,21 @@
 One section per release (a tag `v0.N.P` on `main`, [decision 0029](docs/decisions/0029-release-identity.md)).
 What each release speaks is in [docs/VERSIONS.md](docs/VERSIONS.md).
 
+## v0.21.0 (2026-12-25)
+
+Format minor 0.16 (`silence`); trace 1; level 1 protocol 1; peer wire 2. 505 fixtures (18 new, in `silence/`).
+
+Work that takes longer than an hour ([decision 0042](docs/decisions/0042-work-that-takes-longer-than-an-hour.md)).
+Defaults do not change, and a network without `silence` runs as before.
+
+- **`silence`, on a `serve` neuron**: the longest its process may leave the engine without an answer. The neuron is
+  pinged while it works too, and any message it writes is a sign of life, so a hung program is found in seconds
+  whatever its `timeout`.
+- **Longer calls**: up to a week on `serve` with `silence` and on `network`, a day on `run` and `http`. `serve`
+  without `silence` stays at an hour, and `human` at a day. `within` may be a week.
+- **Peers**: a worker says the longest call it runs. A call of more than an hour is not sent to a worker of an earlier
+  release, which would cut it short: it fails at once, never started. Update the workers first.
+
 ## v0.20.4 (2026-12-24)
 
 Format minor 0.15, unchanged; trace 1; level 1 protocol 1; peer wire 2. 486 fixtures, unchanged.
