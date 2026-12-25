@@ -1,0 +1,35 @@
+{
+  "version": "0.16",
+  "name": "a-message-puts-the-hang-off",
+  "description": "While a ping is unanswered every message starts the wait again: pinged at 1000, the neuron answers one call at 1200 and is hung at 1500, not at 1300.",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "a",
+      "serve": [
+        "neuron-a"
+      ],
+      "timeout": 5000,
+      "silence": 300
+    },
+    {
+      "id": "b",
+      "run": [
+        "neuron-b"
+      ]
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "a"
+    },
+    {
+      "from": "s",
+      "to": "b"
+    }
+  ]
+}

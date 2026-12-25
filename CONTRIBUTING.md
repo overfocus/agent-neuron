@@ -32,6 +32,25 @@ Pull requests are welcome, from a one-line doc fix to a new engine. What makes o
 
 Not sure where to start? The README's [Come build it](README.md#come-build-it) lists ways in.
 
+## Branches and releases
+
+- **`dev` is the integration branch** and the default one. Branch from it, and open your pull request against it.
+- **`main` is the released line.** It changes only by a pull request from `dev`, so a clone of `main` is what the
+  last release was, or what the next is about to be.
+  The `main-from-dev` check fails a pull request to `main` from anywhere else.
+- Both take changes only through a pull request with CI green (`check` on macOS and on Linux, and `mutants`), and
+  neither can be force-pushed or deleted. This binds the maintainer too.
+- The engine's tests use real processes and timing, so a job can fail on a busy runner for a reason that is not
+  yours. Read the failing test first; if it has nothing to do with the change, re-run the failed job.
+
+A release, for the maintainer:
+
+1. A `chore: release v0.N.P` pull request to `dev` raises the versions and adds the `CHANGELOG.md` section and the
+   `docs/VERSIONS.md` row ([decision 0029](docs/decisions/0029-release-identity.md)).
+2. A pull request from `dev` to `main`, merged with a **merge commit** (the only method `main` allows: a squash
+   would make the two branches diverge).
+3. The tag `v0.N.P` on that merge commit of `main`.
+
 ## Set-up
 
 - A Rust toolchain (`cargo` on your PATH, for example from rustup). The engine
@@ -47,7 +66,7 @@ npm run check   # fmt, clippy, the engine's tests, a release build, the fixtures
 ```
 
 `npm run check` is the gate: run it before you open a pull request. CI runs the same gate on macOS and Linux
-for every pull request and every push to `main` (`.github/workflows/check.yml`), and the mutation check on Linux.
+for every pull request and every push to `dev` or `main` (`.github/workflows/check.yml`), and the mutation check on Linux.
 After changing a line `rust-engine/mutants/mutants.json` names, or adding a rule, run `npm run mutants` too.
 
 ## Commands
@@ -112,8 +131,8 @@ Every flag is in [rust-engine/README.md](rust-engine/README.md).
   ground's deposit rule names the payload fields it records — the engine's own
   bookkeeping, as `replaces` keys the producer's inputs.) **Field budget**: a network file has
   10 top-level fields (`budget` is the ninth, `ground` the tenth — decision 0012), a neuron has `id`, `description`, one kind field and at
-  most 15 options (`threshold`, `within`, `maxHops`, `timeout`, `env`, `cwd`, `cost`, `effect`, `may`, `maxInflight`, `each`, `retry`, `gather`, `count`, `share`; `effect` was
-  the eighth and the last planned, decision 0016 reopened the budget for `may`, the ninth, decision 0021 spent one more on `maxInflight`, the tenth, and decision 0022 extended it for `each`, the eleventh, and `retry`, the twelfth, and decision 0031 spent two, on `gather`, the thirteenth, and `count`, the fourteenth, and decision 0030 spent one on `share`, the fifteenth, written in a `serve` neuron's own file), a link has `from`, `to`, `label` and `group` (the third spent by decision 0026, the fourth by decision 0031). A neuron has one kind field of seven: `neuron`, the seventh, names the neuron's own file (`spec/neuron.schema.json`, decision 0019), which holds what is true of the program wherever it runs, while the entry holds what is true only of this network. Test every proposed field with one question:
+  most 16 options (`threshold`, `within`, `maxHops`, `timeout`, `env`, `cwd`, `cost`, `effect`, `may`, `maxInflight`, `each`, `retry`, `gather`, `count`, `share`, `silence`; `effect` was
+  the eighth and the last planned, decision 0016 reopened the budget for `may`, the ninth, decision 0021 spent one more on `maxInflight`, the tenth, and decision 0022 extended it for `each`, the eleventh, and `retry`, the twelfth, and decision 0031 spent two, on `gather`, the thirteenth, and `count`, the fourteenth, and decision 0030 spent one on `share`, the fifteenth, written in a `serve` neuron's own file, and decision 0042 spent one on `silence`, the sixteenth), a link has `from`, `to`, `label` and `group` (the third spent by decision 0026, the fourth by decision 0031). A neuron has one kind field of seven: `neuron`, the seventh, names the neuron's own file (`spec/neuron.schema.json`, decision 0019), which holds what is true of the program wherever it runs, while the entry holds what is true only of this network. Test every proposed field with one question:
   *does it say how neurons connect, or how one decides?* Only the first kind
   gets in, and only with a decision record in `docs/decisions/` that says what
   it costs against the budget. Descriptive fields are a second, closed class:

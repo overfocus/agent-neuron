@@ -61,6 +61,24 @@ const CANCEL_WRITE_MS: u64 = 500;
 /// the call, and a worker that kept a program alive past it would leave work
 /// nobody can report. P1's `cancel` makes this backstop rarely reached.
 const BACKSTOP_MS: u64 = 5_000;
+
+/// The longest call a worker runs, which it says in its hello as `longest`
+/// (decision 0042): the longest a network file may ask for.
+const LONGEST_MS: u64 = crate::net::WEEK_MS;
+/// What a worker that says no `longest` holds a call to: it cuts a longer
+/// `timeout` down to this without a word, and kills the call.
+const LONGEST_UNSAID_MS: u64 = 3_600_000;
+
+/// Why a call cannot go to a peer that would cut it short, if it cannot.
+fn too_long(reply: &Value, req: &CallReq) -> Option<String> {
+    let longest = reply.get("longest").and_then(Value::as_u64).unwrap_or(LONGEST_UNSAID_MS);
+    (req.timeout > longest).then(|| {
+        format!(
+            "it runs a call for at most {} ms, and '{}' may take {} ms: update the peer's engine or lower the timeout",
+            longest, req.node, req.timeout
+        )
+    })
+}
 /// The most targets one `calls` (or `signals`) line carries; a forward to more
 /// neurons on one peer crosses as several lines.
 const MULTICAST_MAX: usize = 1024;
@@ -1066,6 +1084,9 @@ fn dispatch(p: &Peer, local: &str, req: &CallReq, call: &Call, pre: Option<Opene
             p.name, mode, want
         ));
     }
+    if let Some(why) = too_long(&reply, req) {
+        return fail(why);
+    }
     // The call goes out only if no cancel for it is already in: `cancel` marks
     // the call before it writes the cancel line, and the worker refuses a call
     // whose id its cancels already hold either way (0014, finding 1).
@@ -1173,6 +1194,8 @@ struct Mux {
     max: usize,
     /// What the peer says it is: `program`, `graph` or `serve`.
     mode: String,
+    /// Its answer to the hello.
+    hello: Value,
 }
 
 struct Link {
@@ -1268,6 +1291,10 @@ impl Link {
                     c.report(exit_127(&self.p.name, &why), false, false);
                     continue;
                 }
+                if let Some(why) = too_long(&m.hello, &c.req) {
+                    c.report(exit_127(&self.p.name, &why), false, false);
+                    continue;
+                }
                 batch.push(c);
             }
             self.send(batch);
@@ -1307,7 +1334,13 @@ impl Link {
                         self.fail_waiting(why);
                         return false;
                     }
-                    self.wire = Wire::V2(Mux { stream, gen, max, mode });
+                    self.wire = Wire::V2(Mux {
+                        stream,
+                        gen,
+                        max,
+                        mode,
+                        hello: o.reply,
+                    });
                 } else {
                     // A peer that answered the offer with version 1 and went
                     // on: this connection is the first call's.
@@ -2008,6 +2041,7 @@ fn handshake(stream: TcpStream, token: &str, name: &str, mode: &str, max: Option
         .str("peer", name.to_string())
         .str("mode", mode.to_string())
         .set("ok", Value::Bool(true))
+        .int("longest", LONGEST_MS as i64)
         .set_if("maxInflight", max.filter(|_| v == 2).map(|m| Value::Int(m as i64)))
         .build();
     if write_line(&mut writer, &ok).is_err() {
@@ -2598,7 +2632,7 @@ fn execute_program(call: &Value, name: &str, cancels: &Mutex<HashSet<i64>>, dead
         .unwrap_or_default();
     let cwd = cwd_here(call.get("cwd"));
     let input = call.get("input").and_then(Value::as_str).unwrap_or("");
-    let timeout = call.get("timeout").and_then(Value::as_u64).unwrap_or(30_000).min(3_600_000);
+    let timeout = call.get("timeout").and_then(Value::as_u64).unwrap_or(30_000).min(LONGEST_MS);
     // The spawn is the point of no return: a cancel already in for this id
     // stops the call here, with the check ordered against the reader's insert
     // (0014 finding 1). A cancel that arrives after this instant is caught by
@@ -2698,7 +2732,7 @@ fn execute_graph(hosted: &Hosted, call: &Value, name: &str, cancels: &Arc<Mutex<
         Ok(v) => v,
         Err(e) => return inner(format!("the call's input is not JSON ({})", e), false),
     };
-    let timeout = call.get("timeout").and_then(Value::as_u64).unwrap_or(30_000).min(3_600_000);
+    let timeout = call.get("timeout").and_then(Value::as_u64).unwrap_or(30_000).min(LONGEST_MS);
     // The wire's cancel, as the engine's loop reads it one step at a time:
     // the decision is this call's id (a cancel held for another call never
     // cuts this one), recorded by the connection's reader.

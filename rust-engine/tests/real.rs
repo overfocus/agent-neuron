@@ -2171,6 +2171,55 @@ fn tally_refuses_what_would_lose_events_or_overflow() {
     );
 }
 
+// -- Silence (SPEC 2.4 and 3.2, decision 0042) ---------------------------------
+
+fn silence_run(name: &str, says: bool) -> (Output, std::time::Duration) {
+    let temp = Temp::new(name);
+    let net = temp.write(
+        "network.json",
+        &format!(
+            r#"{{
+  "version": "0.16", "name": "silence", "description": "a program that works without reading",
+  "neurons": [
+    {{"id": "src", "source": true}},
+    {{"id": "a", "serve": ["python3", "{}"], "timeout": 7200000, "silence": 2000}}
+  ],
+  "links": [{{"from": "src", "to": "a"}}]
+}}
+"#,
+            progs("silence_serve.py")
+        ),
+    );
+    let ms = if says { 5000 } else { 60000 };
+    let inputs = inputs_file(&temp, &[("0", "src", &format!("{{\"ms\": {ms}, \"says\": {says}}}"))]);
+    let began = std::time::Instant::now();
+    let out = run_cli(&temp, &net, &inputs, &["--ping", "200", "--trace", "trace.json"]);
+    let took = began.elapsed();
+    let trace = std::fs::read_to_string(temp.path("trace.json")).unwrap_or_default();
+    assert_eq!(has(&trace, "\"code\":\"crash\""), !says, "{trace}");
+    (out, took)
+}
+
+/// A busy process that says nothing is found by its `silence`, with a timeout
+/// of two hours.
+#[test]
+fn a_busy_process_that_says_nothing_for_its_silence_is_a_hang() {
+    let (out, took) = silence_run("silence-hang", false);
+    assert!(!has(&stdout(&out), "done"), "{}", stdout(&out));
+    assert!(
+        took < std::time::Duration::from_secs(30),
+        "found by silence, not at the end of its work: {took:?}"
+    );
+}
+
+/// A program that cannot read a ping while it works stays alive by writing a
+/// message of a type the engine does not know, for longer than its `silence`.
+#[test]
+fn a_busy_process_that_writes_a_message_now_and_then_is_not_a_hang() {
+    let (out, _) = silence_run("silence-says", true);
+    assert!(has(&stdout(&out), "\"done\":true"), "{} {}", stdout(&out), stderr(&out));
+}
+
 // -- Share (SPEC 2.10, decision 0030 step 3) ---------------------------------
 
 /// Two entries naming one shared serve file are one process: one `hello`, one

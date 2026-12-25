@@ -460,5 +460,49 @@
         "if let Some(path) = of.get(&inst).filter(|_| false) {"
       ]
     ]
+  },
+  {
+    "name": "a busy neuron with a silence not pinged (SPEC 3.2, decision 0042)",
+    "file": "src/engine.rs",
+    "edits": [
+      [
+        "                !s.asked_while_busy && s.cur.as_ref()",
+        "                s.cur.as_ref()"
+      ]
+    ]
+  },
+  {
+    "name": "a message that does not put a hang off (SPEC 3.2, decision 0042)",
+    "file": "src/engine.rs",
+    "edits": [
+      [
+        "            if until > self.now {\n                self.arm(until, Wake::PongDeadline",
+        "            if until > self.now && false {\n                self.arm(until, Wake::PongDeadline"
+      ]
+    ]
+  },
+  {
+    "name": "the timeout in place of the silence (SPEC 2.4, decision 0042)",
+    "file": "src/engine.rs",
+    "edits": [
+      [
+        "        n.silence.unwrap_or(n.timeout)",
+        "        n.timeout"
+      ]
+    ]
+  },
+  {
+    "name": "a call sent to a peer that would cut it short (decision 0042)",
+    "file": "src/peers.rs",
+    "test": [
+      "peers",
+      "a_call_a_peer_would_cut_short_is_not_sent"
+    ],
+    "edits": [
+      [
+        "(req.timeout > longest).then(",
+        "(req.timeout > longest && false).then("
+      ]
+    ]
   }
 ]

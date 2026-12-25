@@ -33,12 +33,22 @@ pub enum Kind {
     Network(String),
 }
 
+/// The longest a `run`, `http` or `human` call may take (SPEC 2.4).
+const DAY_MS: u64 = 86_400_000;
+/// The longest any call may take, and any input may be held (SPEC 2.4,
+/// decision 0042).
+pub const WEEK_MS: u64 = 604_800_000;
+
 #[derive(Debug, Clone, Default)]
 pub struct Opts {
     pub threshold: Option<u64>,
     pub within: Option<u64>,
     pub max_hops: Option<u64>,
     pub timeout: Option<u64>,
+    /// `silence` (SPEC 2.4 and 3.2, decision 0042): how long the process of a
+    /// `serve` neuron may leave the engine without an answer, busy or not;
+    /// `None` leaves that to `timeout`, and a busy neuron is not pinged.
+    pub silence: Option<u64>,
     pub env: Vec<String>,
     pub effect: bool,
     pub cost: Option<Units>,
@@ -1183,6 +1193,7 @@ fn neuron_of_file(
                 | "maxHops"
                 | "cost"
                 | "timeout"
+                | "silence"
                 | "env"
                 | "may"
                 | "maxInflight"
@@ -1270,7 +1281,7 @@ fn neuron_of_file(
             }
             continue;
         }
-        let own = matches!(k, "$schema" | "version" | "description" | "timeout" | "effect")
+        let own = matches!(k, "$schema" | "version" | "description" | "timeout" | "silence" | "effect")
             || k == kinds[0]
             || (program && matches!(k, "env" | "cwd" | "may"))
             || (limited && k == "maxInflight")
@@ -1345,6 +1356,21 @@ fn neuron_of_file(
     if let Some(t) = nv.get("timeout").and_then(|v| v.as_u64()) {
         if t > limit {
             push(span, scan, "timeout", &wider(format!("timeout {} (over {})", t, limit)), out);
+        }
+    }
+    // `silence` (2.4) says the program answers while it works, which only its
+    // own file can say: an entry may lower it and not add it.
+    if let Some(mine) = nv.get("silence").and_then(|v| v.as_u64()) {
+        match of.get("silence").and_then(|v| v.as_u64()) {
+            Some(theirs) if mine > theirs => push(span, scan, "silence", &wider(format!("silence {} (over {})", mine, theirs)), out),
+            None => push(
+                span,
+                scan,
+                "silence",
+                &wider(format!("silence {} (the file has no silence)", mine)),
+                out,
+            ),
+            _ => {}
         }
     }
     if nv.has("maxInflight") && !limited {
@@ -1475,6 +1501,10 @@ fn neuron_of_file(
     if let Value::Obj(entries) = nv {
         let mut alone: Vec<(String, Value)> = entries.iter().filter(|(k, _)| k != "neuron" && k != "args").cloned().collect();
         alone.extend(of.get(kinds[0]).map(|v| (kinds[0].to_string(), v.clone())));
+        // How long `timeout` may be depends on the file's `silence` (2.4).
+        if !nv.has("silence") {
+            alone.extend(of.get("silence").map(|v| ("silence".to_string(), v.clone())));
+        }
         neuron(&Value::Obj(alone), i, None, scan, span, out);
         if out.len() != before {
             return None;
@@ -1676,6 +1706,7 @@ fn neuron(nv: &Value, i: usize, dir: Option<&Path>, scan: &Scan, span: Span, out
         let allowed = match k {
             "threshold" | "within" => !is_network,
             "maxHops" | "timeout" | "cost" => true,
+            "silence" => matches!(kind, Kind::Serve(_)),
             "effect" => true,
             "env" | "cwd" => is_command,
             "may" => is_command || is_network,
@@ -1715,13 +1746,13 @@ fn neuron(nv: &Value, i: usize, dir: Option<&Path>, scan: &Scan, span: Span, out
     }
     if let Some(x) = nv.get("within") {
         match x.as_u64() {
-            Some(n) if (1..=86_400_000).contains(&n) => opts.within = Some(n),
+            Some(n) if (1..=WEEK_MS).contains(&n) => opts.within = Some(n),
             _ => push(
                 span,
                 scan,
                 "within",
                 &format!(
-                    "{}: within is an integer ms from 1 to 86400000 (a day: a held input may wait on a person, decision 0024)",
+                    "{}: within is an integer ms from 1 to 604800000 (a week: a held input may wait for the longest call, decision 0042)",
                     what
                 ),
                 out,
@@ -1738,23 +1769,39 @@ fn neuron(nv: &Value, i: usize, dir: Option<&Path>, scan: &Scan, span: Span, out
         }
     }
     if let Some(x) = nv.get("timeout") {
-        let cap = if matches!(kind, Kind::Human) { 86_400_000 } else { 3_600_000 };
+        // How long a call may run, by what else would notice that it hangs
+        // (2.4, decision 0042).
+        let (cap, cap_label) = match kind {
+            Kind::Serve(_) if nv.has("silence") => (WEEK_MS, "at most 604800000 (a week) on a serve neuron with silence"),
+            Kind::Serve(_) => (
+                3_600_000,
+                "at most 3600000 (an hour) on a serve neuron without silence, and 604800000 (a week) with it",
+            ),
+            Kind::Network(_) => (WEEK_MS, "at most 604800000 (a week) on network"),
+            Kind::Human => (DAY_MS, "at most 86400000 (a day) on human"),
+            _ => (DAY_MS, "at most 86400000 (a day)"),
+        };
         match x.as_u64() {
             Some(n) if (1..=cap).contains(&n) => opts.timeout = Some(n),
-            _ => {
-                let cap_label = if matches!(kind, Kind::Human) {
-                    "at most 86400000 (a day) on human"
-                } else {
-                    "at most 3600000 (an hour)"
-                };
-                push(
-                    span,
-                    scan,
-                    "timeout",
-                    &format!("{}: timeout is an integer ms at least 1 and {}", what, cap_label),
-                    out,
-                )
-            }
+            _ => push(
+                span,
+                scan,
+                "timeout",
+                &format!("{}: timeout is an integer ms at least 1 and {}", what, cap_label),
+                out,
+            ),
+        }
+    }
+    if let Some(x) = nv.get("silence") {
+        match x.as_u64() {
+            Some(n) if (1..=3_600_000).contains(&n) => opts.silence = Some(n),
+            _ => push(
+                span,
+                scan,
+                "silence",
+                &format!("{}: silence is an integer ms from 1 to 3600000 (an hour)", what),
+                out,
+            ),
         }
     }
     if let Some(x) = nv.get("maxInflight") {
@@ -2067,6 +2114,8 @@ fn share_rules(nodes: &[Node], spans: &[Span], scan: &Scan, out: &mut Vec<Diag>)
         let may = |n: &Node| n.opts.may.clone().unwrap_or_default();
         let differs = if timeout(a) != timeout(n) {
             "timeout"
+        } else if a.opts.silence != n.opts.silence {
+            "silence"
         } else if env(a) != env(n) {
             "env"
         } else if may(a) != may(n) {

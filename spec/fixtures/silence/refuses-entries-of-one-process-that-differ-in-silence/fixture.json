@@ -1,0 +1,9 @@
+{
+  "fixture": 0,
+  "description": "Entries of one shared process agree on `silence` (2.10).",
+  "refuses": true,
+  "inputs": [
+    {"at":0,"source":"s","payload":1}
+  ],
+  "expect": []
+}

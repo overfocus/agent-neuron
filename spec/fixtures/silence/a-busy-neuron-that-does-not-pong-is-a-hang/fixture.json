@@ -1,0 +1,24 @@
+{
+  "fixture": 0,
+  "description": "A neuron with `silence` is pinged while it works: no pong and nothing else written for 300 ms after the ping at 1000 fails both open calls, far before their timeout of 5000.",
+  "pingEvery": 1000,
+  "notes": true,
+  "inputs": [
+    {"at":0,"source":"s","payload":1},
+    {"at":100,"source":"s","payload":2}
+  ],
+  "script": {
+    "a": {"starts":[{"pong":false,"maxInflight":2},{}],"calls":[{"after":3500,"reply":{"answer":"late"}},{"after":3500,"reply":{"answer":"late"}}]},
+    "b": {"calls":[{"after":1,"reply":{"quiet":true}},{"after":3000,"reply":{"answer":"slow"}}]}
+  },
+  "expect": [
+    {"type":"signal","t":0,"id":"#1","from":"s","to":["a","b"],"trace":"#1","hops":0,"payload":{"type":"json","data":1}},
+    {"type":"quiet","t":1,"id":"#2","from":"b","to":["s"],"trace":"#1","replyTo":"#1","hops":1},
+    {"type":"signal","t":100,"id":"#3","from":"s","to":["a","b"],"trace":"#3","hops":0,"payload":{"type":"json","data":2}},
+    {"type":"error","t":1300,"id":"#1","from":"s","to":["a","b"],"trace":"#1","hops":0,"payload":{"type":"json","data":1},"neuron":"a","code":"crash","message":"process failed"},
+    {"type":"error","t":1300,"id":"#3","from":"s","to":["a","b"],"trace":"#3","hops":0,"payload":{"type":"json","data":2},"neuron":"a","code":"crash","message":"process failed"},
+    {"type":"note","t":1300,"neuron":"a","what":"term"},
+    {"type":"note","t":1500,"neuron":"a","what":"restart"},
+    {"type":"answer","t":3100,"id":"#4","from":"b","to":["s"],"trace":"#3","replyTo":"#3","hops":1,"payload":{"type":"text","text":"slow"}}
+  ]
+}

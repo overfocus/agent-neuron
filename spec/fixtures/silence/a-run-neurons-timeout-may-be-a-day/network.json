@@ -1,0 +1,24 @@
+{
+  "version": 0,
+  "name": "a-run-neurons-timeout-may-be-a-day",
+  "description": "A `run` neuron's call may take a day, and times out at it.",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "a",
+      "run": [
+        "neuron-a"
+      ],
+      "timeout": 86400000
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "a"
+    }
+  ]
+}

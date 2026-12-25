@@ -1,0 +1,9 @@
+{
+  "version": "0.16",
+  "description": "answers late",
+  "serve": [
+    "neuron-a"
+  ],
+  "timeout": 5000,
+  "silence": 300
+}

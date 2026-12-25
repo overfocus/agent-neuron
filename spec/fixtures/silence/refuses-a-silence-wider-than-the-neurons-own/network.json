@@ -1,0 +1,22 @@
+{
+  "version": "0.16",
+  "name": "refuses-a-silence-wider-than-the-neurons-own",
+  "description": "An entry may lower the `silence` of a neuron's file and not raise it (2.10).",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "a",
+      "neuron": "a.neuron.json",
+      "silence": 400
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "a"
+    }
+  ]
+}
