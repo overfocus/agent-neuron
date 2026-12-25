@@ -2,13 +2,14 @@
 # repository's own `dev` (CONTRIBUTING.md, "Branches and releases"). A ruleset
 # cannot say that, so this job does, as a required check on `main`.
 #
-# `pull_request_target`, so the rule that runs is this repository's and not the
-# pull request's copy of it. It checks out nothing, runs no code of the pull
-# request and has no permissions: keep it so.
+# It checks out nothing, runs no code of the pull request and has no permissions.
+# `pull_request` runs the pull request's own copy of this file, so a change to it
+# there is for the reviewer to catch: GitHub refuses `pull_request_target`, which
+# would run ours, on public repositories by default.
 name: main-from-dev
 
 on:
-  pull_request_target:
+  pull_request:
     branches: [main]
     # `edited` too: a pull request can be moved to `main` after it is opened.
     types: [opened, synchronize, reopened, edited]
