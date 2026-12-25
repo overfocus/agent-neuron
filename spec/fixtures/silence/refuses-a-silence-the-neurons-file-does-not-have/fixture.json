@@ -1,0 +1,9 @@
+{
+  "fixture": 0,
+  "description": "A file without `silence` has not said that its program answers while it works, so an entry may not say it (2.10).",
+  "refuses": true,
+  "inputs": [
+    {"at":0,"source":"s","payload":1}
+  ],
+  "expect": []
+}

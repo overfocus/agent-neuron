@@ -8,7 +8,7 @@
 use crate::json::Value;
 
 /// The highest minor this engine reads.
-pub const HIGHEST: u32 = 15;
+pub const HIGHEST: u32 = 16;
 
 /// What a file's `version` says.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -78,6 +78,7 @@ pub fn neuron_member(key: &str, composed: bool) -> u32 {
         "retry" => 11,
         "gather" => 13,
         "count" => 14,
+        "silence" => 16,
         _ => 0,
     }
 }
@@ -102,6 +103,7 @@ pub fn neuron_file_member(key: &str) -> u32 {
         "each" => 8,
         "retry" => 11,
         "share" => 15,
+        "silence" => 16,
         // The rest came with the file, whose own minor is checked once.
         _ => 0,
     }
@@ -119,13 +121,13 @@ mod tests {
             Ok(Declared::Open)
         );
         assert_eq!(declared(&Value::Str("0.0".into())), Ok(Declared::Minor(0)));
-        assert_eq!(declared(&Value::Str("0.15".into())), Ok(Declared::Minor(15)));
+        assert_eq!(declared(&Value::Str("0.16".into())), Ok(Declared::Minor(16)));
         for bad in ["0", "0.", "0.01", "1.0", "0.1.0", "0.x", " 0.1", "0.+1"] {
             assert!(declared(&Value::Str(bad.into())).is_err(), "{bad}");
         }
-        assert!(declared(&Value::Str("0.16".into()))
+        assert!(declared(&Value::Str("0.17".into()))
             .unwrap_err()
-            .contains("reads up to version \"0.15\""));
+            .contains("reads up to version \"0.16\""));
         assert!(declared(&Value::Str("0.99999999999".into())).is_err());
         assert!(declared(&Value::Int(1)).is_err());
         assert!(declared(&Value::Float(crate::json::FiniteFloat::new(0.5).unwrap())).is_err());

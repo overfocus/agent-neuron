@@ -1,0 +1,22 @@
+{
+  "version": "0.16",
+  "name": "refuses-a-silence-the-neurons-file-does-not-have",
+  "description": "A file without `silence` has not said that its program answers while it works, so an entry may not say it (2.10).",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "a",
+      "neuron": "a.neuron.json",
+      "silence": 300
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "a"
+    }
+  ]
+}

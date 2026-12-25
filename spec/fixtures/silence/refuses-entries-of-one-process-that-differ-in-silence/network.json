@@ -1,0 +1,30 @@
+{
+  "version": "0.16",
+  "name": "refuses-entries-of-one-process-that-differ-in-silence",
+  "description": "Entries of one shared process agree on `silence` (2.10).",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "a",
+      "neuron": "a.neuron.json",
+      "silence": 200
+    },
+    {
+      "id": "b",
+      "neuron": "a.neuron.json"
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "a"
+    },
+    {
+      "from": "s",
+      "to": "b"
+    }
+  ]
+}

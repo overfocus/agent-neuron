@@ -1,0 +1,16 @@
+{
+  "fixture": 0,
+  "description": "A neuron with `silence` that answers each ping while it works is not hung, however many silences its call lasts.",
+  "pingEvery": 1000,
+  "notes": true,
+  "inputs": [
+    {"at":0,"source":"s","payload":1}
+  ],
+  "script": {
+    "a": {"starts":[{"pong":299}],"calls":[{"after":3500,"reply":{"answer":"done"}}]}
+  },
+  "expect": [
+    {"type":"signal","t":0,"id":"#1","from":"s","to":["a"],"trace":"#1","hops":0,"payload":{"type":"json","data":1}},
+    {"type":"answer","t":3500,"id":"#2","from":"a","to":["s"],"trace":"#1","replyTo":"#1","hops":1,"payload":{"type":"text","text":"done"}}
+  ]
+}

@@ -4942,3 +4942,75 @@ fn a_hosted_graph_keeps_its_ground_in_a_journal() {
         assert!(last.contains(&format!("\"v\":{expected}")), "after worker {expected}: {text}");
     }
 }
+
+// -- Calls longer than an hour (decision 0042) ---------------------------------
+
+fn long_call_net(temp: &Temp) -> PathBuf {
+    temp.write(
+        "network.json",
+        r#"{"version": 0, "name": "long", "neurons": [
+    {"id": "src", "source": true},
+    {"id": "job", "run": ["/bin/sh", "-c", "read line; printf '{\"ok\":1}'"], "timeout": 7200000}
+  ], "links": [{"from": "src", "to": "job"}]}"#,
+    )
+}
+
+/// A worker runs a call that may take longer than an hour.
+#[test]
+fn a_peer_takes_a_call_that_may_last_longer_than_an_hour() {
+    let temp = Temp::new("long-call");
+    let port = free_port();
+    let _peer = start_worker(port, TOKEN, "b", &[], &[]);
+    let net = long_call_net(&temp);
+    let inputs = temp.write("inputs.jsonl", "{\"at\":0,\"source\":\"src\",\"payload\":1}\n");
+    let peers = temp.write("peers.json", &peers_text(port, TOKEN, r#"{"job": "b"}"#));
+    let trace = temp.path("trace.json");
+    let out = run(&temp, &net, &inputs, &trace, &["--peers", peers.to_str().unwrap()], &[]);
+    assert!(stdout(&out).contains("\"ok\":1"), "{} {}", stdout(&out), stderr(&out));
+}
+
+/// A worker from before decision 0042 says no `longest` and would cut the call
+/// to an hour, so it is not sent: the call fails at once and never started, in
+/// either wire version.
+#[test]
+fn a_call_a_peer_would_cut_short_is_not_sent() {
+    for v in [1u64, 2] {
+        let temp = Temp::new(&format!("cut-short-{v}"));
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).expect("a port");
+        let port = listener.local_addr().expect("its address").port();
+        let (tx, sent) = std::sync::mpsc::channel::<String>();
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let mut writer = stream.try_clone().expect("a second handle");
+                let mut lines = BufReader::new(stream).lines();
+                let offered = lines.next().and_then(Result::ok).unwrap_or_default();
+                let offer = json::parse(&offered)
+                    .ok()
+                    .and_then(|h| h.get("v").and_then(Value::as_u64))
+                    .unwrap_or(0);
+                if offer > v {
+                    let _ = writer.write_all(b"{\"type\":\"hello\",\"ok\":false,\"error\":\"this peer speaks wire version 1\"}\n");
+                    continue;
+                }
+                let ok = format!("{{\"type\":\"hello\",\"v\":{v},\"peer\":\"b\",\"mode\":\"program\",\"ok\":true}}\n");
+                let _ = writer.write_all(ok.as_bytes());
+                // A line that does come closes the connection, which ends the
+                // call: nothing here would answer it for two hours.
+                if let Some(Ok(line)) = lines.next() {
+                    let _ = tx.send(line);
+                }
+            }
+        });
+        let net = long_call_net(&temp);
+        let inputs = temp.write("inputs.jsonl", "{\"at\":0,\"source\":\"src\",\"payload\":1}\n");
+        let peers = temp.write("peers.json", &peers_text(port, TOKEN, r#"{"job": "b"}"#));
+        let trace = temp.path("trace.json");
+        run(&temp, &net, &inputs, &trace, &["--peers", peers.to_str().unwrap()], &[]);
+        let said = std::fs::read_to_string(&trace).expect("a trace");
+        assert!(
+            said.contains("it runs a call for at most 3600000 ms, and 'job' may take 7200000 ms"),
+            "v{v}: {said}"
+        );
+        assert!(sent.try_recv().is_err(), "v{v}: the call was sent");
+    }
+}

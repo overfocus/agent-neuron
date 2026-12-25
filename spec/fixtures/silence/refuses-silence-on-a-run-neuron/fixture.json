@@ -1,0 +1,9 @@
+{
+  "fixture": 0,
+  "description": "`silence` is an option of `serve` alone (2.4).",
+  "refuses": true,
+  "inputs": [
+    {"at":0,"source":"s","payload":1}
+  ],
+  "expect": []
+}
