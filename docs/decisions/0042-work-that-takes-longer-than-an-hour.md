@@ -1,6 +1,8 @@
 # Decision record 0042: work that takes longer than an hour (2026-12-25)
 
-**Status: proposed.** Nothing here is built. The recommendation is C.
+**Status: decided (Kevin, 2026-12-25): C, named `silence`, with the caps of the table below; `human` stays at a day.**
+Built on `feat/silence`. The rules are in SPEC 2.4 and 3.2, and the fixtures in `spec/fixtures/silence/`. The text below is the
+proposal as it was decided on; "What the build changed", at the end, says where the engine departs from it.
 
 ## Where the question comes from
 
@@ -137,9 +139,22 @@ JavaScript timer can wait, which matters to a host built on one. The defaults do
 - **It does not report progress.** Nobody is told how far a call has come. If a real network needs that, B's message
   can be added beside this, for reporting and not for liveness.
 
-## To decide
+## The decision
 
-1. A, B or **C**?
-2. The name. `silence` says what is measured. `alive` and `hang` were the others.
-3. The caps in the table. The one with a real choice in it is `run` and `http`: a day, or the same week.
-4. Should `human` go to a week as well? A person on holiday is the case for it. Recommended: not until someone needs it.
+1. **C**, over raising the cap alone (A) and a message for each call (B).
+2. The name is **`silence`**.
+3. The caps are those of the table. `run` and `http` have a day.
+4. `human` stays at a day until someone needs longer.
+
+## What the build changed
+
+- **Any message is a sign of life, not only the `pong`.** A ping goes into the same pipe as the program's work, so a
+  program with a long backlog to read answers late without being hung. While a ping is unanswered, each message the process
+  writes starts the wait again. It takes from B what was good in it: a program that cannot read while it works
+  can write `{"type":"working"}` between two steps, and the engine, which does not know that `type`, takes it as life.
+- **A longer call is refused when it is sent to an old peer, not when the network is placed.** What a peer can hold is
+  known only once it has answered the hello, and a peer may be away when the run starts. A worker now says `longest` in
+  its hello; to one that does not, a call of more than an hour is not sent. It fails at once, never started, and the
+  message has both numbers.
+- **A `serve` placed on a peer needed nothing.** Its caller counts the time of its calls, and pings cross as lines do.
+- **A call that waits for a peer that is away** waits as long as the neuron's `silence`, where it was its `timeout`.

@@ -107,7 +107,7 @@ Rules you will hit:
 - **Logs go to stderr.** Level 1 stdout carries protocol lines only.
 - **Answer a `cancel`.** The engine keeps a cancelled call's slot until you reply for
   its `re`; send `quiet` (the reply is discarded). A neuron that never does is
-  killed and restarted after `timeout`.
+  killed and restarted after `timeout` (or `silence`, 2.4).
 - **Cost is not your program's business.** A neuron may carry a `cost` and a network a
   `budget`; the engine reserves, refuses and counts, and your program neither sees nor reports it
   (section 10). A call it refuses never starts.
@@ -206,7 +206,7 @@ whole number written without leading zeros. The number `0` (written `0` or `0.0`
 names no minor: the file may use every field the engine knows. A string names the minor the file needs:
 the file may use only the fields of minors 0 to N, and an engine MUST refuse a field of a higher minor
 (`retry needs version "0.11" or later; the file says "0.9"`) and a file whose N is above the highest it
-reads (`this engine reads up to version "0.15"; the file says "0.16"`). A file SHOULD name the oldest minor
+reads (`this engine reads up to version "0.16"; the file says "0.17"`). A file SHOULD name the oldest minor
 it needs. Each field has the minor of the step that added it; a new field takes the next minor, in the
 same commit as its text here:
 
@@ -228,10 +228,11 @@ same commit as its text here:
 | 0.13 | `gather` | 0031 |
 | 0.14 | `count`; a link's `group` | 0031 |
 | 0.15 | `share`, in a neuron file | 0030 |
+| 0.16 | `silence` | 0042 |
 
 A field's minor is the same in a network file and a neuron file; `effect` alone has two, by the kind of
-neuron that carries it. A range raised later (a `human` timeout or a `within` of
-a day) is not a field and has no minor of its own. A composed neuron's file (2.6) states its own version.
+neuron that carries it. A range raised later (a `human` timeout of
+a day, a `within` or a `timeout` of a week) is not a field and has no minor of its own. A composed neuron's file (2.6) states its own version.
 
 ### 2.2 A neuron
 
@@ -271,9 +272,10 @@ program's working directory.
 | Option | Type | Default | On | Meaning |
 |---|---|---|---|---|
 | `threshold` | integer, at least 1 | none | run, serve, http, human | act when this many distinct senders have each sent an input on one trace (5.2) |
-| `within` | integer ms | 10000 | with `threshold` or `gather` | longest a held input waits (with `gather`, longest a gather stays open, 5.5); applies to holds only, never to queued or running work. At most 86400000 (a day: the group may wait on a person; [decision 0024](decisions/0024-a-join-that-waits-on-a-person.md)) |
+| `within` | integer ms | 10000 | with `threshold` or `gather` | longest a held input waits (with `gather`, longest a gather stays open, 5.5); applies to holds only, never to queued or running work. At most 604800000 (a week: the group may wait for the longest call; decisions [0024](decisions/0024-a-join-that-waits-on-a-person.md) and [0042](decisions/0042-work-that-takes-longer-than-an-hour.md)) |
 | `maxHops` | integer, at least 0 | none | all but source | refuse inputs with more hops (5.3) |
-| `timeout` | integer ms | 30000 | all but source | longest a call may run, counted from its start; for `network`, the whole composed call. At most 3600000 (an hour); on `human`, at most 86400000 (a day: a person is slower than a program; [decision 0008](decisions/0008-human-neurons-on-a-page.md)) |
+| `timeout` | integer ms | 30000 | all but source | longest a call may run, counted from its start; for `network`, the whole composed call. At most 86400000 (a day) on `run`, `http` and `human`; at most 604800000 (a week) on `network`, and on `serve` with `silence`; at most 3600000 (an hour) on `serve` without it ([decision 0042](decisions/0042-work-that-takes-longer-than-an-hour.md)) |
+| `silence` | integer ms | none: `timeout` stands for it, and a busy neuron is not pinged | serve | longest the neuron's process may leave the engine without an answer (3.2): to say `ready`, to answer a `ping`, to answer a `cancel`. With it the neuron is pinged while it works too. At most 3600000 (below) |
 | `env` | array of unique names | `[]` | run, serve | environment variables passed through: names only |
 | `cwd` | path | the directory of the file that declares the neuron | run, serve | working directory |
 | `cost` | units (10.1) | none | all but source | what one call reserves, and the most it may consume (10) |
@@ -353,6 +355,25 @@ the word level 1 uses for the same thing (3.2), and it means the same.
 
 An engine MAY also hold calls back for a limit of its own, about the machine and not the neuron (the
 Rust engine's `--at-once`, appendix C). A call then waits for both, and waiting means the same.
+
+**`silence`** ([decision 0042](decisions/0042-work-that-takes-longer-than-an-hour.md)) tells a long call from a hung program.
+Without it `timeout` is two limits in one on a `serve` neuron: how long a call may run, and how long the process may
+be silent before it is taken for hung. With it `timeout` is about the call alone, and `silence` about the process, so
+work may take a week and a hang be found in seconds:
+
+```json
+{ "id": "queue", "serve": ["node", "queue.mjs"], "timeout": 604800000, "silence": 30000 }
+```
+
+- **It asks one thing of the program**: to write something at least once in `silence` ms while it works, once it has
+  been pinged. Answering the `ping` does it, and so does any other message, one of a `type` the engine does not
+  know included (3.2). A program that cannot read its input while it works can write `{"type":"working"}` between
+  two steps. One that can do neither should not have the option.
+- **It says that the process is alive, not that a call is getting anywhere.** A call the program has lost while it goes
+  on answering is found at `timeout`.
+- **It should be longer than the program takes to start, and to answer a `cancel`.** Those have no second chance.
+- **It changes nothing else.** What follows a hang is what follows any (3.2, 6.1). Without it a neuron behaves
+  exactly as before.
 
 **`each`** ([decision 0022](decisions/0022-what-a-swarm-needs.md)) is fan-out: one answer that is a list
 becomes one forward per item.
@@ -515,7 +536,8 @@ or a `network` neuron whose file has neurons costing a unit its `cost` does not 
 refused, 10.5) (warnings); an executable that cannot be found (warning); a `network` neuron whose `may` does not cover what the
 neurons of its file declare (2.4) (error); for an entry that names a neuron's file (2.10): a file that is
 missing or invalid, an option on the wrong side (one that is the network's in the file, or one that is the
-neuron's own on the entry), and a `timeout`, `env`, `may` or `maxInflight` on the entry that is wider than the file's (errors);
+neuron's own on the entry), and a `timeout`, `silence`, `env`, `may` or `maxInflight` on the entry that is wider than the file's (errors);
+a `silence` that is not an integer from 1 to 3600000, or one on a neuron that is not a `serve` neuron, in a network file or in a neuron's own file (2.4) (errors);
 a `maxInflight` that is not an integer of at least 1, or one on a `serve`, `human` or `source` neuron, in a network
 file or in a neuron's own file (2.4) (errors); an `each` that is not `true`, or one on a `human` or `source` neuron, in a network
 file or in a neuron's own file (2.4) (errors); a `retry` that is not an object of `times` (an integer of at least 1) and, optionally, `wait` (an
@@ -566,7 +588,9 @@ engine reads anything a copy says to make them. `share` is the fifteenth, by [de
 0030](decisions/0030-many-calls-few-connections.md): that the entries naming one `serve` file are one process
 is how a program is run, which is the engine's to hold (as `maxInflight` is), and it reads nothing of what a
 call carries. It is written in the neuron's file, where the program's other own facts are, and an entry never
-carries it.
+carries it. `silence` is the sixteenth, by [decision 0042](decisions/0042-work-that-takes-longer-than-an-hour.md):
+how long a process may say nothing before it is taken for hung is the engine's to apply, as `timeout` is, since a hung
+program cannot report that it hangs.
 
 ### 2.9 Confinement (normative)
 
@@ -653,7 +677,7 @@ written on the entry.
 | | In the neuron file | On the entry that names it |
 |---|---|---|
 | the kind and its command or URL; `cwd`; `effect`; `each`; `share` (a `serve` file only) | yes | never |
-| `may`, `env`, `timeout`, `maxInflight`, `retry` | yes | to narrow only |
+| `may`, `env`, `timeout`, `silence` (a `serve` file only), `maxInflight`, `retry` | yes | to narrow only |
 | `description` | yes | yes; the entry's is the neuron's when both have one |
 | `id`, `at`, `threshold`, `within`, `gather`, `count`, `maxHops`, `cost` | never | yes |
 | `args` | never | yes, where the file is a `run` or `serve` neuron: added to its command |
@@ -661,8 +685,9 @@ written on the entry.
 Each option is allowed only where it is on an inline neuron of the file's kind (2.4). An option on the
 wrong side is an error (2.7).
 
-**Narrowing.** The entry may restate five of the neuron's options, each only to ask for less:
-`timeout` at most the file's (its default of 30000 when the file sets none); `env` a subset of the
+**Narrowing.** The entry may restate six of the neuron's options, each only to ask for less:
+`timeout` at most the file's (its default of 30000 when the file sets none); `silence`, on a `serve` neuron, at most the file's
+(a file that states none has not said that its program answers while it works, so the entry may not state it); `env` a subset of the
 file's names; `may`, on a `run` or `serve` neuron, for each member a subset of the file's entries,
 compared as written; `maxInflight`, on a `run` or `http` neuron, at most the file's (a file that
 states none has no limit, so any value on the entry asks for less); `retry`, on a `run`, `serve` or `http`
@@ -710,7 +735,7 @@ events and its place in the trace. What the program is told changes in two ways 
   name that entry too.
 
 Entries sharing a process must **agree** on what shapes it: `timeout` (the start, the call and the ping
-all use it), `env` (as a set) and `may` (the confinement of the one process), each as the entries have it
+all use it), `silence`, `env` (as a set) and `may` (the confinement of the one process), each as the entries have it
 once laid over the file's (2.7: `check` refuses the one that differs). Where they run does not have to
 agree: the entries placed on one peer are one process on it, those placed here one process here (decision
 0032). A counted entry's copies agree
@@ -784,7 +809,7 @@ One process per neuron (per instance), started when the engine starts. It is
 
 **Readiness folds outward** ([decision 0017](decisions/0017-the-cut-a-link-carries-and-readiness.md)).
 A network is ready when every neuron it contains is ready, a composed neuron (2.6) when its inside
-is. A `serve` neuron that does not reach `ready` within its `timeout` has failed to start, and so
+is. A `serve` neuron that does not reach `ready` within its `silence` (2.4; its `timeout` without one) has failed to start, and so
 has every network that contains it, outward to the network the engine was asked to run: the engine
 refuses to start. Nothing is delivered to a network that is not ready. Only what a network contains
 is folded: an `http` neuron names another party's endpoint, and is ready whatever that party is
@@ -802,7 +827,7 @@ on read), at most 1 MiB, blank lines ignored, every object has a string
 | `hello` | `v` (1), `neuron` (the neuron's id in its file) | first line |
 | `signal` | `re`, `payload`, `inputs` only if threshold > 1 or the call is gathered (5.5), and then `from` too for a gathered call; `as`, and `args` if the entry has them, only for a shared neuron (2.10) | an input; value shapes as 3.1 |
 | `cancel` | `re` | advisory; the neuron SHOULD stop, and MUST reply for `re` (any reply, such as `quiet`) to free its slot |
-| `ping` | `n` | only when nothing is running |
+| `ping` | `n` | only when nothing is running, or at any time to a neuron with a `silence` |
 | (stdin closed) | | shut down |
 
 Neuron to engine:
@@ -835,13 +860,20 @@ the rest are queued in order. Replies may come in any order. A reply for an
 `re` that is cancelled, finished or unknown is discarded.
 
 **Cancel** is sent for stale work (never for a started effect call, 11.2) and timeouts. A cancelled `re` keeps its slot
-until the neuron replies for it or `timeout` ms have passed since the first cancel of it, whatever the cancel was for; then the
+until the neuron replies for it or `silence` ms (2.4; `timeout` ms without one) have passed since the first cancel of it, whatever the cancel was for; then the
 process is treated as hung (6.1). So a neuron that stops cancelled work still replies
 for it (the reply is discarded, `quiet` is enough); one that drops it silently
 is killed and restarted when the time is up.
 
 **`timeout`** is per call, from the moment the `signal` line is written. Ping
 is sent only when nothing is running; no `pong` within `timeout` is a hang.
+
+**`silence`** (2.4). A neuron with one is held to it in place of `timeout` for everything but its calls: its `ready`,
+the reply to a `cancel`, and a `ping`. It is pinged whether or not it is running anything; no ping is sent while one is
+unanswered. While a ping is unanswered, **every message the process writes** (a JSON object with a string `type`, an
+unknown `type` included; never junk) starts the wait for its `pong` again: a ping may stand behind lines the program has not
+read yet, and a process that writes is not hung. The process has hung when `silence` ms have passed since the ping,
+and since the last message after it, with no `pong`.
 
 **Reply `to`.** A set of neuron ids, each an outgoing link of the neuron, or
 the id of a counted entry (2.11), which names every copy of it that is an
@@ -1541,7 +1573,9 @@ network file can show alone; `exit` naming a counted entry, which needs a compos
 and `share` (`share/`: two entries that are one process and each see their own `as`, `args` on each entry's lines,
 `maxInflight` across the entries, a crash that fails the open calls of both, a reply `to` read against the entry the call was for, one entry cancelled alone, two instances of a composed file, a counted entry on a shared file, a
 file without `share` as before, and each refusal a network file can show; entries placed apart need a peers file,
-which is the engine's own test).
+which is the engine's own test), and `silence` (`silence/`: a busy neuron that does not pong fails every open call, one that
+pongs runs on, a message that puts the hang off, a late `ready` and an unanswered `cancel` measured by it, calls longer than an
+hour and a day, narrowing from a neuron's file, and each refusal).
 
 ### 8.5 The observer rule
 
@@ -1955,7 +1989,7 @@ expressed, is in [decisions/0002](decisions/0002-alert-storm-mapping.md).
   between two counted entries that joins every copy to every copy (all to all), or pairs copies of different
   counts, or pairs them by a rule other than the same number (a grid's neighbours, #103); more copies added to
   a counted entry in a running network (#104); `count` on a `network` neuron.
-- Share, later ([decision 0030](decisions/0030-many-calls-few-connections.md)): entries that differ in `timeout` (a process-wide limit and a call's limit apart); `share` for a `run`
+- Share, later ([decision 0030](decisions/0030-many-calls-few-connections.md)): entries that differ in `timeout` (with `silence` a call's limit is apart from the process's, 2.4); `share` for a `run`
   neuron; `hello` naming every entry.
 - Retry, later ([decision 0022](decisions/0022-what-a-swarm-needs.md)): a wait that grows, a retry that
   depends on the failure's code, and a limit on retries across a trace.
@@ -2149,7 +2183,7 @@ wrapper: the same four global things below recur at every boundary, one level do
 | 2.9 | Confinement: the baseline, paths, connections, a proxy per neuron | local | The wrapper starts the program, and holds it. |
 | 2.9 | A confined run is refused whole when one program cannot be held | global | One neuron's `may` decides for the network, as G6. |
 | 3.1 | Level 0: input, output, failures, cancel, stderr | local | Wrapper and program only. |
-| 3.2 | Level 1: framing, messages, `re`, slots, cancel, `timeout`, ping, restart, junk | local | Wrapper and program only. |
+| 3.2 | Level 1: framing, messages, `re`, slots, cancel, `timeout`, `silence`, ping, restart, junk | local | Wrapper and program only. |
 | 3.2 | Readiness folds outward: a network is ready when every neuron it contains is | local | Each container decides from what it contains; the outermost one not being ready is the run refused (G6, answered by decision 0017). |
 | 3.2 | Reply `to`: each id an outgoing link | local | The neuron's own links. |
 | 3.3, 3.4 | `http`, `human` | local | Wrapper and endpoint, wrapper and person. Appendix D's one page per run is shared by every `human` neuron (informative, G7). |

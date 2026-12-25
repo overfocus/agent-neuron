@@ -130,19 +130,32 @@
     "ms": {
       "type": "integer",
       "minimum": 1,
-      "maximum": 3600000
+      "maximum": 86400000,
+      "description": "The timeout of a run or http neuron: up to a day (SPEC 2.4, decision 0042)."
+    },
+    "weekMs": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 604800000,
+      "description": "The timeout of a network neuron, or of a serve neuron with silence: up to a week (SPEC 2.4, decision 0042). A serve neuron without silence is held to an hour."
+    },
+    "silenceMs": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 3600000,
+      "description": "How long the process of a serve neuron may leave the engine without an answer. With it the neuron is pinged while it works too, and its timeout may be up to a week (SPEC 2.4 and 3.2, decision 0042)."
     },
     "withinMs": {
       "type": "integer",
       "minimum": 1,
-      "maximum": 86400000,
-      "description": "How long a held input waits for the rest of its group: up to a day, since the group may wait on a person (decision 0024)."
+      "maximum": 604800000,
+      "description": "How long a held input waits for the rest of its group: up to a week, since the group may wait for the longest call (decision 0042)."
     },
     "humanMs": {
       "type": "integer",
       "minimum": 1,
       "maximum": 86400000,
-      "description": "A human neuron's timeout: up to a day (decision 0008); every other kind is capped at an hour."
+      "description": "A human neuron's timeout: up to a day (decision 0008)."
     },
     "inflight": {
       "type": "integer",
@@ -313,6 +326,20 @@
             "id",
             "serve"
           ],
+          "if": {
+            "not": {
+              "required": [
+                "silence"
+              ]
+            }
+          },
+          "then": {
+            "properties": {
+              "timeout": {
+                "maximum": 3600000
+              }
+            }
+          },
           "dependentSchemas": {
             "within": {
               "anyOf": [
@@ -361,7 +388,10 @@
               "minimum": 0
             },
             "timeout": {
-              "$ref": "#/$defs/ms"
+              "$ref": "#/$defs/weekMs"
+            },
+            "silence": {
+              "$ref": "#/$defs/silenceMs"
             },
             "env": {
               "type": "array",
@@ -556,7 +586,7 @@
               "minimum": 0
             },
             "timeout": {
-              "$ref": "#/$defs/ms"
+              "$ref": "#/$defs/weekMs"
             },
             "maxInflight": {
               "$ref": "#/$defs/inflight"
@@ -641,7 +671,10 @@
               "minimum": 0
             },
             "timeout": {
-              "$ref": "#/$defs/humanMs"
+              "$ref": "#/$defs/weekMs"
+            },
+            "silence": {
+              "$ref": "#/$defs/silenceMs"
             },
             "maxInflight": {
               "$ref": "#/$defs/inflight"

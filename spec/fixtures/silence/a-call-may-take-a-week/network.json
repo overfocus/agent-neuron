@@ -1,0 +1,25 @@
+{
+  "version": "0.16",
+  "name": "a-call-may-take-a-week",
+  "description": "With `silence` a call may run for a week: this one ends 1 ms before.",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "a",
+      "serve": [
+        "neuron-a"
+      ],
+      "timeout": 604800000,
+      "silence": 3600000
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "a"
+    }
+  ]
+}

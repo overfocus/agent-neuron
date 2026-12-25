@@ -508,7 +508,15 @@ struct Grace {
 }
 
 struct Serve {
-    timeout: u64,
+    /// How long the process may leave the engine without an answer: to its
+    /// start, a ping or a cancel (3.2). The neuron's `silence`, or its
+    /// `timeout` when it has none.
+    silence: u64,
+    /// The neuron has a `silence` (2.4): it is pinged while it works too, and
+    /// any message it writes says that it is alive.
+    asked_while_busy: bool,
+    /// When the process last wrote a message (3.2).
+    heard: Option<u64>,
     procs: usize,
     down: bool,
     failed: bool, // five consecutive failed starts: the neuron is failed
@@ -592,6 +600,8 @@ struct INode {
     within: u64,
     max_hops: Option<u64>,
     timeout: u64,
+    /// `silence` (SPEC 2.4), of a `serve` neuron.
+    silence: Option<u64>,
     /// The most calls of this neuron at once (SPEC 2.4): `None` is no limit.
     max_inflight: Option<u64>,
     effect: bool,
@@ -1798,6 +1808,7 @@ impl Engine {
             within: 10_000,
             max_hops: None,
             timeout: 30_000,
+            silence: None,
             max_inflight: None,
             effect: false,
             each: false,
@@ -1915,6 +1926,7 @@ impl Engine {
                 within: n.opts.within.unwrap_or(10_000),
                 max_hops: n.opts.max_hops,
                 timeout: n.opts.timeout.unwrap_or(30_000),
+                silence: n.opts.silence,
                 max_inflight: n.opts.max_inflight,
                 effect: n.opts.effect,
                 each: n.opts.each,
@@ -2474,7 +2486,9 @@ impl Engine {
                     }
             }
             (Wake::PongDeadline { server, gen, .. }, Ev::L1Line { server: s, gen: g, line }) => {
-                (server, gen) == (*s, *g) && matches!(line, Line::Obj(v) if type_field(v) == Some("pong"))
+                // With a `silence` any message says that the process is alive.
+                let any = self.serves.get(&server).is_some_and(|s| s.asked_while_busy);
+                (server, gen) == (*s, *g) && matches!(line, Line::Obj(v) if type_field(v) == Some("pong") || (any && is_protocol_object(v)))
             }
             _ => false,
         }
@@ -2858,7 +2872,7 @@ impl Engine {
                 // (finding 7, 0014).
                 let gen = self.proc_of(node).map(|p| p.gen).unwrap_or(0);
                 let server = self.srv(node);
-                self.arm(self.now + self.nodes[node].timeout, Wake::SlotDeadline { server, gen, re });
+                self.arm(self.now + self.silence_of(node), Wake::SlotDeadline { server, gen, re });
             }
             WKind::Composed => {
                 self.emit(0, self.node_note(node, "cancel"));
@@ -3535,9 +3549,9 @@ impl Engine {
                                 // armed deadline belongs to this process only
                                 // (finding 7, 0014).
                                 let gen = p.gen;
-                                let timeout = self.nodes[node].timeout;
+                                let silence = self.silence_of(node);
                                 let server = self.srv(node);
-                                self.arm(self.now + timeout, Wake::SlotDeadline { server, gen, re });
+                                self.arm(self.now + silence, Wake::SlotDeadline { server, gen, re });
                             }
                         }
                         // The cancel line is answered as the entry's
@@ -3954,7 +3968,7 @@ impl Engine {
                     if let Some(s) = self.serves.get_mut(&server) {
                         s.queue.push_back(work);
                         if s.away > 0 {
-                            let (limit, outage) = (self.now + s.timeout, s.outage);
+                            let (limit, outage) = (self.now + s.silence, s.outage);
                             self.arm(limit, Wake::AwayLimit { work, outage });
                         }
                     }
@@ -3971,9 +3985,18 @@ impl Engine {
         self.start_new_call(work);
     }
 
+    /// How long the process of a `serve` neuron may leave the engine without
+    /// an answer (2.4, 3.2): its `silence`, or its `timeout` without one.
+    fn silence_of(&self, node: usize) -> u64 {
+        let n = &self.nodes[node];
+        n.silence.unwrap_or(n.timeout)
+    }
+
     fn new_serve(&mut self, node: usize) -> Serve {
         Serve {
-            timeout: self.nodes[node].timeout,
+            silence: self.silence_of(node),
+            asked_while_busy: self.nodes[node].silence.is_some(),
+            heard: None,
             procs: 0,
             down: true,
             failed: false,
@@ -5516,6 +5539,10 @@ impl Engine {
                     self.junk_line(node, line_no, json_text(&v));
                     return;
                 }
+                let now = self.now;
+                if let Some(s) = self.serves.get_mut(&node) {
+                    s.heard = Some(now);
+                }
                 match type_field(&v).unwrap_or_default() {
                     "answer" | "quiet" | "error" => self.reply_line(node, v),
                     "pong" => self.pong_line(node, v),
@@ -5810,12 +5837,13 @@ impl Engine {
     /// host spawns a process and writes `hello` to it; its ready line arrives
     /// through the stream, and only its start deadline is armed here.
     fn spawn_process(&mut self, node: usize, restart_note: bool) {
-        let (timeout, gen) = {
+        let (silence, gen) = {
             let s = self.serves.get_mut(&node).expect("the server");
             s.procs += 1;
             s.down = false;
             s.ping_open = None;
-            (s.timeout, s.procs)
+            s.heard = None;
+            (s.silence, s.procs)
         };
         let prog = self.nodes[node].prog.clone();
         let spec = if self.is_real() {
@@ -5868,7 +5896,7 @@ impl Engine {
                     argv: cmd.clone(),
                     cwd: cwd.clone(),
                     env: env.clone(),
-                    timeout: self.nodes[node].timeout,
+                    timeout: silence,
                     again: gen > 1,
                 };
                 let post = self.host().post_handle();
@@ -5930,7 +5958,7 @@ impl Engine {
                 self.arm(self.now + ready_ms, Wake::ReadyAt { server: node, gen });
             }
         }
-        self.arm(self.now + timeout, Wake::StartDeadline { server: node, gen });
+        self.arm(self.now + silence, Wake::StartDeadline { server: node, gen });
     }
 
     /// The start deadline of a process that never said `ready` (5.3): the
@@ -5945,11 +5973,11 @@ impl Engine {
         if !valid {
             return;
         }
-        let timeout = self.serves.get(&server).map(|s| s.timeout).unwrap_or(0);
+        let silence = self.serves.get(&server).map(|s| s.silence).unwrap_or(0);
         // A peer that has not even taken the start by now is away; one that
         // has says nothing about its program.
         let away = self.nodes[server].peer.is_some() && self.peers.as_ref().is_some_and(|p| !p.serve_taken(server, gen));
-        self.start_failed(server, gen, format!("no ready within {} ms", timeout), away);
+        self.start_failed(server, gen, format!("no ready within {} ms", silence), away);
     }
 
     /// A start failed (no ready, a `ready` of the wrong shape, a spawn that
@@ -6084,18 +6112,18 @@ impl Engine {
 
     /// An attempt did not reach the peer of a serve: try again soon, and from
     /// the first such attempt on a call waits no longer than the neuron's
-    /// `timeout`, counted from when it began to wait or the process was lost,
+    /// `silence` (its `timeout` without one), counted from when it began to wait or the process was lost,
     /// whichever is later.
     fn peer_is_away(&mut self, server: usize) {
         let Some(s) = self.serves.get_mut(&server) else { return };
         s.away += 1;
-        let (attempts, timeout, down_at) = (s.away, s.timeout, s.down_at);
+        let (attempts, silence, down_at) = (s.away, s.silence, s.down_at);
         if attempts == 1 {
             s.outage += 1;
             let outage = s.outage;
             for work in s.queue.clone() {
                 let since = self.works[work].queued_at.max(down_at);
-                self.arm(self.now.max(since + timeout), Wake::AwayLimit { work, outage });
+                self.arm(self.now.max(since + silence), Wake::AwayLimit { work, outage });
             }
         }
         self.arm(self.now + backoff(attempts).min(AWAY_RETRY_MS), Wake::RestartDue { server });
@@ -6470,12 +6498,12 @@ impl Engine {
         }
         // The next tick is due pingEvery after this one.
         self.arm(self.now + self.ping_every, Wake::PingTick { server, gen });
-        let (busy, ping_open, timeout, ping_n) = {
+        let (busy, ping_open, silence, ping_n) = {
             let s = self.serves.get(&server).expect("server");
             (
-                s.cur.as_ref().map(|p| !p.slots.is_empty()).unwrap_or(true),
+                !s.asked_while_busy && s.cur.as_ref().map(|p| !p.slots.is_empty()).unwrap_or(true),
                 s.ping_open,
-                s.timeout,
+                s.silence,
                 s.ping_n,
             )
         };
@@ -6483,7 +6511,7 @@ impl Engine {
             return;
         }
         // A tick is skipped while an earlier ping is unanswered; a ping is
-        // sent only when nothing is running.
+        // sent only when nothing is running, or to a neuron with a `silence`.
         let n = ping_n + 1;
         let pong = {
             let s = self.serves.get_mut(&server).expect("server");
@@ -6503,7 +6531,7 @@ impl Engine {
         } else if let Some(pong) = pong {
             self.arm(self.now + pong, Wake::PongArrive { server, gen, n });
         }
-        self.arm(self.now + timeout, Wake::PongDeadline { server, gen, n });
+        self.arm(self.now + silence, Wake::PongDeadline { server, gen, n });
     }
 
     fn fire_pong_arrive(&mut self, server: usize, gen: usize, n: u64) {
@@ -6523,8 +6551,11 @@ impl Engine {
         }
     }
 
-    /// No pong within timeout is a hang: the process is killed and restarted
-    /// (3.2); a pong deadline is not work and does not keep a finished run
+    /// No pong within the neuron's `silence` (its `timeout` without one) is a
+    /// hang: the process is killed and restarted (3.2). With a `silence`, a
+    /// message written since then says that the process is alive, and the wait
+    /// begins again from that message: a ping may stand behind lines the
+    /// program has not read yet. A pong deadline is not work and does not keep a finished run
     /// open.
     fn fire_pong_deadline(&mut self, server: usize, gen: usize, n: u64) {
         let ok = self
@@ -6534,6 +6565,13 @@ impl Engine {
             .unwrap_or(false);
         if !ok {
             return;
+        }
+        if let Some(s) = self.serves.get(&server).filter(|s| s.asked_while_busy) {
+            let until = s.heard.map_or(0, |at| at.saturating_add(s.silence));
+            if until > self.now {
+                self.arm(until, Wake::PongDeadline { server, gen, n });
+                return;
+            }
         }
         self.process_down(server, true, true);
     }

@@ -557,12 +557,12 @@ the machines that execute some of the network's neurons, and
   worker does not ask.
 - **A `serve` is back when its peer is.** A peer is *away* when it cannot be
   reached, when it says nothing to a new connection for 5 s (or the neuron's
-  `timeout`, if shorter), or when the connection is lost before the program is
+  `silence`, or its `timeout` without one, if shorter), or when the connection is lost before the program is
   ready. That is not a program that does not start: it does not count towards
   the five failed starts (3.2), nor does a connection lost soon after the
   start. The engine tries again at most 2 s after the last attempt, for as long
   as the run is open. Meanwhile an input waits as long as the neuron's
-  `timeout`, then fails with code `start`, never started. The program that
+  `silence` (its `timeout` without one), then fails with code `start`, never started. The program that
   answers afterwards is a new one, without the old one's state. An outage has
   two `restart` notes: the first attempt, and the start that reached the peer.
   While a run is starting, a peer that is away counts as any failed start: the
@@ -581,6 +581,10 @@ the machines that execute some of the network's neurons, and
 - **Whose timeout it is.** The caller's: it reports a placed call's `timeout` and
   cancels the call. The worker keeps only a backstop 5 s later, for a caller that
   is not heard from, so its own count of the same time is never an `inner` error.
+- **How long a call may be.** A worker says the longest call it runs in its hello (`longest`, ms: a week since
+  decision 0042). One from before says nothing and cuts a longer call down to an hour, so the caller does not send it
+  one: the call fails at once, never started, with both numbers in its message. A placed `serve` has no such limit: its
+  caller counts its calls' time, and its pings are lines like any other.
 - **What is not placed.** `http` and `human` neurons, and a composed
   node inside another network (an instance is placed whole). The ground does not
   replicate, budgets are the driver's, and quiescence is single-machine. The rest

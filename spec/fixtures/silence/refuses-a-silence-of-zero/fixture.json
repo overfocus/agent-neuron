@@ -1,0 +1,9 @@
+{
+  "fixture": 0,
+  "description": "`silence` is an integer from 1 to 3600000 (2.4).",
+  "refuses": true,
+  "inputs": [
+    {"at":0,"source":"s","payload":1}
+  ],
+  "expect": []
+}

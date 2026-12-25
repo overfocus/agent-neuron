@@ -1,0 +1,25 @@
+{
+  "version": "0.16",
+  "name": "refuses-a-timeout-over-a-week",
+  "description": "No call may be longer than a week (2.4).",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "a",
+      "serve": [
+        "neuron-a"
+      ],
+      "timeout": 604800001,
+      "silence": 300
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "a"
+    }
+  ]
+}

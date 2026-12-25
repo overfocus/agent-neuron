@@ -1,0 +1,25 @@
+{
+  "version": "0.16",
+  "name": "a-busy-neuron-that-pongs-runs-on",
+  "description": "A neuron with `silence` that answers each ping while it works is not hung, however many silences its call lasts.",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "a",
+      "serve": [
+        "neuron-a"
+      ],
+      "timeout": 5000,
+      "silence": 300
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "a"
+    }
+  ]
+}
