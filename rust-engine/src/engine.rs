@@ -470,7 +470,15 @@ fn first_line_of(start: &Value) -> Value {
 /// Why a scripted first line is not the `ready` the engine's `hello` (v 1)
 /// asks for (SPEC 3.2), or None when it is.
 fn ready_line_error(line: &Value) -> Option<String> {
-    if line.get("type").and_then(Value::as_str) != Some("ready") {
+    let kind = line.get("type").and_then(Value::as_str);
+    // A program that says why it cannot start (an `error` of the process
+    // itself, one without `re`) is quoted: nobody else knows.
+    if kind == Some("error") && !line.has("re") {
+        if let Some(why) = line.get("message").and_then(Value::as_str) {
+            return Some(trim_500(why));
+        }
+    }
+    if kind != Some("ready") {
         return Some("the first line is not a ready object".into());
     }
     if line.get("v").and_then(Value::as_i64) != Some(1) {

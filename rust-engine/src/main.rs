@@ -10,6 +10,7 @@
 // that never holds the run up, and the trace file when asked, with the
 // events-vs-trace-vs-stream self-check.
 use rust_engine::mcp;
+use rust_engine::mcp_neuron;
 use rust_engine::mounts;
 use rust_engine::run::{self, RunOpts};
 use rust_engine::runner;
@@ -24,6 +25,8 @@ fn usage() -> ! {
     eprintln!("       neuron-engine desk --asks <folder> --as <person> --key <ssh key file>");
     eprintln!("       neuron-engine approval verify <ask> <answer> --grants <json>");
     eprintln!("       neuron-engine mcp [--listen <host:port>]");
+    eprintln!("       neuron-engine mcp-neuron --tool <name>... (--url <http url> | --url-env <NAME>) [--bearer-env <NAME>]");
+    eprintln!("       neuron-engine mcp-neuron --tool <name>... -- <command> [args]...");
     eprintln!("       neuron-engine peer --listen <host:port> --token <hex> [--name <name>]");
     eprintln!("       neuron-engine --version");
     std::process::exit(2);
@@ -65,6 +68,7 @@ fn main() {
         "approval" => approval::main(&args[1..]),
         "desk" => approver::main(&args[1..]),
         "mcp" => mcp::main(&args[1..]),
+        "mcp-neuron" => mcp_neuron::main(&args[1..]),
         "peer" => peers::main(&args[1..]),
         // One line of three words, which tools read as such; `--contract`
         // adds the contract the binary embeds, as JSON (decision 0029).

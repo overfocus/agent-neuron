@@ -182,6 +182,7 @@ neuron-engine approval verify <ask> <answer> --grants <json>   # a signed answer
 neuron-engine --version                             # `neuron-engine <version> <commit>`: the release and the commit it was built from
 neuron-engine --version --contract                  # one JSON object: versions, format minor, the SHA-256 of the contract it embeds (decision 0029)
 neuron-engine mcp                                   # the M3 server on stdin/stdout
+neuron-engine mcp-neuron --tool <name>... (--url <url> | --url-env <NAME> | -- <command>) [--bearer-env <NAME>]  # a neuron: a client of one MCP server
 neuron-engine peer --listen 127.0.0.1:7301 --token <hex> [--name b]   # a peer (P0, decision 0013); programs start where it was started
 neuron-engine peer --listen 127.0.0.1:7302 --token <hex> --network f.network.json [--peers g.json]  # a peer that is one neuron (P0.5)
 cd .. && npm run demo:p2p                            # three peers + a driver, the nested graph demo
