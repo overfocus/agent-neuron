@@ -2011,8 +2011,8 @@ text alone; they are deleted, and this appendix, which listed how each differed,
 to the text, what it leaves out and what it chose where the text is silent. Its own account, with the reasons, is
 `rust-engine/README.md`.
 
-- **Neuron kinds**: all of them. `source`, `run`, `serve`, `network` and the `neuron` kind; `http` over plain HTTP
-  (`https` is refused: the engine has no TLS); `human` on the desk, the page of Appendix D, whose address `run`
+- **Neuron kinds**: all of them. `source`, `run`, `serve`, `network` and the `neuron` kind; `http`, where an
+  `https` URL goes through the system's `curl`, and without one the run is refused; `human` on the desk, the page of Appendix D, whose address `run`
   prints on stderr. The conformance runner scripts a person instead (CONFORMANCE 5.5), and `spec/fixtures/human/`
   holds its fixtures.
 - **The page host** ([decision 0033](decisions/0033-the-page-host.md)): the scripted host with its programs
@@ -2080,7 +2080,7 @@ to the text, what it leaves out and what it chose where the text is silent. Its 
   `run_network`, `start_run`, `poll_run`, `read_trace`) and this text, CONFORMANCE, TRACE and the schema as
   resources. The text does not specify it.
 - **The MCP neuron** (`neuron-engine mcp-neuron`, [decision 0043](decisions/0043-a-neuron-that-calls-an-mcp-server.md)):
-  a level 1 program (3.2) that calls the tools of one MCP server, on stdio or over plain HTTP. A network names it as a
+  a level 1 program (3.2) that calls the tools of one MCP server, on stdio or over HTTP. A network names it as a
   `serve` command, with `--tool` for each tool it may call. An input is `{"tool", "arguments", "carry"}` and the answer
   `{"tool", "result", "carry"}`, `carry` handed back unread. A request that was sent and whose outcome never came ends the
   process, so an `effect` is `unknown` (11.3) and never an `error`. The text does not specify it.

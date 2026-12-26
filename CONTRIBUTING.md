@@ -222,7 +222,8 @@ by them.
   `spawn_group` starts them one at a time there (past a start that hangs, after a second). Sockets have the same gap:
   end a connection with `shutdown`, not only by a drop.
 - The engine is POSIX only (process groups): macOS or Linux. Confinement
-  (`run --confine`) is macOS only. `https` is refused (no TLS in a std-only crate).
+  (`run --confine`) is macOS only. `https` goes through the system's
+  `curl` (`src/curl.rs`), since a std-only crate has no TLS: a run that needs it is refused without it.
 - A program gets only `PATH` and the names in its `env`, so a Python neuron
   needs `python3` on `PATH`.
 - `engine run` reads inputs with `at` relative to the start of the run, and the

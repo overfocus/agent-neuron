@@ -1618,8 +1618,8 @@ impl Engine {
     /// Load the outer network and every composed file it names. On the virtual
     /// host (conformance) an `http` neuron refuses the run as before: the
     /// fixtures have no page for the network. On the real host the run
-    /// performs http calls (M2), and only a `https://` one is refused, for a
-    /// std-only engine has no TLS. A `human` neuron runs for real: the desk
+    /// performs http calls (M2), and an `https://` one needs the system's
+    /// `curl` (decision 0044): without it the run is refused. A `human` neuron runs for real: the desk
     /// of decision 0008 is opened here, one page for the run, on 127.0.0.1
     /// only, and the run's stderr carries its address.
     pub fn plant(&mut self, outer: &Network, files: &NetFiles, base: Option<&PathBuf>) -> Result<(), String> {
@@ -1700,6 +1700,10 @@ impl Engine {
                 }
             }
         }
+        let https = |n: &INode| matches!(&n.kind, Kind::Http(url) if url.starts_with("https://"));
+        let no_curl = (self.is_real() && self.nodes.iter().any(https))
+            .then(crate::curl::ready)
+            .and_then(Result::err);
         let bad: Option<String> = self.nodes.iter().find_map(|n| match &n.kind {
             Kind::Http(url) => {
                 if !self.is_real() {
@@ -1707,13 +1711,9 @@ impl Engine {
                         "the network has an http neuron ('{}'), which this engine does not run",
                         n.display
                     ))
-                } else if url.starts_with("https://") {
-                    Some(format!(
-                        "the http neuron '{}' names '{url}', and this engine has no TLS (it is std-only; http:// only)",
-                        n.display
-                    ))
                 } else {
-                    None
+                    let why = no_curl.as_ref().filter(|_| https(n))?;
+                    Some(format!("the http neuron '{}' names '{url}', and {why}", n.display))
                 }
             }
             _ => None,
@@ -5913,6 +5913,10 @@ impl Engine {
                     None => Err("no peers table for a placed neuron".into()),
                 }
             } else {
+                #[cfg(unix)]
+                if let Some(why) = crate::mcp_neuron::caution(&cmd).filter(|_| gen == 1) {
+                    host::say(&format!("warning: '{display}': {why}"));
+                }
                 self.host()
                     .l1_begin(node, gen, &hello, &cmd, cwd.as_deref(), &env, &settings)
                     .map(Some)

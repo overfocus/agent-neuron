@@ -18,7 +18,8 @@
 //   - the request was sent and its outcome never came: the process ends, which
 //     the engine reports as `crash`, and as `unknown` for an effect. A request
 //     is never sent twice, but for one the server refused for its session.
-use crate::http::{host_with_port, parse_url};
+use crate::curl::{self, Curl};
+use crate::http::{host_with_port, is_https, parse_url};
 use crate::json::{self, Obj, Value};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Shutdown, TcpStream, ToSocketAddrs};
@@ -35,7 +36,7 @@ const HEAD_CAP: u64 = 32_768;
 /// How long a courtesy (a cancellation, the end of a session) may take.
 const COURTESY: Duration = Duration::from_secs(1);
 
-const USAGE: &str = "usage: neuron-engine mcp-neuron --tool <name>... (--url <http url> | --url-env <NAME>) [--bearer-env <NAME>]
+const USAGE: &str = "usage: neuron-engine mcp-neuron --tool <name>... (--url <url> | --url-env <NAME>) [--bearer-env <NAME>]
        neuron-engine mcp-neuron --tool <name>... -- <command> [args]...";
 
 /// Why a call has no result.
@@ -86,11 +87,8 @@ fn options(args: &[String], env: impl Fn(&str) -> Option<String>) -> Result<Opts
     }
     let server = match (url, command) {
         (Some(url), None) => {
-            if url.starts_with("https://") {
-                return Err("https is not supported (the engine has no TLS): use a server on stdio that speaks it, after `--`".into());
-            }
-            if parse_url(&url).is_none() {
-                return Err(format!("not a plain http URL: '{url}'"));
+            if parse_url(&url).is_none() && !is_https(&url) {
+                return Err(format!("not an http or https URL: '{url}'"));
             }
             if bearer.as_ref().is_some_and(|b| b.contains(|c: char| c.is_control())) {
                 return Err("the bearer key has a control character in it".into());
@@ -103,11 +101,17 @@ fn options(args: &[String], env: impl Fn(&str) -> Option<String>) -> Result<Opts
     Ok(Opts { tools, server })
 }
 
+/// What a cancel closes.
+enum Way {
+    Sock(TcpStream),
+    Curl(curl::Stop),
+}
+
 /// One call, as the thread that reads the engine's lines can stop it.
 #[derive(Default)]
 struct Call {
     cancelled: AtomicBool,
-    sock: Mutex<Option<TcpStream>>,
+    way: Mutex<Option<Way>>,
 }
 
 impl Call {
@@ -116,14 +120,15 @@ impl Call {
     }
     fn cancel(&self) {
         self.cancelled.store(true, Ordering::SeqCst);
-        if let Some(s) = self.sock.lock().unwrap_or_else(|e| e.into_inner()).take() {
-            let _ = s.shutdown(Shutdown::Both);
+        match self.way.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            Some(Way::Sock(s)) => drop(s.shutdown(Shutdown::Both)),
+            Some(Way::Curl(c)) => c.stop(),
+            None => {}
         }
     }
-    /// From here a cancel can close `s`. False when it came already.
-    fn holds(&self, s: &TcpStream) -> bool {
-        let mut slot = self.sock.lock().unwrap_or_else(|e| e.into_inner());
-        *slot = s.try_clone().ok();
+    /// From here a cancel can close `way`. False when it came already.
+    fn holds(&self, way: Option<Way>) -> bool {
+        *self.way.lock().unwrap_or_else(|e| e.into_inner()) = way;
         !self.cancelled()
     }
 }
@@ -135,9 +140,7 @@ enum Line {
 
 enum Link {
     Http {
-        host: String,
-        port: u16,
-        path: String,
+        url: String,
         bearer: Option<String>,
         session: Option<String>,
     },
@@ -157,16 +160,11 @@ struct Client {
 impl Client {
     fn new(server: Server) -> Result<Client, String> {
         let link = match server {
-            Server::Http { url, bearer } => {
-                let (host, port, path) = parse_url(&url).ok_or("not a plain http URL")?;
-                Link::Http {
-                    host,
-                    port,
-                    path,
-                    bearer,
-                    session: None,
-                }
-            }
+            Server::Http { url, bearer } => Link::Http {
+                url,
+                bearer,
+                session: None,
+            },
             Server::Stdio(command) => {
                 // In this neuron's own process group on purpose: what ends the
                 // neuron ends its server.
@@ -382,39 +380,49 @@ impl Client {
     }
 
     fn send(&self, verb: &str, message: &str, call: &Call, limit: Option<Duration>) -> Result<Response, Fail> {
-        let Link::Http {
-            host,
-            port,
-            path,
-            bearer,
-            session,
-        } = &self.link
-        else {
+        let Link::Http { url, bearer, session } = &self.link else {
             unreachable!()
         };
-        let mut s = connect(host, *port, limit).map_err(Refused)?;
-        if !call.holds(&s) {
+        let key = bearer.as_ref().map(|b| format!("Bearer {b}"));
+        let mut headers = vec![
+            ("Content-Type", "application/json"),
+            ("Accept", "application/json, text/event-stream"),
+        ];
+        headers.extend(key.as_deref().map(|k| ("Authorization", k)));
+        headers.extend(session.as_deref().map(|id| ("Mcp-Session-Id", id)));
+        if self.open {
+            headers.push(("MCP-Protocol-Version", PROTOCOL));
+        }
+        let Some((host, port, path)) = parse_url(url) else {
+            let mut c = Curl::start(limit, false).map_err(Refused)?;
+            if !call.holds(Some(Way::Curl(c.stopper()))) {
+                return Err(Cancelled);
+            }
+            c.send(&curl::Request {
+                url,
+                verb,
+                headers: &headers,
+                body: message,
+            });
+            return Response::read(Box::new(c));
+        };
+        let mut s = connect(&host, port, limit).map_err(Refused)?;
+        if !call.holds(s.try_clone().ok().map(Way::Sock)) {
             return Err(Cancelled);
         }
         let _ = s.set_nodelay(true);
         let _ = s.set_read_timeout(limit);
         let _ = s.set_write_timeout(limit);
         let mut head = format!(
-            "{verb} {path} HTTP/1.1\r\nHost: {}\r\nContent-Type: application/json\r\nAccept: application/json, text/event-stream\r\nConnection: close\r\nContent-Length: {}\r\n",
-            host_with_port(host, *port),
+            "{verb} {path} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\nContent-Length: {}\r\n",
+            host_with_port(&host, port),
             message.len()
         );
-        if let Some(b) = bearer {
-            head += &format!("Authorization: Bearer {b}\r\n");
-        }
-        if let Some(id) = session {
-            head += &format!("Mcp-Session-Id: {id}\r\n");
-        }
-        if self.open {
-            head += &format!("MCP-Protocol-Version: {PROTOCOL}\r\n");
+        for (k, v) in headers {
+            head += &format!("{k}: {v}\r\n");
         }
         s.write_all(format!("{head}\r\n{message}").as_bytes()).map_err(lost)?;
-        Response::read(s)
+        Response::read(Box::new(s))
     }
 
     /// The end: the server is told, and one on stdio is not left behind.
@@ -439,6 +447,9 @@ impl Client {
 }
 
 fn lost(e: std::io::Error) -> Fail {
+    if curl::never_sent(&e) {
+        return Refused(format!("cannot reach the server: {e}"));
+    }
     Lost(format!("the connection to the server broke: {e}"))
 }
 
@@ -490,10 +501,10 @@ struct Response {
 }
 
 impl Response {
-    fn read(s: TcpStream) -> Result<Response, Fail> {
+    fn read(s: Box<dyn Read>) -> Result<Response, Fail> {
         let mut r = BufReader::new(s);
         let mut left = HEAD_CAP;
-        let mut line = |r: &mut BufReader<TcpStream>| -> Result<String, Fail> {
+        let mut line = |r: &mut BufReader<Box<dyn Read>>| -> Result<String, Fail> {
             let mut b = Vec::new();
             let n = r.by_ref().take(left).read_until(b'\n', &mut b).map_err(lost)?;
             left -= n as u64;
@@ -667,6 +678,26 @@ fn die(why: &str) -> ! {
     std::process::exit(1);
 }
 
+/// What the engine says as it first starts `command`, if that is this neuron
+/// and its key would cross a network in the clear (decision 0044). The engine
+/// says it because nobody reads a neuron's stderr.
+pub fn caution(command: &[String]) -> Option<String> {
+    let [program, sub, args @ ..] = command else { return None };
+    if sub != "mcp-neuron" || !program.ends_with("neuron-engine") {
+        return None;
+    }
+    let Server::Http { url, bearer: Some(_) } = options(args, |n| std::env::var(n).ok()).ok()?.server else {
+        return None;
+    };
+    let (host, ..) = parse_url(&url).filter(|(host, ..)| !this_machine(host))?;
+    Some(format!("its key goes to {host} over plain http, where the network can read it"))
+}
+
+fn this_machine(host: &str) -> bool {
+    let ip = host.trim_matches(['[', ']']).parse::<std::net::IpAddr>();
+    host.eq_ignore_ascii_case("localhost") || ip.is_ok_and(|ip| ip.is_loopback())
+}
+
 /// The end before `ready`, with the reason where the engine will quote it.
 fn not_ready(why: &str) -> ! {
     say(Obj::new().str("type", "error").str("message", why));
@@ -749,8 +780,8 @@ mod tests {
             (vec!["--tool", "a"], "usage"),
             (vec!["--tool", "a", "--"], "usage"),
             (vec!["--tool", "a", "--url", "http://h", "--", "server"], "usage"),
-            (vec!["--tool", "a", "--url", "https://h/mcp"], "https"),
-            (vec!["--tool", "a", "--url", "ftp://h"], "not a plain http"),
+            (vec!["--tool", "a", "--url", "https://me@h/mcp"], "not an http"),
+            (vec!["--tool", "a", "--url", "ftp://h"], "not an http"),
             (vec!["--tool", "a", "--url-env", "UNSET"], "UNSET is not set"),
             (
                 vec!["--tool", "a", "--url", "http://h", "--bearer-env", "UNSET"],
@@ -760,6 +791,16 @@ mod tests {
         ] {
             let e = opts(&args).err().unwrap_or_else(|| panic!("{args:?} passed"));
             assert!(e.contains(why), "{args:?}: {e}");
+        }
+    }
+
+    #[test]
+    fn only_this_machine_gets_a_key_over_plain_http_unremarked() {
+        for h in ["localhost", "127.0.0.1", "127.1.2.3", "[::1]"] {
+            assert!(this_machine(h), "{h}");
+        }
+        for h in ["10.0.0.1", "localhost.example", "tortoise", "0.0.0.0"] {
+            assert!(!this_machine(h), "{h}");
         }
     }
 

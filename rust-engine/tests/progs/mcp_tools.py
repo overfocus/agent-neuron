@@ -1,7 +1,8 @@
 """An MCP server with a few tools, on stdio (no argument) or Streamable HTTP (`http <mode>`, its port on stdout).
-What reaches it goes to the file named by MCP_LOG, a line each. Modes: json, sse, forgets (its session, once)."""
+Over TLS with the certificate and key in the file TLS_CERT. What reaches it goes to the file named by MCP_LOG, a line each. Modes: json, sse, forgets (its session, once)."""
 import json
 import os
+import ssl
 import sys
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -75,7 +76,8 @@ class Http(BaseHTTPRequestHandler):
             return self.send(404, b"no such session")
         if m["method"] == "tools/call" and m["params"]["name"] == "dies":
             log("tools/call dies")
-            return self.connection.close()
+            self.close_connection = True
+            return self.connection.shutdown(2)
         r = reply(m)
         if r is None:
             return self.send(202)
@@ -101,6 +103,10 @@ if len(sys.argv) > 1:
     MODE = sys.argv[2]
     Http.forgets = MODE == "forgets"
     server = ThreadingHTTPServer(("127.0.0.1", 0), Http)
+    if os.environ.get("TLS_CERT"):
+        tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        tls.load_cert_chain(os.environ["TLS_CERT"])
+        server.socket = tls.wrap_socket(server.socket, server_side=True)
     print(server.server_address[1], flush=True)
     server.serve_forever()
 print("a line that is not JSON", flush=True)

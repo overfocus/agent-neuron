@@ -11,8 +11,12 @@
 #   deep       HTTP 200, 100,000 nested arrays (under the byte cap)
 #   slow <ms>  the request waits <ms>, then answers "json"
 #   hang <ms>  the request waits <ms>, then answers "json" and keeps reading
+#   cut        a 200 that stops in the middle of its body
+# Over TLS with the certificate and key in the file TLS_CERT, if it is set.
 import json
+import os
 import socketserver
+import ssl
 import sys
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -52,6 +56,14 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
+        elif mode == "cut":
+            self.send_response(200)
+            self.send_header("Content-Length", "100")
+            self.end_headers()
+            self.wfile.write(b'{"half": ')
+            self.wfile.flush()
+            self.close_connection = True
+            self.connection.shutdown(2)
         elif mode == "empty":
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
@@ -126,6 +138,10 @@ class Server(HTTPServer):
 if __name__ == "__main__":
     MODE = sys.argv[1] if len(sys.argv) > 1 else "json"
     server = Server(("127.0.0.1", 0), Handler)
+    if os.environ.get("TLS_CERT"):
+        tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        tls.load_cert_chain(os.environ["TLS_CERT"])
+        server.socket = tls.wrap_socket(server.socket, server_side=True)
     print(server.server_address[1], flush=True)
     try:
         server.serve_forever()

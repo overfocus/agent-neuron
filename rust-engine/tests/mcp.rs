@@ -998,7 +998,9 @@ fn run_network_answers_sync() {
 
 #[test]
 fn run_network_refuses_the_subjects_files() {
-    let mut c = Client::start();
+    let mut command = Command::new(engine());
+    command.arg("mcp").env("PATH", "/nowhere");
+    let mut c = Client::start_command(&mut command);
     handshake(&mut c);
     let temp = Temp::new("refusals");
     // A file that does not check: the diagnostics of the load are the reason.
@@ -1009,7 +1011,7 @@ fn run_network_refuses_the_subjects_files() {
     assert_eq!(body.get("status").and_then(|s| s.as_str()), Some("refused"));
     let reason = body.get("reason").and_then(|r| r.as_str()).expect("reason").to_string();
     assert!(reason.starts_with("cannot run: "), "{reason}");
-    // An `https://` neuron: the honest refusal of a std-only engine.
+    // An `https://` neuron, and no `curl` on this server's PATH (decision 0044).
     let tls = temp.write(
         "tls.json",
         &network("tls", &[("h", "\"http\"", "\"https://example.com/hook\"", "")]),
@@ -1018,7 +1020,7 @@ fn run_network_refuses_the_subjects_files() {
     let (body, is_error) = c.tool_body(&reply);
     assert!(is_error, "{}", json::write(&body));
     let reason = body.get("reason").and_then(|r| r.as_str()).expect("reason").to_string();
-    assert!(reason.contains("no TLS"), "{reason}");
+    assert!(reason.contains("`curl`"), "{reason}");
     // And a network with a `human` neuron: no desk on this surface, with the
     // desk refusal's extra clause about the MCP route.
     let person = temp.write("person.json", &network("person", &[("ask", "\"human\"", "true", "")]));

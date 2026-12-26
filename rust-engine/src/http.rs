@@ -2,8 +2,9 @@
 // request per call. The input value (3.1) is POSTed as `application/json` to
 // the neuron's URL; the reply is read whole, under a size cap, and shaped per
 // 7.2 on the engine's side. Redirects are not followed; there is no
-// authentication; `https://` never reaches this file (the run refuses such a
-// network at its start: a std-only engine has no TLS).
+// authentication. An `https://` call goes out through the system's `curl`, one
+// process a call (`curl.rs`, decision 0044), and its response is read here as a
+// socket's is.
 //
 // Connections are kept (decision 0030): per origin (host and port) worker
 // threads, each holding one keep-alive connection. A call goes to an idle
@@ -28,6 +29,7 @@
 // call times out only when strictly longer, 6.1's `timed out after N ms`, the
 // outcome at the same instant winning, 6.2 rule 7). What a cancelled or
 // deadlined thread read (a late reply) is discarded and frees nothing.
+use crate::curl::{self, Curl};
 use crate::host;
 use crate::json;
 use std::collections::{HashMap, VecDeque};
@@ -65,10 +67,11 @@ pub enum HttpOut {
 }
 
 /// A started request that a cancel can abort: the socket is shut down both
-/// ways. A cancel that arrives while the name is resolving or the connection
+/// ways, or its `curl` is ended. A cancel that arrives while the name is resolving or the connection
 /// opening cannot interrupt that step; the thread stops at its next check.
 pub struct Cancel {
     sock: Arc<Mutex<Option<TcpStream>>>,
+    curl: Arc<Mutex<Option<curl::Stop>>>,
     cancelled: Arc<AtomicBool>,
 }
 
@@ -76,17 +79,21 @@ impl Cancel {
     fn new() -> Cancel {
         Cancel {
             sock: Arc::new(Mutex::new(None)),
+            curl: Arc::new(Mutex::new(None)),
             cancelled: Arc::new(AtomicBool::new(false)),
         }
     }
 
-    /// Shut the socket down both ways and mark the request cancelled.
+    /// Shut the socket down both ways, or end the `curl`, and mark the request cancelled.
     pub fn cancel(&self) {
         self.cancelled.store(true, Ordering::SeqCst);
         if let Ok(mut slot) = self.sock.lock() {
             if let Some(s) = slot.take() {
                 let _ = s.shutdown(std::net::Shutdown::Both);
             }
+        }
+        if let Some(c) = self.curl.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            c.stop();
         }
     }
 }
@@ -95,6 +102,7 @@ impl Cancel {
     fn handle(&self) -> Cancel {
         Cancel {
             sock: self.sock.clone(),
+            curl: self.curl.clone(),
             cancelled: self.cancelled.clone(),
         }
     }
@@ -138,6 +146,21 @@ pub fn begin(post: host::Post, idx: usize, url: &str, body: &[u8], deadline: Dur
         started: std::time::Instant::now(),
         deadline,
     };
+    if is_https(url) {
+        let (u, body, c, late) = (url.to_string(), body.to_vec(), cancel.handle(), post.clone());
+        let started = host::spawn_thread("https", move || {
+            let out = over_curl(&u, &body, &budget, &c);
+            // As a worker's: a cancelled call reports nothing.
+            if let (Some(out), false) = (out, cancelled(&c)) {
+                post.post(host::Ev::HttpDone { idx, out });
+            }
+        });
+        if let Err(why) = started {
+            let out = HttpOut::Err(format!("http: {why}"));
+            late.post(host::Ev::HttpDone { idx, out });
+        }
+        return cancel;
+    }
     let Some((host, port, path)) = parse_url(url) else {
         // Nothing to wait for: the answer is posted now, for the engine's
         // next pump (a fresh cancel cannot have been called yet).
@@ -223,6 +246,25 @@ fn worker(origin: OriginRef) {
             job.post.post(host::Ev::HttpDone { idx: job.idx, out });
         }
     }
+}
+
+/// One `https` call, its response read from its own `curl`.
+fn over_curl(url: &str, body: &[u8], budget: &Budget, cancel: &Cancel) -> Option<HttpOut> {
+    let mut c = match Curl::start(Some(budget.left()?), true) {
+        Ok(c) => c,
+        Err(why) => return Some(HttpOut::Err(format!("http: {why}"))),
+    };
+    *cancel.curl.lock().unwrap_or_else(|e| e.into_inner()) = Some(c.stopper());
+    if cancelled(cancel) {
+        return None;
+    }
+    c.send(&curl::Request {
+        url,
+        verb: "POST",
+        headers: &[("Content-Type", "application/json")],
+        body: &String::from_utf8_lossy(body),
+    });
+    read_response(&mut c, budget, cancel, &mut false, &mut false)
 }
 
 fn cancelled(c: &Cancel) -> bool {
@@ -392,8 +434,13 @@ pub(crate) fn host_with_port(host: &str, port: u16) -> String {
     }
 }
 
-/// `http://host[:port][/path]` only — the caller never hands this `https://`
-/// (the run refuses one), and a URL that needs user info or escapes is
+/// An `https://` URL that is otherwise one `parse_url` takes.
+pub(crate) fn is_https(url: &str) -> bool {
+    url.strip_prefix("https://")
+        .is_some_and(|rest| parse_url(&format!("http://{rest}")).is_some())
+}
+
+/// `http://host[:port][/path]` only, and a URL that needs user info or escapes is
 /// refused here as unusable (3.3 has no authentication).
 pub(crate) fn parse_url(url: &str) -> Option<(String, u16, String)> {
     let rest = url.strip_prefix("http://")?;
@@ -429,7 +476,7 @@ pub(crate) fn parse_url(url: &str) -> Option<(String, u16, String)> {
 /// reader's surplus is never thrown away. The deadline holds throughout; at
 /// it the client stops and returns `None` (the engine's timeout owns the
 /// call).
-fn read_response(s: &mut TcpStream, budget: &Budget, cancel: &Cancel, keep: &mut bool, early: &mut bool) -> Option<HttpOut> {
+fn read_response(s: &mut dyn Wire, budget: &Budget, cancel: &Cancel, keep: &mut bool, early: &mut bool) -> Option<HttpOut> {
     let out = read_response_inner(s, budget, cancel, keep, early);
     if !matches!(out, Some(HttpOut::Answer(_)) | Some(HttpOut::Quiet)) {
         *keep = false;
@@ -437,7 +484,7 @@ fn read_response(s: &mut TcpStream, budget: &Budget, cancel: &Cancel, keep: &mut
     out
 }
 
-fn read_response_inner(s: &mut TcpStream, budget: &Budget, cancel: &Cancel, keep: &mut bool, early: &mut bool) -> Option<HttpOut> {
+fn read_response_inner(s: &mut dyn Wire, budget: &Budget, cancel: &Cancel, keep: &mut bool, early: &mut bool) -> Option<HttpOut> {
     let mut head: Vec<u8> = Vec::new();
     let mut buf = [0u8; 8192];
     let head_done = loop {
@@ -447,7 +494,7 @@ fn read_response_inner(s: &mut TcpStream, budget: &Budget, cancel: &Cancel, keep
         if head.len() > HEAD_CAP {
             return Some(HttpOut::Err(format!("http: the response head is over {HEAD_CAP} bytes")));
         }
-        let _ = s.set_read_timeout(Some(budget.left()?));
+        s.wait_at_most(budget.left()?);
         match s.read(&mut buf) {
             Ok(0) => {
                 *early = head.is_empty();
@@ -459,6 +506,9 @@ fn read_response_inner(s: &mut TcpStream, budget: &Budget, cancel: &Cancel, keep
                     return None;
                 }
                 *early = head.is_empty();
+                if curl::never_sent(&e) {
+                    return Some(HttpOut::Err(format!("http: {e}")));
+                }
                 return Some(HttpOut::Err(format!("http: the response head could not be read: {e}")));
             }
         }
@@ -548,10 +598,27 @@ fn read_response_inner(s: &mut TcpStream, budget: &Budget, cancel: &Cancel, keep
     Some(shape_body(status, &body).unwrap_or(HttpOut::Quiet))
 }
 
+/// What a response is read from: a socket, or a `curl` that carries the call.
+trait Wire: Read {
+    fn wait_at_most(&mut self, left: Duration);
+}
+
+impl Wire for TcpStream {
+    fn wait_at_most(&mut self, left: Duration) {
+        let _ = self.set_read_timeout(Some(left));
+    }
+}
+
+/// Its reads end when it does: at a cancel, which the engine sends at the
+/// call's timeout too, and a second after that by its own clock.
+impl Wire for Curl {
+    fn wait_at_most(&mut self, _: Duration) {}
+}
+
 /// The response body's source: the socket, plus whatever the head reader
 /// already read past the head. `fill` never blocks while bytes are buffered.
 struct Src<'a> {
-    sock: &'a mut TcpStream,
+    sock: &'a mut dyn Wire,
     carry: Vec<u8>,
 }
 
@@ -602,7 +669,7 @@ fn read_plain(src: &mut Src, content_length: Option<usize>, budget: &Budget, can
         if content_length.map(|w| body.len() >= w).unwrap_or(false) {
             break;
         }
-        let _ = src.sock.set_read_timeout(Some(budget.left()?));
+        src.sock.wait_at_most(budget.left()?);
         let n = match src.fill(&mut buf) {
             Ok(n) => n,
             Err(e) => {
@@ -643,7 +710,7 @@ fn read_chunked(src: &mut Src, budget: &Budget, cancel: &Cancel, keep: &mut bool
     let mut buf = [0u8; 8192];
     let mut carry: Vec<u8> = Vec::new();
     let mut read_bytes = |src: &mut Src, carry: &mut Vec<u8>| -> Option<Result<(), HttpOut>> {
-        let _ = src.sock.set_read_timeout(Some(budget.left()?));
+        src.sock.wait_at_most(budget.left()?);
         match src.fill(&mut buf) {
             Ok(0) => Some(Err(HttpOut::Err("http: the chunked body ended mid-chunk".into()))),
             Ok(n) => {

@@ -9,6 +9,7 @@ pub mod asks;
 pub mod check;
 pub mod confine;
 pub mod contract;
+pub mod curl;
 pub mod desk;
 pub mod engine;
 pub mod fixture;
