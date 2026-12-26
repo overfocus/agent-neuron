@@ -475,8 +475,9 @@ MCP, A2A or ANP at their layer.
 
 ### 7.1 Composition with MCP and A2A (proposal)
 
-Everything in this subsection is a proposal. The specification says nothing about MCP, A2A or
-OpenTelemetry today, and none of it is built.
+Everything in this subsection was a proposal. The specification says nothing about A2A or OpenTelemetry today, and
+neither is built. The first item is, as a program the engine ships (`neuron-engine mcp-neuron`,
+[decision 0043](decisions/0043-a-neuron-that-calls-an-mcp-server.md)).
 
 - **A neuron that wraps an MCP tool.** A level 1 adapter that is an MCP client: a `signal` becomes a
   `tools/call`, the result the `answer`, an `isError` result an `error`, and a `cancel` MCP's cancellation

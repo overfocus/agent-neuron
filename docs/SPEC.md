@@ -2079,6 +2079,11 @@ to the text, what it leaves out and what it chose where the text is silent. Its 
   stdio, or over Streamable HTTP with `mcp --listen`. Six tools (`check_network`, `describe_network`,
   `run_network`, `start_run`, `poll_run`, `read_trace`) and this text, CONFORMANCE, TRACE and the schema as
   resources. The text does not specify it.
+- **The MCP neuron** (`neuron-engine mcp-neuron`, [decision 0043](decisions/0043-a-neuron-that-calls-an-mcp-server.md)):
+  a level 1 program (3.2) that calls the tools of one MCP server, on stdio or over plain HTTP. A network names it as a
+  `serve` command, with `--tool` for each tool it may call. An input is `{"tool", "arguments", "carry"}` and the answer
+  `{"tool", "result", "carry"}`, `carry` handed back unread. A request that was sent and whose outcome never came ends the
+  process, so an `effect` is `unknown` (11.3) and never an `error`. The text does not specify it.
 - **Process start failure** (no such executable) is an `exit` error, `exit 127:`
   then the reason; the table in 6.1 has no row for it.
 - **The inside of a composed neuron** is not available from a run: its events are discarded (2.6). An operator's
@@ -2101,7 +2106,7 @@ to the text, what it leaves out and what it chose where the text is silent. Its 
   - the failed-start rule, the over-long line, junk and cancelled calls, and the `restart` note are
     specified in 3.2 and 6.3 (decision 0001 and 0004 give the reasons);
   - before `ready`, any first line other than a valid `ready` (junk, a wrong `v`, a bad
-    `maxInflight`) is a failed start; the engine does not restart a neuron whose first start
+    `maxInflight`) is a failed start, and the message of an `error` without `re` is quoted in the reason; the engine does not restart a neuron whose first start
     fails, it refuses to start. After a later start fails, backoff and the limit of 5 apply;
   - `ping` is sent every 10 s while nothing is running (the text gives no interval;
     `run --ping <ms>` changes it); the time to answer is in 3.2;

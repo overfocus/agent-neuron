@@ -3,6 +3,14 @@
 One section per release (a tag `v0.N.P` on `main`, [decision 0029](docs/decisions/0029-release-identity.md)).
 What each release speaks is in [docs/VERSIONS.md](docs/VERSIONS.md).
 
+## Unreleased
+
+- **`neuron-engine mcp-neuron`** ([decision 0043](docs/decisions/0043-a-neuron-that-calls-an-mcp-server.md)): a neuron that
+  calls the tools of one MCP server, on stdio or over plain HTTP. A network names it as a `serve` command, with each tool
+  it may call and the name of the variable that holds its key.
+- **A neuron that says why it cannot start is quoted.** An `error` without `re` as the first line was reported as
+  "the first line is not a ready object".
+
 ## v0.21.0 (2026-12-25)
 
 Format minor 0.16 (`silence`); trace 1; level 1 protocol 1; peer wire 2. 505 fixtures (18 new, in `silence/`).

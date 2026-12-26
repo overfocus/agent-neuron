@@ -384,7 +384,7 @@ fn exchange(s: &mut TcpStream, job: &Job, keep: &mut bool, early: &mut bool) -> 
     read_response(s, budget, cancel, keep, early)
 }
 
-fn host_with_port(host: &str, port: u16) -> String {
+pub(crate) fn host_with_port(host: &str, port: u16) -> String {
     if port == 80 {
         host.to_string()
     } else {
@@ -395,7 +395,7 @@ fn host_with_port(host: &str, port: u16) -> String {
 /// `http://host[:port][/path]` only — the caller never hands this `https://`
 /// (the run refuses one), and a URL that needs user info or escapes is
 /// refused here as unusable (3.3 has no authentication).
-fn parse_url(url: &str) -> Option<(String, u16, String)> {
+pub(crate) fn parse_url(url: &str) -> Option<(String, u16, String)> {
     let rest = url.strip_prefix("http://")?;
     if rest.contains('@') || rest.contains('\\') || rest.contains(' ') {
         return None;
