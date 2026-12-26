@@ -1,7 +1,7 @@
 # Decision record 0044: `https` through the system's `curl` (2026-12-25)
 
 **Status: decided (Kevin, 2026-12-25): A, the system's `curl`**, for `http` neurons and the MCP neuron together, with a warning
-for a key sent over plain `http`. Not built yet.
+for a key sent over plain `http`. Built on `feat/https-curl`; what building it changed is in the section before the last.
 
 ## The problem
 
@@ -46,7 +46,9 @@ the crate question is reopened there.
 - **`http://` is as it was**: the engine's own client, with its kept connections. `https://` goes to `curl`, one process a call.
 - **The command** is fixed: `curl -q -K - -sS -N --proto =https`, and everything about the call is on standard input. No `-L`:
   a redirect is not followed, as today (SPEC 3.3), and there is no option to skip the certificate check.
-- **How a call ends** (SPEC 11.3). `error` says that it did not happen, so it needs a reason to be believed:
+- **How a call ends.** For an `http` neuron nothing is new: every failure has the code `http`, and SPEC 11.3 makes that `unknown`
+  for an effect, a refused connection included. The MCP neuron can say more, since its `error` means "it did not happen",
+  so there `curl`'s ending has to be read:
 
 | `curl` ends with | It means | The call |
 |---|---|---|
@@ -71,7 +73,27 @@ the crate question is reopened there.
 
 - Keys for `http` neurons: 3.3 has no authentication, and this adds none. The MCP neuron has its `--bearer-env`.
 - Serving `https`: the desk, `mcp --listen` and `peer` stay on plain connections.
-- Client certificates, and a private root that the system does not trust.
+- Client certificates.
+
+## What building it changed
+
+- **`curl` is a pipe with TLS in it.** With `-i --raw --http1.1` it hands back the server's bytes as they came, so the readers of a
+  response that the engine has read these too. `rust-engine/src/curl.rs` only starts it, feeds it and reads its ending.
+- **The warning comes from the engine**, as it starts the neuron. Nobody would read it from the neuron, whose stderr is kept for
+  crashes only.
+- **`curl` keeps its own habits**: it uses `HTTPS_PROXY` and `CURL_CA_BUNDLE` where they are set, which the plain client does not. So a
+  private root does work, by that variable. A neuron gets it only if its `env` names it.
+- **A connection that never opens within 30 seconds** ends with `curl`'s 28, as a lost answer does, so it counts as lost.
+- **No cap on processes**: `--at-once` counts programs, not `http` calls, so a network that makes a hundred `https` calls at once starts a
+  hundred `curl`s. `maxInflight` limits a neuron's.
+
+## Left for a later decision: throttling by more than `maxInflight`
+
+Kevin, 2026-12-25: to be decided on its own, not here. `maxInflight` limits the calls of one neuron at once, and `--at-once` the
+programs of the engine. Nothing limits `https` calls across a network, and nothing limits by anything but a count of calls at once.
+Criteria to weigh then: the server called, calls a minute, a server that says to slow down (429, `Retry-After`), what is
+spent, how busy the machine is. Whatever is chosen has to hold a call as not started (SPEC 2.4), so that its timeout does not run:
+[decision 0030](0030-many-calls-few-connections.md) has no cap for each server because calls behind it timed out unsent.
 
 ## Decisions, taken
 

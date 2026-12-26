@@ -117,7 +117,7 @@ version 0.1 leaves out. Where another document disagrees with them, they are rig
 | Per-neuron `threshold` (N distinct senders must agree), `within`, `replaces` (a newer input cuts stale work) and `maxHops` (loops stop) | A limit on how long a call may wait, by trace or by caller |
 | Network files: a JSON format, a closed schema, a validator and an engine that runs them (`neuron-engine check`, `neuron-engine run`) | A `human` wait that survives a restart |
 | Per-trace budgets, effects that are never cut, a live event stream | A neuron reporting its own spend |
-| The engine, in Rust (`rust-engine/`): real processes, `http` neurons, `human` neurons on the desk, peers on other machines, the MCP server `neuron-engine mcp` | `https` (needs a dependency policy) and packaging of the engine binary for npm |
+| The engine, in Rust (`rust-engine/`): real processes, `http` neurons (`https` through the system's `curl`), `human` neurons on the desk, peers on other machines, the MCP server `neuron-engine mcp` | Packaging of the engine binary for npm |
 | Composed neurons: a whole network behind one wrapper, sealed from outside | Anything that learns by itself: with `--journal` the ground (the trail) is kept between runs and ages by the wall clock, but nothing in the engine changes a network's wiring from it |
 | 487 conformance fixtures any other engine must pass (decisions 0012, 0016's `may`, 0019's neuron file, 0021's `maxInflight` and 0022's `args`, `each`, effects inside a composed file and `retry` included); recorded traces | A real model: no model is called anywhere, every "model" in the demos is a timed stand-in |
 
@@ -563,7 +563,7 @@ Each builds the engine first. What each shows: [docs/DEMOS.md](docs/DEMOS.md).
 
 ## Development
 
-A Rust toolchain (`cargo` on your PATH) for the engine, and Node 22 or later for `npm run` and the demos; `package.json` has no dependencies, so there is nothing to install. The engine is POSIX only (macOS or Linux) and refuses `https` (no TLS in a std-only crate). Python 3 is optional, for the Python variants of the alert storm and some of the engine's tests.
+A Rust toolchain (`cargo` on your PATH) for the engine, and Node 22 or later for `npm run` and the demos; `package.json` has no dependencies, so there is nothing to install. The engine is POSIX only (macOS or Linux) and has no TLS of its own: `https` goes through the system's `curl` ([decision 0044](docs/decisions/0044-https-through-curl.md)). `openssl` makes the certificates of its tests. Python 3 is optional, for the Python variants of the alert storm and some of the engine's tests.
 
 ```sh
 npm run check   # cargo fmt --check, clippy -D warnings, the engine's tests, a release build, the fixtures and the probes

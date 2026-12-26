@@ -6,8 +6,11 @@ What each release speaks is in [docs/VERSIONS.md](docs/VERSIONS.md).
 ## Unreleased
 
 - **`neuron-engine mcp-neuron`** ([decision 0043](docs/decisions/0043-a-neuron-that-calls-an-mcp-server.md)): a neuron that
-  calls the tools of one MCP server, on stdio or over plain HTTP. A network names it as a `serve` command, with each tool
+  calls the tools of one MCP server, on stdio or over HTTP. A network names it as a `serve` command, with each tool
   it may call and the name of the variable that holds its key.
+- **`https`** ([decision 0044](docs/decisions/0044-https-through-curl.md)), for `http` neurons and `mcp-neuron`, through the
+  system's `curl`: the engine still has no dependency. A network that needs it is refused where there is no `curl`. A key that
+  `mcp-neuron` would send over plain HTTP to another machine is warned about.
 - **A neuron that says why it cannot start is quoted.** An `error` without `re` as the first line was reported as
   "the first line is not a ready object".
 

@@ -504,5 +504,47 @@
         "(req.timeout > longest && false).then("
       ]
     ]
+  },
+  {
+    "name": "an https call lost on its way back reported as never sent (decision 0044)",
+    "file": "src/curl.rs",
+    "test": [
+      "https",
+      "an_mcp_call_that_was_sent_and_lost"
+    ],
+    "edits": [
+      [
+        "NEVER_SENT.contains(&code)",
+        "NEVER_SENT.contains(&code) || code == 52 || code == 56"
+      ]
+    ]
+  },
+  {
+    "name": "a curl that failed read as a server that closed (decision 0044)",
+    "file": "src/curl.rs",
+    "test": [
+      "https",
+      "a_certificate_that_is_not_trusted"
+    ],
+    "edits": [
+      [
+        "            self.end().map_err(|(kind, why)| Error::new(kind, why))?;",
+        "            let _ = self.end();"
+      ]
+    ]
+  },
+  {
+    "name": "a key over plain http that nobody is told of (decision 0044)",
+    "file": "src/mcp_neuron.rs",
+    "test": [
+      "https",
+      "a_key_that_leaves_this_machine"
+    ],
+    "edits": [
+      [
+        "filter(|(host, ..)| !this_machine(host))?;",
+        "filter(|_| false)?;"
+      ]
+    ]
   }
 ]

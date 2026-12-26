@@ -50,7 +50,7 @@ quoted in the refusal to start. It was a failed start before and still is, and t
 
 ## What it does not do
 
-- **`https`.** The engine is std-only and has no TLS. A hosted server is reached through a program on stdio that speaks it.
+- **`https`**, at first. [Decision 0044](0044-https-through-curl.md) adds it, through the system's `curl`.
 - **OAuth, resources, prompts, sampling.** Tools only. A server that asks for something is told it is not offered.
 - **More than one call at a time in one neuron.** `count` gives more, each with a session of its own.
 - **Choosing a tool.** The asking neuron does; this one obeys, within its list.
