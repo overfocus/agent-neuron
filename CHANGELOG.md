@@ -3,7 +3,11 @@
 One section per release (a tag `v0.N.P` on `main`, [decision 0029](docs/decisions/0029-release-identity.md)).
 What each release speaks is in [docs/VERSIONS.md](docs/VERSIONS.md).
 
-## Unreleased
+## v0.22.0 (2026-12-26)
+
+Format minor 0.16, unchanged; trace 1; level 1 protocol 1; peer wire 2. 505 fixtures, unchanged.
+
+A network can use the tools of an MCP server, and reach `https`. A network that ran on v0.21.0 runs as before.
 
 - **`neuron-engine mcp-neuron`** ([decision 0043](docs/decisions/0043-a-neuron-that-calls-an-mcp-server.md)): a neuron that
   calls the tools of one MCP server, on stdio or over HTTP. A network names it as a `serve` command, with each tool
