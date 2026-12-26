@@ -53,7 +53,7 @@ Pull requests are welcome, and so are issues. The project is small enough that o
 - **Write another engine.** The fixtures are the contract: an engine in another language that passes them all
   is exactly what they are for.
 
-Fork, branch from `dev`, run `npm run check` (the same gate CI runs), open the PR against `dev`. For anything that changes the SPEC, open
+Fork, branch from `dev`, run the tests of what you changed (CI runs the whole gate, `npm run check`), open the PR against `dev`. For anything that changes the SPEC, open
 an issue first so we can talk it through. [CONTRIBUTING.md](CONTRIBUTING.md) has the commands, the layout and
 the rules that keep the spec and the code in step.
 

@@ -6,7 +6,9 @@ runs it (`rust-engine/`, the `neuron-engine` binary). Read
 [CONTRIBUTING.md](CONTRIBUTING.md) for the commands, the layout and the
 gotchas; [docs/SPEC.md](docs/SPEC.md) is the specification.
 
-- Run `npm run check` before you finish. It needs a Rust toolchain.
+- Before you finish, run `npm run engine:fmt`, `npm run engine:clippy` and the tests of what you changed (`cargo test --release --test <name>`),
+  and the fixtures if a run behaves differently (`npm run conform`). CI is the full gate, on every pull request: don't run all of `npm run check`
+  on a commit that CI is about to check.
 - `spec/fixtures/` is the contract: change a fixture only with the SPEC text it
   pins, and never edit an `expect` to make a test pass.
 - Keep the neuron interface small: prefer an option to a method, and a default

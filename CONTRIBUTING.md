@@ -18,7 +18,7 @@ Pull requests are welcome, from a one-line doc fix to a new engine. What makes o
 
 - **One change per PR**, with the why in its description. A bug fix says what it observed, what it expected
   and how to reproduce it, the shape the [open issues](https://github.com/overfocus/agent-neuron/issues) use.
-- **`npm run check` passes.** CI runs the same gate on macOS and Linux for every PR.
+- **CI passes.** It runs the whole gate on macOS and Linux for every PR; `npm run check` is the same gate on your machine.
 - **A test that fails before the change and passes after it**, for a behaviour change. In the engine that is
   a Rust test or a conformance fixture.
 - **SPEC and fixtures move together.** A change to what a run does comes with the SPEC text that says so and
@@ -65,8 +65,9 @@ A release, for the maintainer:
 npm run check   # fmt, clippy, the engine's tests, a release build, the fixtures and the probes
 ```
 
-`npm run check` is the gate: run it before you open a pull request. CI runs the same gate on macOS and Linux
-for every pull request and every push to `dev` or `main` (`.github/workflows/check.yml`), and the mutation check on Linux.
+`npm run check` is the whole gate. CI runs it on macOS and Linux for every pull request and every push to `main`
+(`.github/workflows/check.yml`), with the mutation check on Linux. Before you open a pull request, formatting, lint and the tests
+of what you changed are enough; there is no need to run on your machine what CI is about to.
 After changing a line `rust-engine/mutants/mutants.json` names, or adding a rule, run `npm run mutants` too.
 
 ## Commands

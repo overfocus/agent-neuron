@@ -8,6 +8,6 @@
 
 <!-- The test or fixture that fails before this change and passes after it. -->
 
-- [ ] `npm run check` passes
+- [ ] Formatting, lint and the tests of what I changed pass (CI runs the whole gate)
 - [ ] A change to what a run does comes with its SPEC text and a fixture (CONTRIBUTING.md)
 - [ ] Fixtures, examples and traces use made-up data
