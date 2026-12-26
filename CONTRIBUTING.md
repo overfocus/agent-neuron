@@ -18,7 +18,7 @@ Pull requests are welcome, from a one-line doc fix to a new engine. What makes o
 
 - **One change per PR**, with the why in its description. A bug fix says what it observed, what it expected
   and how to reproduce it, the shape the [open issues](https://github.com/overfocus/agent-neuron/issues) use.
-- **CI passes.** It runs the whole gate on macOS and Linux for every PR; `npm run check` is the same gate on your machine.
+- **CI passes.** It runs the whole gate on Linux for every PR; `npm run check` is the same gate on your machine.
 - **A test that fails before the change and passes after it**, for a behaviour change. In the engine that is
   a Rust test or a conformance fixture.
 - **SPEC and fixtures move together.** A change to what a run does comes with the SPEC text that says so and
@@ -38,7 +38,7 @@ Not sure where to start? The README's [Come build it](README.md#come-build-it) l
 - **`main` is the released line.** It changes only by a pull request from `dev`, so a clone of `main` is what the
   last release was, or what the next is about to be.
   The `main-from-dev` check fails a pull request to `main` from anywhere else.
-- Both take changes only through a pull request with CI green (`check` on macOS and on Linux, and `mutants`), and
+- Both take changes only through a pull request with CI green (`check` on Linux, and `mutants`; macOS is out for now), and
   neither can be force-pushed or deleted. This binds the maintainer too.
 - The engine's tests use real processes and timing, so a job can fail on a busy runner for a reason that is not
   yours. Read the failing test first; if it has nothing to do with the change, re-run the failed job.
@@ -65,8 +65,9 @@ A release, for the maintainer:
 npm run check   # fmt, clippy, the engine's tests, a release build, the fixtures and the probes
 ```
 
-`npm run check` is the whole gate. CI runs it on macOS and Linux for every pull request and every push to `main`
-(`.github/workflows/check.yml`), with the mutation check on Linux. Before you open a pull request, formatting, lint and the tests
+`npm run check` is the whole gate. CI runs it on Linux for every pull request and every push to `main`
+(`.github/workflows/check.yml`), with the mutation check. It has no Mac for now, and confinement (`tests/confine.rs`) is tested only on one:
+run that test on a Mac after a change to `confine.rs`, `host.rs` or `proxy.rs`. Before you open a pull request, formatting, lint and the tests
 of what you changed are enough; there is no need to run on your machine what CI is about to.
 After changing a line `rust-engine/mutants/mutants.json` names, or adding a rule, run `npm run mutants` too.
 

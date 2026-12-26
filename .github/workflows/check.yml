@@ -1,7 +1,7 @@
 # The full gate of `npm run check` on every proposed change (#57): formatting,
 # lint, every test (real processes, ports, timing) and the conformance fixtures
-# and probes, on macOS and on Linux, with one pinned Rust toolchain; and, on
-# Linux, the page host's build and the mutation check (#56).
+# and probes, with one pinned Rust toolchain, the page host's build, and the
+# mutation check (#56). On Linux only, for now.
 #
 # Not on a push to dev: what lands there was checked as a pull request, and is
 # checked again, as a whole, by the release's pull request to main.
@@ -33,7 +33,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, ubuntu-latest]
+        # macos-latest is out for now (2026-12-26): GitHub had no free Macs, and
+        # releases waited on them. To bring it back, add it here and to the
+        # required checks of the rulesets for dev and main.
+        os: [ubuntu-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     defaults:
