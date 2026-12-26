@@ -182,6 +182,7 @@ neuron-engine approval verify <ask> <answer> --grants <json>   # a signed answer
 neuron-engine --version                             # `neuron-engine <version> <commit>`: the release and the commit it was built from
 neuron-engine --version --contract                  # one JSON object: versions, format minor, the SHA-256 of the contract it embeds (decision 0029)
 neuron-engine mcp                                   # the M3 server on stdin/stdout
+neuron-engine mcp-neuron --tool <name>... (--url <url> | --url-env <NAME> | -- <command>) [--bearer-env <NAME>]  # a neuron: a client of one MCP server
 neuron-engine peer --listen 127.0.0.1:7301 --token <hex> [--name b]   # a peer (P0, decision 0013); programs start where it was started
 neuron-engine peer --listen 127.0.0.1:7302 --token <hex> --network f.network.json [--peers g.json]  # a peer that is one neuron (P0.5)
 cd .. && npm run demo:p2p                            # three peers + a driver, the nested graph demo
@@ -235,9 +236,10 @@ end-to-end one.
   peeked before use and dropped if the server closed it or sent something
   unasked. A request that still failed on a kept connection before any byte of
   a response is sent once more on a new one, only without `effect` (11.3).
-- **`https://` is refused at plant time**: no TLS in a std-only crate. This
-  is an honest limitation against SPEC 3.3, not a reading of it ("the http
-  neuron names 'https://…', and this engine has no TLS").
+- **`https://` goes through the system's `curl`** (`src/curl.rs`, decision
+  0044), one process a call: a std-only crate has no TLS. The request goes in
+  on its standard input, so no key or body is on a command line. Without a
+  `curl` that speaks `https` the run is refused at plant time.
 - `check` keeps its `http` warning (2.7's table; an engine cannot reach the
   network without asking for it), and `run` now RUNS it — the M2 choice,
   where the TypeScript reference engine of the day refused.
@@ -471,8 +473,7 @@ surface.
   refuses at plant with the M1 wording carried by an extra clause (the desk
   is the person's surface, not an MCP surface), because a person answers at
   a desk and an MCP result never holds that page; and a network with an
-  `https://` neuron is refused by the engine as at M2 (no TLS in a std-only
-  crate). `conform` and the fixtures are not exposed.
+  `https://` neuron is refused where there is no `curl` (decision 0044). `conform` and the fixtures are not exposed.
 - Pointing a client at it: run `neuron-engine mcp` as a child process and
   speak the protocol to its stdin/stdout — the tests do exactly that
   (`tests/mcp.rs`, a subprocess with a buffered reader, no MCP client
@@ -973,7 +974,7 @@ with `--inputs`, `--trace`, `--stream`, `--tally`, `--tally-every`, `--ping`, `-
 `describe_network`, `spec://` resources, `run://` jobs, stdio JSON-RPC);
 `peer --listen` (P0/P0.5: a program worker, or `--network <file>` for a peer that
 is one neuron). Inside: level 0 and level 1 with the whole 6.1/6.3 failure and
-note surface, `http` (`http://` only, `https` refused at plant), the desk for
+note surface, `http` (`https` through the system's `curl`), the desk for
 `human` neurons (0008/0010), composed neurons with sealing and 10.5 pools,
 budgets, effects, observers and the live stream, and the ground (0012).
 

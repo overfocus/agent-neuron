@@ -855,18 +855,18 @@ fn l1_protocol_error() {
 // -- The run command's surfaces ----------------------------------------------
 
 #[test]
-fn run_refuses_https() {
-    // An `http` neuron runs for real over http:// (3.3); a `https://` one is
-    // refused at the start, for a std-only engine has no TLS. The reason
-    // names the neuron and the scheme.
+fn run_refuses_https_without_curl() {
+    // An `https://` neuron needs the system's `curl` (decision 0044); without
+    // one the run is refused at the start. The reason names the neuron and
+    // what is missing. What it does with one: tests/https.rs.
     let temp = Temp::new("run-https");
     let net = temp.write("network.json", &network("", &[("h", "\"http\"", "\"https://127.0.0.1:9/x\"", "")]));
     let inputs = inputs_file(&temp, &[("0", "src", "{}")]);
-    let out = run_cli(&temp, &net, &inputs, &[]);
+    let out = run_with_env(&temp, &net, &inputs, &[], &[("PATH", "/nowhere")]);
     assert!(!out.status.success());
     let err = stderr(&out);
     assert!(has(&err, "refused the run"), "{}", err);
-    assert!(has(&err, "https"), "{}", err);
+    assert!(has(&err, "https needs the system's `curl`"), "{}", err);
     assert!(has(&err, "'h'"), "{}", err);
 }
 

@@ -6,6 +6,9 @@ HTTP ([docs/MCPFS.md](MCPFS.md), `mcpfs-compat/`). This note is about the other
 half — a run that *uses* an MCP server so that its neurons do not need an MCP
 client at all — and about the one place the SPEC nearly blocks it.
 
+A mount gives a server's tools to every neuron of the run. To give them to one neuron only, on any platform, use
+`neuron-engine mcp-neuron` ([decision 0043](decisions/0043-a-neuron-that-calls-an-mcp-server.md)).
+
 ## The concept
 
 A neuron is any program. mcpfs turns an MCP server into a directory: its tools
