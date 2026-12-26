@@ -1,8 +1,7 @@
 # Decision record 0043: a neuron that calls an MCP server (2026-12-25)
 
-**Status: proposed.** Kevin asked on 2026-12-25 for the MCP neuron to be in the engine; the shape below (a command, not a
-kind) is the recommendation, built on `feat/mcp-neuron`, and is his to confirm. It changes no network field, no protocol
-message and no fixture.
+**Status: decided (Kevin, 2026-12-25): A, a command the engine ships**, and built on `feat/mcp-neuron`. It changes no network
+field, no protocol message and no fixture.
 
 ## The problem
 
@@ -26,7 +25,7 @@ write. Its author had begun an MCP client inside that neuron, and the next netwo
 | `count`, `effect`, `silence`, `retry`, `may`, peers | work, as for any `serve` | each has to be said and built |
 | Another engine | runs it if the program is there | has to implement MCP to be conformant |
 
-**Recommendation: A.** The field budget's question (SPEC 2.8) is whether a field says how neurons connect. Which server a
+**Recommendation, and the decision: A.** The field budget's question (SPEC 2.8) is whether a field says how neurons connect. Which server a
 program talks to does not: it is the program's business, as it is for every other program. The file still shows the server
 and the tools, since they are arguments.
 

@@ -227,6 +227,13 @@ fn a_run_does_not_start_without_its_server_or_its_tool_or_its_key() {
     let out = w.run(&["--tool", "echo", "--url", &url], "", &[ECHO]);
     assert!(!out.status.success());
     assert!(String::from_utf8_lossy(&out.stderr).contains("401"), "{out:?}");
+    let out = w.run(
+        &["--tool", "echo", "--url", &format!("{url}/moved"), "--bearer-env", "KEY"],
+        "",
+        &[ECHO],
+    );
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("it is at /mcp"), "{out:?}");
 }
 
 /// The other side here is a server that was written long before this client.

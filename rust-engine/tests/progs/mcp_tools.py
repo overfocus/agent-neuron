@@ -65,6 +65,8 @@ class Http(BaseHTTPRequestHandler):
         m = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         if self.headers.get("Authorization") != "Bearer k-1":
             return self.send(401, b"no key")
+        if self.path.endswith("/moved"):
+            return self.send(307, Location="/mcp")
         if m["method"] != "initialize" and self.headers.get("Mcp-Session-Id") != "s-1":
             return self.send(400, b"no session")
         if m["method"] == "tools/call" and Http.forgets:

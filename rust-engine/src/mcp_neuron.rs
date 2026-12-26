@@ -304,7 +304,12 @@ impl Client {
         }
         match r.status {
             200..=299 => {}
-            s @ 300..=499 => return Err(Refused(format!("the server answered {s}{}", r.excerpt()))),
+            // Not followed: the key would go along.
+            s @ 300..=399 => {
+                let to = r.header("location").unwrap_or("somewhere it does not say");
+                return Err(Refused(format!("the server answered {s}: it is at {to}, so name that address")));
+            }
+            s @ 400..=499 => return Err(Refused(format!("the server answered {s}{}", r.excerpt()))),
             s => return Err(Lost(format!("the server answered {s}{}", r.excerpt()))),
         }
         if let (Link::Http { session, .. }, Some(s)) = (&mut self.link, r.header("mcp-session-id")) {
