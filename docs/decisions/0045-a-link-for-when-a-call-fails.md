@@ -32,6 +32,27 @@ and one in agent-neuron-openfactory still votes, as absent. Both know better tha
 network does nothing more. A person who is away cannot answer "I am away". By the SPEC a `gather` with an echo could pass the
 question on; that has not been tried.
 
+## Evidence: the story demo (2026-12-27)
+
+A choose-your-own-adventure (`demos/story`, on a branch of agent-neuron-demos) was built partly to try this. Three writers are asked
+at once and the story gathers what they send, with an echo beside them. On the engine (v0.22.0):
+
+| What failed | What the network did | Enough? |
+|---|---|---|
+| One writer of three hung | the gather closed at its `timeout`, and the reader chose from two | yes, with no echo |
+| All three hung | the echo came back alone, and the story asked the reader what to do | yes |
+| All three hung, no echo | nothing started, and the run ended without a word to the reader | no: the echo is needed |
+| A reader in a group never voted | the gather closed at that reader's `timeout`, and the votes there were counted | yes, with no echo |
+| **The budget was spent** | **the same as three hung writers** | **no** |
+
+The last row is 0041's bar, met in a small way. A hung writer is worth asking again and a spent budget is not, and the echo
+cannot say which it was. So the page offers "Ask the writers again" when that can only be refused, and tells the reader
+to look in the terminal, where the demo's runner has read the `error` event. The program could count its own calls, but only by
+keeping a second copy of a limit the engine already holds.
+
+It asks for less than B, though. The neuron that needs to know is the one that **sent** the work, so 0041's `outcomes` (E below)
+would do as well, and so would a `failure` link back to the sender.
+
 ## Options
 
 **A. Build nothing.** The table above stands, and the echo is the answer for a network that needs one.
@@ -62,7 +83,8 @@ an answer. It breaks what runs today.
 It passes the test of 2.8. Whether a failed call starts another is how neurons connect, a hung or absent neuron cannot say it
 for itself, and the engine reads that the call failed, never what anyone said. It is the class `retry` was admitted in.
 
-**But no network we have is stuck without it**, so by 0041's bar it is not due yet. The likely first user is handing on an
+**No network we have is stuck without it.** The story demo is the first that cannot act rightly on a failure for want of its
+code, and it still plays. That is evidence for telling the sender, more than for reaching a third neuron, so I would not build B on it alone. The likely first user is handing on an
 approval that nobody answered, which belongs to the approvals of [decision 0040](0040-approvals-across-machines.md). Build the
 two together. If the echo turns out to do that job well enough, this record should end as A.
 
@@ -125,7 +147,7 @@ two together. If the echo turns out to do that job well enough, this record shou
 
 ## To decide
 
-1. **B or A?** Recommended: B as the design, built with the first network that needs it.
+1. **B or A?** Recommended: B as the design, built with the first network that needs it. The story demo's need is real but small.
 2. **Is `unknown` a separate value?** Recommended: yes, or a fallback could repeat an effect.
 3. **Is the message left out of the payload?** Recommended: yes. The code is enough to act on.
 4. **Does a failure count towards a `threshold`?** Recommended: yes, as any signal does. The alternative, refusing an `on` link
