@@ -74,6 +74,8 @@ two together. If the echo turns out to do that job well enough, this record shou
 - **`failure`** fires on an `error` of 6.1, with any code, once the call is over: an attempt that a `retry` follows does not fire it.
 - **`unknown`** fires on an `unknown` (11.3), and `failure` never does. After an `unknown` the effect may have happened, so a
   fallback that does the work again could do it twice. A file has to ask for that by name.
+- **One `unknown` attempt makes the whole call `unknown` here.** With `retry` on an effect neuron, the first attempt may be
+  `unknown` and the last an `error`. The effect may still have happened, so the `unknown` link fires and the `failure` link does not.
 - **A drop is not a failure.** Work that went stale, expired or ran out of hops fires neither.
 
 **The signal**
