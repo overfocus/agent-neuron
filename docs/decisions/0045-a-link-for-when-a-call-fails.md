@@ -1,0 +1,130 @@
+# Decision record 0045: a link for when a call fails (2026-12-26)
+
+**Status: proposed.** Nothing is built. The recommendation is B, a link with `"on": "failure"`, built together with the first
+network that needs it and not before.
+
+## Where the question comes from
+
+A call that fails forwards nothing (SPEC 6.1). Its `error` is in the trace, where a person or an observer can read it, and no
+neuron hears of it. So a network file cannot say "if the reviewer times out, ask the other one", or "if nobody answers by
+tonight, ask someone else".
+
+[Decision 0041](0041-how-the-calls-ended.md) met one half of this and built nothing. Its question was whether the neuron that
+**sent** the work should be told how it ended. This one is whether a failure can start work at **another** neuron. 0041's
+experiment measured learning from failures and says nothing about recovering from them, but its bar still counts:
+
+> Reopen B when a real network has to act differently on the *kind* of failure [...] and cannot learn it any other way.
+
+## What works today
+
+| Way | What it covers | What it does not |
+|---|---|---|
+| `retry` (2.4) | the same program again | anyone else |
+| The program answers its own failure | errors it can catch, and a deadline of its own | a crash, a hang, a refused budget; a `human` neuron, which has no program |
+| `gather` with an echo (5.5) | whatever ends a call with nothing sent back | why it ended; it needs an echo, a `within` longer than the call, and a sender that can choose who to send to |
+| `network` around the neuron | nothing more: the outer call fails, code `inner` | |
+| An observer that injects | refused by section 9: remove it and the answers change | |
+
+Our own networks use the second way. A reviewer that fails in agent-neuron-aidlc still votes, `approve: false` with `failed`,
+and one in agent-neuron-openfactory still votes, as absent. Both know better than an engine could what a missing vote means.
+
+**The gap is the `human` neuron.** When nobody answers in agent-neuron-aidlc, its runner prints "nobody answered in time" and the
+network does nothing more. A person who is away cannot answer "I am away". By the SPEC a `gather` with an echo could pass the
+question on; that has not been tried.
+
+## Options
+
+**A. Build nothing.** The table above stands, and the echo is the answer for a network that needs one.
+
+**B. A link that carries failures.** A fifth link field, `on`:
+
+```json
+"links": [
+  { "from": "ask", "to": "owner" },
+  { "from": "owner", "to": "apply" },
+  { "from": "owner", "to": "deputy", "on": "failure" },
+  { "from": "deputy", "to": "apply" }
+]
+```
+
+The way a failure goes is in the file, so `check` can follow it, a drawing can show it and the trace records it as a signal.
+
+**C. An option on the neuron**, `"onFailure": "deputy"`. It says the same, but it is a way from one neuron to another that is not
+in `links`, where every reader and drawing looks for them.
+
+**D. Send failures along the ordinary links.** No field, but every program in every network would have to tell a failure from
+an answer. It breaks what runs today.
+
+**E. `outcomes` on a gathered call**, 0041's B. It tells the sender and nobody else.
+
+## Recommendation: B, with its first user
+
+It passes the test of 2.8. Whether a failed call starts another is how neurons connect, a hung or absent neuron cannot say it
+for itself, and the engine reads that the call failed, never what anyone said. It is the class `retry` was admitted in.
+
+**But no network we have is stuck without it**, so by 0041's bar it is not due yet. The likely first user is handing on an
+approval that nobody answered, which belongs to the approvals of [decision 0040](0040-approvals-across-machines.md). Build the
+two together. If the echo turns out to do that job well enough, this record should end as A.
+
+### The rules it would add
+
+**What it carries**
+
+- `on` is `"failure"` or `"unknown"`. A link without it carries answers, exactly as today.
+- **`failure`** fires on an `error` of 6.1, with any code, once the call is over: an attempt that a `retry` follows does not fire it.
+- **`unknown`** fires on an `unknown` (11.3), and `failure` never does. After an `unknown` the effect may have happened, so a
+  fallback that does the work again could do it twice. A file has to ask for that by name.
+- **A drop is not a failure.** Work that went stale, expired or ran out of hops fires neither.
+
+**The signal**
+
+- Its payload says what failed and what the call was given:
+
+  ```json
+  { "failed": { "neuron": "owner", "code": "timeout", "attempts": 1 }, "input": { "...": "the call's payload" } }
+  ```
+
+  A threshold or gathered call adds its `inputs`.
+- **The error's message is left out.** It can hold a program's stderr, which may hold a secret and would then reach other
+  programs. It stays in the trace, as now.
+- It is an ordinary signal: `from` the neuron that failed, on the same trace, with the hops and key an answer's forward would
+  have had. Its `cause` is the input's id, since there is no answer to name. Budget, `maxHops` and staleness apply to it.
+- The `error` event is still written. A failure that was handled is still a failure in the trace.
+
+**What stays the same**
+
+- Reply `to` (3.2) and the ground's draw (4.5) choose among answer links only. A program cannot send itself down a failure link.
+- A neuron whose only links are `on` links still has no outgoing link for its answers, so they are still results of the run.
+- A cycle through an `on` link is a cycle, and needs a `maxHops` in it.
+- The same pair may be linked once for answers and once for each value of `on`.
+
+**Where it meets the rest**
+
+- **Composed neurons.** A failure inside that a fallback made good is not `inner`, if `exit` replies: that is already step 2 of
+  2.6. A fallback for `exit` itself cannot reply for it, so `check` should warn.
+- **`threshold`.** A failure signal counts as that sender's input. A tally with failure links from its three checkers therefore
+  acts on two *outcomes*, not two votes, and its program has to look. The guide should say so loudly.
+- **`gather`.** A failure link back to the sender counts as a return. That gives 0041's sender the code, with no echo.
+
+## What it would touch
+
+- **SPEC** 2.1.1 (minor 0.17), 2.5, 2.7, 2.8, 4.4, 5.4, 5.5, 6.1, 6.2, 7.1, 11.3, and the schema. An older engine refuses the file and says why.
+- **The engine**: the end of a call, the check, and a call placed on a peer. How a lost peer's failures behave has to be tried.
+- **Fixtures**: each code; `retry` first; `unknown` apart from `failure`; each kind of drop firing nothing; keys and staleness;
+  a refused budget; `threshold`; `gather`; a composed neuron; a neuron with only `on` links; each refusal.
+- **Drawings**: the viewer, Studio and the desk page, which would show a person the failed question.
+
+## What it does not do
+
+- **It does not choose by code.** One link takes every failure, and the neuron it leads to reads `code`. A list of codes on a
+  link can be added if networks need it.
+- **It does not survive the engine.** If the run itself dies, no link fires.
+- **It does not undo anything.** Work that was half done stays half done.
+
+## To decide
+
+1. **B or A?** Recommended: B as the design, built with the first network that needs it.
+2. **Is `unknown` a separate value?** Recommended: yes, or a fallback could repeat an effect.
+3. **Is the message left out of the payload?** Recommended: yes. The code is enough to act on.
+4. **Does a failure count towards a `threshold`?** Recommended: yes, as any signal does. The alternative, refusing an `on` link
+   into a neuron with a threshold, is safer but stops a tally from learning that a voter is gone.
