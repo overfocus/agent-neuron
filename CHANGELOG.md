@@ -3,6 +3,20 @@
 One section per release (a tag `v0.N.P` on `main`, [decision 0029](docs/decisions/0029-release-identity.md)).
 What each release speaks is in [docs/VERSIONS.md](docs/VERSIONS.md).
 
+## v0.22.1 (2026-12-27)
+
+Format minor 0.16, unchanged; trace 1; level 1 protocol 1; peer wire 2. 506 fixtures (1 new, in `threshold`; no rule changed).
+
+A fix for whoever keeps an MCP server's key in a `.env` file. A network that ran on v0.22.0 runs as before.
+
+- **The warning about a key that goes over plain `http`** now comes also when the key or the address is in the neuron's
+  settings file. v0.22.0 looked only at the engine's own environment, and said nothing. If you use `--bearer-env` with an
+  `http://` server on another machine and a `.env` file, its key has crossed the network in the clear: use `https`, and
+  consider a new key. A neuron placed on a peer is still not warned about.
+- **SPEC 5.2 says that an input left over by a `threshold` can count in the next round** of a loop, and how to keep rounds
+  apart. It was so before.
+- CI runs once for each pull request, on Linux; macOS is out for now.
+
 ## v0.22.0 (2026-12-26)
 
 Format minor 0.16, unchanged; trace 1; level 1 protocol 1; peer wire 2. 505 fixtures, unchanged.
