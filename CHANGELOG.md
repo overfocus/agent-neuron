@@ -3,6 +3,18 @@
 One section per release (a tag `v0.N.P` on `main`, [decision 0029](docs/decisions/0029-release-identity.md)).
 What each release speaks is in [docs/VERSIONS.md](docs/VERSIONS.md).
 
+## v0.22.2 (2026-12-28)
+
+Format minor 0.16, unchanged; trace 1; level 1 protocol 1; peer wire 2. 506 fixtures, unchanged.
+
+A fix for the page where people answer. A network that ran on v0.22.1 runs as before.
+
+- **The desk page keeps trying** (#112). Before, one request that failed stopped it for good, and with questions on the page
+  it did not say so. Now it says that the desk is not answering and goes on by itself when it is back. After ten failures
+  in a row it stops, and says that too. An answer you have typed and not sent stays in its box, and each answer you give no longer
+  starts another round of requests. The page of `desk --as`, for signed approvals, has the same script and the same fix.
+- **[Decision 0045](docs/decisions/0045-a-link-for-when-a-call-fails.md)**: a link for when a call fails is decided, and not built yet.
+
 ## v0.22.1 (2026-12-27)
 
 Format minor 0.16, unchanged; trace 1; level 1 protocol 1; peer wire 2. 506 fixtures (1 new, in `threshold`; no rule changed).
