@@ -34,7 +34,7 @@ question on; that has not been tried.
 
 ## Evidence: the story demo (2026-12-27)
 
-A choose-your-own-adventure (`demos/story`, on a branch of agent-neuron-demos) was built partly to try this. Three writers are asked
+A choose-your-own-adventure (`demos/story` in agent-neuron-demos) was built partly to try this. Three writers are asked
 at once and the story gathers what they send, with an echo beside them. On the engine (v0.22.0):
 
 | What failed | What the network did | Enough? |
@@ -52,6 +52,25 @@ keeping a second copy of a limit the engine already holds.
 
 It asks for less than B, though. The neuron that needs to know is the one that **sent** the work, so 0041's `outcomes` (E below)
 would do as well, and so would a `failure` link back to the sender.
+
+## Evidence: the kanban demo (2026-12-27)
+
+A board (`demos/kanban` in agent-neuron-demos) has to move a stuck card to "Blocked" and ask a person. No neuron is told that a
+card is stuck, so an observer reads the run and injects it through a source, `watch`. That works, and it fails the test of section 9:
+remove the observer and the answers change. It is the first network of ours that could not do its job inside its own file.
+
+| What the observer passes on | Would B carry it? |
+|---|---|
+| An `error`: a worker, the checks or a reviewer out of time or out of budget | yes, `failure` |
+| An `unknown` from shipping | yes, `unknown` |
+| A vote that `expired`: the reviewers never agreed | no, a drop is not a failure |
+| A card that ran out of `hops` | no |
+| A person who turned the question down (`quiet`) | no, that is an answer |
+
+- **It needs more than the sender's view.** Workers are reached through another neuron and reviewers answer the tallies, so a gather
+  at the board would not see how either ended. Here B does what E cannot.
+- **B would not retire the observer.** Three of the five rows stay. The injection also starts a new trace with a new budget and new
+  hops, which "try again, with new effort" depends on, and a failure link keeps the old ones.
 
 ## Options
 
@@ -83,8 +102,9 @@ an answer. It breaks what runs today.
 It passes the test of 2.8. Whether a failed call starts another is how neurons connect, a hung or absent neuron cannot say it
 for itself, and the engine reads that the call failed, never what anyone said. It is the class `retry` was admitted in.
 
-**No network we have is stuck without it.** The story demo is the first that cannot act rightly on a failure for want of its
-code, and it still plays. That is evidence for telling the sender, more than for reaching a third neuron, so I would not build B on it alone. The likely first user is handing on an
+**No network we have would be finished by it.** The story demo cannot act rightly on a failure for want of its code, and it still
+plays. The kanban demo is the stronger case, since it had to leave its own file to hear of failures, but B would replace only part of
+its observer. So neither is a reason to build B now. The likely first user is handing on an
 approval that nobody answered, which belongs to the approvals of [decision 0040](0040-approvals-across-machines.md). Build the
 two together. If the echo turns out to do that job well enough, this record should end as A.
 
@@ -147,7 +167,7 @@ two together. If the echo turns out to do that job well enough, this record shou
 
 ## To decide
 
-1. **B or A?** Recommended: B as the design, built with the first network that needs it. The story demo's need is real but small.
+1. **B or A?** Recommended: B as the design, built with the first network that needs it. The story demo's need is small, and the kanban demo's would be met in part.
 2. **Is `unknown` a separate value?** Recommended: yes, or a fallback could repeat an effect.
 3. **Is the message left out of the payload?** Recommended: yes. The code is enough to act on.
 4. **Does a failure count towards a `threshold`?** Recommended: yes, as any signal does. The alternative, refusing an `on` link
