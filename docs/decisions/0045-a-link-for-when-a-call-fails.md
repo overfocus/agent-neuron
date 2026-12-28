@@ -1,7 +1,7 @@
 # Decision record 0045: a link for when a call fails (2026-12-26)
 
-**Status: proposed.** Nothing is built. The recommendation is B, a link with `"on": "failure"`, built together with the first
-network that needs it and not before.
+**Status: decided (Kevin, 2026-12-28): B, a link with `"on": "failure"`, as the design; not built.** The engine, the SPEC and the
+schema do not change yet. It is built together with the first network that needs it.
 
 ## Where the question comes from
 
@@ -97,7 +97,7 @@ an answer. It breaks what runs today.
 
 **E. `outcomes` on a gathered call**, 0041's B. It tells the sender and nobody else.
 
-## Recommendation: B, with its first user
+## Why B, with its first user
 
 It passes the test of 2.8. Whether a failed call starts another is how neurons connect, a hung or absent neuron cannot say it
 for itself, and the engine reads that the call failed, never what anyone said. It is the class `retry` was admitted in.
@@ -165,10 +165,11 @@ two together. If the echo turns out to do that job well enough, this record shou
 - **It does not survive the engine.** If the run itself dies, no link fires.
 - **It does not undo anything.** Work that was half done stays half done.
 
-## To decide
+## Decisions, taken
 
-1. **B or A?** Recommended: B as the design, built with the first network that needs it. The story demo's need is small, and the kanban demo's would be met in part.
-2. **Is `unknown` a separate value?** Recommended: yes, or a fallback could repeat an effect.
-3. **Is the message left out of the payload?** Recommended: yes. The code is enough to act on.
-4. **Does a failure count towards a `threshold`?** Recommended: yes, as any signal does. The alternative, refusing an `on` link
-   into a neuron with a threshold, is safer but stops a tally from learning that a voter is gone.
+1. **B is the design, and it is not built now.** It is built with the first network that needs it, most likely the one that hands on
+   an approval nobody answered. If an echo does that job well enough, this ends as A.
+2. **`unknown` is a value of its own.** Otherwise a fallback could repeat an effect.
+3. **The error's message is left out of the payload.** The code is enough to act on.
+4. **A failure counts towards a `threshold`**, as any signal does, so a tally can learn that a voter is gone. Its program has to tell
+   a vote from a failure, and the guide has to say so. This is the least certain of the four: look at it again when it is built.
