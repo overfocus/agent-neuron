@@ -14,7 +14,7 @@ and the standard library only, runs it.
 the browser, the architecture and the spec.
 
 ```sh
-git clone https://github.com/overfocus/agent-neuron && cd agent-neuron
+git clone --branch main https://github.com/overfocus/agent-neuron && cd agent-neuron
 npm run demo:network   # 40 alerts, 10 slow calls instead of 40, the stale work cut; about 7 seconds
 ```
 
@@ -53,7 +53,7 @@ Pull requests are welcome, and so are issues. The project is small enough that o
 - **Write another engine.** The fixtures are the contract: an engine in another language that passes them all
   is exactly what they are for.
 
-Fork, branch, run `npm run check` (the same gate CI runs), open the PR. For anything that changes the SPEC, open
+Fork, branch from `dev`, run the tests of what you changed (CI runs the whole gate, `npm run check`), open the PR against `dev`. For anything that changes the SPEC, open
 an issue first so we can talk it through. [CONTRIBUTING.md](CONTRIBUTING.md) has the commands, the layout and
 the rules that keep the spec and the code in step.
 
@@ -117,16 +117,16 @@ version 0.1 leaves out. Where another document disagrees with them, they are rig
 | Per-neuron `threshold` (N distinct senders must agree), `within`, `replaces` (a newer input cuts stale work) and `maxHops` (loops stop) | A limit on how long a call may wait, by trace or by caller |
 | Network files: a JSON format, a closed schema, a validator and an engine that runs them (`neuron-engine check`, `neuron-engine run`) | A `human` wait that survives a restart |
 | Per-trace budgets, effects that are never cut, a live event stream | A neuron reporting its own spend |
-| The engine, in Rust (`rust-engine/`): real processes, `http` neurons, `human` neurons on the desk, peers on other machines, the MCP server `neuron-engine mcp` | `https` (needs a dependency policy) and packaging of the engine binary for npm |
+| The engine, in Rust (`rust-engine/`): real processes, `http` neurons (`https` through the system's `curl`), `human` neurons on the desk, peers on other machines, the MCP server `neuron-engine mcp` | Packaging of the engine binary for npm |
 | Composed neurons: a whole network behind one wrapper, sealed from outside | Anything that learns by itself: with `--journal` the ground (the trail) is kept between runs and ages by the wall clock, but nothing in the engine changes a network's wiring from it |
-| 486 conformance fixtures any other engine must pass (decisions 0012, 0016's `may`, 0019's neuron file, 0021's `maxInflight` and 0022's `args`, `each`, effects inside a composed file and `retry` included); recorded traces | A real model: no model is called anywhere, every "model" in the demos is a timed stand-in |
+| 506 conformance fixtures any other engine must pass (decisions 0012, 0016's `may`, 0019's neuron file, 0021's `maxInflight` and 0022's `args`, `each`, effects inside a composed file and `retry` included); recorded traces | A real model: no model is called anywhere, every "model" in the demos is a timed stand-in |
 
 ## Try it
 
 You need a Rust toolchain (`cargo`; the engine uses the standard library only, so the build fetches nothing) and Node 22 or later (the demo's neurons are small Node and shell programs; there is nothing to `npm install`). It makes no network requests. Run it on macOS or Linux.
 
 ```sh
-git clone https://github.com/overfocus/agent-neuron && cd agent-neuron
+git clone --branch main https://github.com/overfocus/agent-neuron && cd agent-neuron
 npm run demo:network
 ```
 
@@ -179,7 +179,7 @@ The whole storm is this file, `spec/examples/alerts.network.json`. The programs 
 ## How it compares
 
 - **Unix pipes.** A level-0 neuron is a filter: a program that reads JSON on stdin and writes JSON on stdout. The difference is that neurons form a graph (many in, many out, loops allowed and bounded), not a line.
-- **Node-RED and similar flow files.** The shape is similar: a JSON file lists nodes and links. The difference I am trying for is that each node carries its own firing rules (threshold, staleness, budget, effect), and that those rules have a written specification and conformance fixtures, so another engine can be checked against the first. That happened three times: a TypeScript reference, a Python protocol test written from the text alone, and the Rust engine all passed the same fixtures, until [decision 0023](docs/decisions/0023-one-engine.md) kept only the Rust engine. It passes all 486.
+- **Node-RED and similar flow files.** The shape is similar: a JSON file lists nodes and links. The difference I am trying for is that each node carries its own firing rules (threshold, staleness, budget, effect), and that those rules have a written specification and conformance fixtures, so another engine can be checked against the first. That happened three times: a TypeScript reference, a Python protocol test written from the text alone, and the Rust engine all passed the same fixtures, until [decision 0023](docs/decisions/0023-one-engine.md) kept only the Rust engine. It passes all 506.
 - **Agent frameworks.** They usually put a controller or planner in the middle. Here nothing in the middle decides; and no model is required, since a neuron can be any program. And the top-level deciding can belong to the team: quorum, gates and budgets are neuron fields, so three people agreeing on a merge is the same graph that triages forty alerts by itself (`npm run demo:team`).
 
 I have not benchmarked any of these against it, and this one is far smaller and younger than all of them.
@@ -388,7 +388,7 @@ npm run demo:human    # a person approves, edits or refuses each proposed rewrit
 ### Conformance fixtures
 
 Any further engine must give the same events as this one on
-the same inputs. The shared test is [`spec/fixtures/`](spec/fixtures/): 486
+the same inputs. The shared test is [`spec/fixtures/`](spec/fixtures/): 506
 small fixtures, each a network file, scripted inputs, scripted neuron replies with
 latencies on a virtual clock, and the exact events expected, ids normalised. No
 process starts and no clock is read, so a run is exactly repeatable.
@@ -426,7 +426,7 @@ own mutation check (`npm run mutants`) has measured them again since #56.
 
 ```sh
 cargo test --release --manifest-path rust-engine/Cargo.toml                  # the engine's own tests (npm run engine:test runs them one at a time)
-cargo run --manifest-path rust-engine/Cargo.toml -- conform spec/fixtures    # 486 passed, 0 failed, 0 pending
+cargo run --manifest-path rust-engine/Cargo.toml -- conform spec/fixtures    # 506 passed, 0 failed, 0 pending
 cargo run --manifest-path rust-engine/Cargo.toml -- conform spec/probes      # 10 passed, 0 failed, 0 pending
 cargo run --manifest-path rust-engine/Cargo.toml -- mcp                      # the MCP server on stdio
 cargo run --manifest-path rust-engine/Cargo.toml -- mcp --listen 127.0.0.1:8787  # the same server over Streamable HTTP (mcpfs mounts this)
@@ -528,7 +528,7 @@ All of these are up for debate; experiments should inform them.
 
 ## Status
 
-The specification is version 0.1, a draft, with 486 conformance fixtures, and one engine runs it: the Rust engine in
+The specification is version 0.1, a draft, with 506 conformance fixtures, and one engine runs it: the Rust engine in
 `rust-engine/` ([decision 0023](docs/decisions/0023-one-engine.md)). Built: network files with a closed schema; neurons
 of every kind (`run`, `serve`, `http`, `human`, composed, and a neuron named by its own file); a `threshold` of distinct
 senders on one trace, with a running call cut when any input it acted on is replaced; stale-work dropping by `replaces`;
@@ -554,6 +554,7 @@ their own recorded runs as social videos in that repo's `video/`.
 npm run demo:network                    # the alert storm from its network file (about 7 s)
 npm run demo:network -- spec/examples/alerts-budget.network.json   # the same with a budget; also alerts-python and alerts-python-serve (need python3)
 npm run demo:human                      # a person in the loop: open the address it prints on stderr and answer the three items
+npm run demo:approval                  # a signed approval from another computer, both sides on this one; `-- --auto` answers by itself
 npm run demo:team                       # the team decision on three pages; `-- --headless` and `-- --headless --tie` need no browser
 npm run demo:p2p                        # four peer engines and a driver on this machine
 ```
@@ -562,7 +563,7 @@ Each builds the engine first. What each shows: [docs/DEMOS.md](docs/DEMOS.md).
 
 ## Development
 
-A Rust toolchain (`cargo` on your PATH) for the engine, and Node 22 or later for `npm run` and the demos; `package.json` has no dependencies, so there is nothing to install. The engine is POSIX only (macOS or Linux) and refuses `https` (no TLS in a std-only crate). Python 3 is optional, for the Python variants of the alert storm and some of the engine's tests.
+A Rust toolchain (`cargo` on your PATH) for the engine, and Node 22 or later for `npm run` and the demos; `package.json` has no dependencies, so there is nothing to install. The engine is POSIX only (macOS or Linux) and has no TLS of its own: `https` goes through the system's `curl` ([decision 0044](docs/decisions/0044-https-through-curl.md)). `openssl` makes the certificates of its tests. Python 3 is optional, for the Python variants of the alert storm and some of the engine's tests.
 
 ```sh
 npm run check   # cargo fmt --check, clippy -D warnings, the engine's tests, a release build, the fixtures and the probes

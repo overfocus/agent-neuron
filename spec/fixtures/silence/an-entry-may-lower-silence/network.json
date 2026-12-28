@@ -1,0 +1,32 @@
+{
+  "version": "0.16",
+  "name": "an-entry-may-lower-silence",
+  "description": "The entry that names a neuron's file may lower its `silence`: 300 there and 200 here is a hang at 1200.",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "a",
+      "neuron": "a.neuron.json",
+      "silence": 200
+    },
+    {
+      "id": "b",
+      "run": [
+        "neuron-b"
+      ]
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "a"
+    },
+    {
+      "from": "s",
+      "to": "b"
+    }
+  ]
+}

@@ -1,0 +1,24 @@
+{
+  "version": "0.16",
+  "name": "refuses-silence-on-a-run-neuron",
+  "description": "`silence` is an option of `serve` alone (2.4).",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "a",
+      "run": [
+        "neuron-a"
+      ],
+      "silence": 300
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "a"
+    }
+  ]
+}

@@ -1464,6 +1464,79 @@ fn check_refuses_a_shared_process_that_env_or_a_copy_number_would_split() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
+/// `silence` and how long a call may run (2.4, 2.10, decision 0042): each
+/// refusal fires on its own rule, and on that rule alone.
+#[test]
+fn check_refusals_of_silence_each_on_its_own_rule() {
+    for (fixture, message) in [
+        (
+            "refuses-a-long-timeout-without-silence",
+            "at most 3600000 (an hour) on a serve neuron without silence, and 604800000 (a week) with it",
+        ),
+        (
+            "refuses-a-timeout-over-a-week",
+            "at most 604800000 (a week) on a serve neuron with silence",
+        ),
+        ("refuses-a-run-timeout-over-a-day", "at most 86400000 (a day)"),
+        ("refuses-a-silence-of-zero", "silence is an integer ms from 1 to 3600000 (an hour)"),
+        (
+            "refuses-a-silence-over-an-hour",
+            "silence is an integer ms from 1 to 3600000 (an hour)",
+        ),
+        ("refuses-silence-on-a-run-neuron", "option 'silence' is not allowed here"),
+        (
+            "refuses-silence-in-a-file-of-0-15",
+            "silence needs version \"0.16\" or later; the file says \"0.15\"",
+        ),
+        (
+            "refuses-a-silence-wider-than-the-neurons-own",
+            "silence 400 (over 300) is wider than the neuron's own",
+        ),
+        (
+            "refuses-a-silence-the-neurons-file-does-not-have",
+            "silence 300 (the file has no silence) is wider than the neuron's own",
+        ),
+        (
+            "refuses-entries-of-one-process-that-differ-in-silence",
+            "and the two differ in silence",
+        ),
+    ] {
+        let path = fixture_network(&format!("silence/{fixture}"));
+        let errs = err_lines(&check::tree(path.to_string_lossy().as_ref()));
+        assert_eq!(errs.len(), 1, "{fixture}: {}", errs.join("\n"));
+        assert!(errs[0].contains(message), "{fixture}: {}", errs[0]);
+    }
+}
+
+/// An entry may give a longer call the time its file's `silence` allows, and a
+/// composed neuron may take a week.
+#[test]
+fn check_takes_a_long_call_where_the_file_has_a_silence() {
+    let dir = std::env::temp_dir().join(format!("silence-check-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let check_with = |silence: &str| {
+        std::fs::write(
+            dir.join("w.neuron.json"),
+            format!(r#"{{"version": "0.16", "serve": ["neuron-w"], "timeout": 604800000{silence}}}"#),
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("network.json"),
+            r#"{"version": "0.16", "name": "n", "description": "d", "neurons": [{"id": "s", "source": true}, {"id": "a", "neuron": "w.neuron.json", "timeout": 7200000}], "links": []}"#,
+        )
+        .unwrap();
+        err_lines(&check::tree(dir.join("network.json").to_string_lossy().as_ref()))
+    };
+    let errs = check_with(r#", "silence": 30000"#);
+    assert!(errs.is_empty(), "{errs:?}");
+    let errs = check_with("");
+    assert!(
+        errs.iter().any(|e| e.contains("an hour) on a serve neuron without silence")),
+        "{errs:?}"
+    );
+    std::fs::remove_dir_all(&dir).ok();
+}
+
 /// `retry` (2.4, 2.10): each refusal fires on its own rule, and on that rule
 /// alone.
 #[test]
@@ -1527,7 +1600,7 @@ fn check_refuses_a_version_or_a_field_beyond_it_where_it_is() {
         ),
         (
             "version/refuses-a-minor-the-engine-does-not-read",
-            "this engine reads up to version \"0.15\"; the file says \"0.16\"",
+            "this engine reads up to version \"0.16\"; the file says \"0.17\"",
             2,
             3,
         ),

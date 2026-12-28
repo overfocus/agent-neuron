@@ -1,0 +1,9 @@
+{
+  "fixture": 0,
+  "description": "No call may be longer than a week (2.4).",
+  "refuses": true,
+  "inputs": [
+    {"at":0,"source":"s","payload":1}
+  ],
+  "expect": []
+}

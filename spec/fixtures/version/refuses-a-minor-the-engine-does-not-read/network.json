@@ -1,5 +1,5 @@
 {
-  "version": "0.16",
+  "version": "0.17",
   "name": "refuses-a-minor-the-engine-does-not-read",
   "description": "A minor above the highest one (2.1.1).",
   "neurons": [

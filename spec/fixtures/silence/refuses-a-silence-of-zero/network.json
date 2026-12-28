@@ -1,0 +1,25 @@
+{
+  "version": "0.16",
+  "name": "refuses-a-silence-of-zero",
+  "description": "`silence` is an integer from 1 to 3600000 (2.4).",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "a",
+      "serve": [
+        "neuron-a"
+      ],
+      "timeout": 5000,
+      "silence": 0
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "a"
+    }
+  ]
+}

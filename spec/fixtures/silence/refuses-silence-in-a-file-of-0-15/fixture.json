@@ -1,0 +1,9 @@
+{
+  "fixture": 0,
+  "description": "`silence` arrived at minor 0.16 (2.1.1).",
+  "refuses": true,
+  "inputs": [
+    {"at":0,"source":"s","payload":1}
+  ],
+  "expect": []
+}

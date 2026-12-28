@@ -1,0 +1,10 @@
+{
+  "version": "0.16",
+  "description": "a neuron",
+  "serve": [
+    "neuron-a"
+  ],
+  "timeout": 5000,
+  "silence": 300,
+  "share": true
+}

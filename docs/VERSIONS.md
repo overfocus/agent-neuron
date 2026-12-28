@@ -7,6 +7,12 @@ with the SHA-256 of each contract text it embeds; the MCP handshake carries them
 
 | Release | Network format | Trace format | Level 1 protocol | Peer wire | Contract digest |
 |---|---|---|---|---|---|
+| v0.22.1 | `0` and `"0.0"` to `"0.16"` | 1 | 1 | 2 | `sha256:2f5ef79cf3978e10c2e34e4ef06371cf7905b5ec37f1991dc90e5465fa608ed7` |
+| v0.22.0 | `0` and `"0.0"` to `"0.16"` | 1 | 1 | 2 | `sha256:0e3fd5b5a1231f6952bb1f1231b6b08f1105b1e148b9406337f88f10370ceeed` |
+| v0.21.0 | `0` and `"0.0"` to `"0.16"` | 1 | 1 | 2 | `sha256:7bd82096553bd03cd4b6614d15fd4b822d02afa23a0b89308502925d6c0e2d88` |
+| v0.20.4 | `0` and `"0.0"` to `"0.15"` | 1 | 1 | 2 | `sha256:8061c51bbe25def0d38d7ede3c70d74174330ac7cc6cb731d7f53ec9a12784d6` |
+| v0.20.3 | `0` and `"0.0"` to `"0.15"` | 1 | 1 | 2 | `sha256:8061c51bbe25def0d38d7ede3c70d74174330ac7cc6cb731d7f53ec9a12784d6` |
+| v0.20.2 | `0` and `"0.0"` to `"0.15"` | 1 | 1 | 2 | `sha256:89aeee3cd997779dcb7c364dece50f09ca8757ee12595ed87011561ad9958df5` |
 | v0.20.1 | `0` and `"0.0"` to `"0.15"` | 1 | 1 | 2 | `sha256:fbe441d92786d4d43658b3f8b921395515b31f94d3c9991bad6e9312522f1c27` |
 | v0.20.0 | `0` and `"0.0"` to `"0.15"` | 1 | 1 | 2 | `sha256:fbe441d92786d4d43658b3f8b921395515b31f94d3c9991bad6e9312522f1c27` |
 | v0.19.1 | `0` and `"0.0"` to `"0.15"` | 1 | 1 | 2 | `sha256:1c82431dd7de544c9c54db0c5d1a59e8c4d04bb38ad9a8b612a18066dad56f71` |

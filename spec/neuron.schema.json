@@ -66,12 +66,26 @@
         "version",
         "serve"
       ],
+      "if": {
+        "not": {
+          "required": [
+            "silence"
+          ]
+        }
+      },
+      "then": {
+        "properties": {
+          "timeout": {
+            "maximum": 3600000
+          }
+        }
+      },
       "properties": {
         "$schema": {
           "type": "string"
         },
         "version": {
-          "description": "The format version (SPEC 2.10, decision 0029), as the network file's: 0, or \"0.N\" with N at least 6, the minor the neuron file arrived at; \"0.15\" or later with `share`.",
+          "description": "The format version (SPEC 2.10, decision 0029), as the network file's: 0, or \"0.N\" with N at least 6, the minor the neuron file arrived at; \"0.15\" or later with `share`, \"0.16\" or later with `silence`.",
           "oneOf": [
             { "const": 0 },
             { "type": "string", "pattern": "^0\\.([6-9]|[1-9][0-9]+)$" }
@@ -88,7 +102,10 @@
           "description": "Every entry that names this file is one process: each signal line carries `as`, the entry's id, and its `args` (SPEC 2.10, 3.2, decision 0030). Absent: a process for each entry."
         },
         "timeout": {
-          "$ref": "#/$defs/ms"
+          "$ref": "#/$defs/weekMs"
+        },
+        "silence": {
+          "$ref": "#/$defs/silenceMs"
         },
         "effect": {
           "const": true
@@ -214,13 +231,26 @@
     "ms": {
       "type": "integer",
       "minimum": 1,
-      "maximum": 3600000
+      "maximum": 86400000,
+      "description": "The timeout of a run or http neuron: up to a day (SPEC 2.4, decision 0042)."
+    },
+    "weekMs": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 604800000,
+      "description": "The timeout of a network neuron, or of a serve neuron with silence: up to a week (SPEC 2.4, decision 0042). A serve neuron without silence is held to an hour."
+    },
+    "silenceMs": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 3600000,
+      "description": "How long the process of a serve neuron may leave the engine without an answer. With it the neuron is pinged while it works too, and its timeout may be up to a week (SPEC 2.4 and 3.2, decision 0042)."
     },
     "humanMs": {
       "type": "integer",
       "minimum": 1,
       "maximum": 86400000,
-      "description": "A human neuron's timeout: up to a day (decision 0008); every other kind is capped at an hour."
+      "description": "A human neuron's timeout: up to a day (decision 0008)."
     },
     "inflight": {
       "type": "integer",

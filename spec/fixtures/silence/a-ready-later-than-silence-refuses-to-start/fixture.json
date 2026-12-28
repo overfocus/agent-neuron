@@ -1,0 +1,12 @@
+{
+  "fixture": 0,
+  "description": "A neuron with `silence` has that long to say `ready`, not its `timeout`: ready after 400 ms with a silence of 300 is a failed start.",
+  "refuses": true,
+  "inputs": [
+    {"at":0,"source":"s","payload":1}
+  ],
+  "script": {
+    "a": {"starts":[{"ready":400}]}
+  },
+  "expect": []
+}

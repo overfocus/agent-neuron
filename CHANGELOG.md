@@ -3,6 +3,93 @@
 One section per release (a tag `v0.N.P` on `main`, [decision 0029](docs/decisions/0029-release-identity.md)).
 What each release speaks is in [docs/VERSIONS.md](docs/VERSIONS.md).
 
+## v0.22.1 (2026-12-27)
+
+Format minor 0.16, unchanged; trace 1; level 1 protocol 1; peer wire 2. 506 fixtures (1 new, in `threshold`; no rule changed).
+
+A fix for whoever keeps an MCP server's key in a `.env` file. A network that ran on v0.22.0 runs as before.
+
+- **The warning about a key that goes over plain `http`** now comes also when the key or the address is in the neuron's
+  settings file. v0.22.0 looked only at the engine's own environment, and said nothing. If you use `--bearer-env` with an
+  `http://` server on another machine and a `.env` file, its key has crossed the network in the clear: use `https`, and
+  consider a new key. A neuron placed on a peer is still not warned about.
+- **SPEC 5.2 says that an input left over by a `threshold` can count in the next round** of a loop, and how to keep rounds
+  apart. It was so before.
+- CI runs once for each pull request, on Linux; macOS is out for now.
+
+## v0.22.0 (2026-12-26)
+
+Format minor 0.16, unchanged; trace 1; level 1 protocol 1; peer wire 2. 505 fixtures, unchanged.
+
+A network can use the tools of an MCP server, and reach `https`. A network that ran on v0.21.0 runs as before.
+
+- **`neuron-engine mcp-neuron`** ([decision 0043](docs/decisions/0043-a-neuron-that-calls-an-mcp-server.md)): a neuron that
+  calls the tools of one MCP server, on stdio or over HTTP. A network names it as a `serve` command, with each tool
+  it may call and the name of the variable that holds its key.
+- **`https`** ([decision 0044](docs/decisions/0044-https-through-curl.md)), for `http` neurons and `mcp-neuron`, through the
+  system's `curl`: the engine still has no dependency. A network that needs it is refused where there is no `curl`. A key that
+  `mcp-neuron` would send over plain HTTP to another machine is warned about.
+- **A neuron that says why it cannot start is quoted.** An `error` without `re` as the first line was reported as
+  "the first line is not a ready object".
+
+## v0.21.0 (2026-12-25)
+
+Format minor 0.16 (`silence`); trace 1; level 1 protocol 1; peer wire 2. 505 fixtures (18 new, in `silence/`).
+
+Work that takes longer than an hour ([decision 0042](docs/decisions/0042-work-that-takes-longer-than-an-hour.md)).
+Defaults do not change, and a network without `silence` runs as before.
+
+- **`silence`, on a `serve` neuron**: the longest its process may leave the engine without an answer. The neuron is
+  pinged while it works too, and any message it writes is a sign of life, so a hung program is found in seconds
+  whatever its `timeout`.
+- **Longer calls**: up to a week on `serve` with `silence` and on `network`, a day on `run` and `http`. `serve`
+  without `silence` stays at an hour, and `human` at a day. `within` may be a week.
+- **Peers**: a worker says the longest call it runs. A call of more than an hour is not sent to a worker of an earlier
+  release, which would cut it short: it fails at once, never started. Update the workers first.
+
+## v0.20.4 (2026-12-24)
+
+Format minor 0.15, unchanged; trace 1; level 1 protocol 1; peer wire 2. 486 fixtures, unchanged.
+
+- **A live run no longer dies after a peer comes back.** An input that waited for a `serve` on a peer that was away,
+  and was answered once it was back, left a timer behind; when it went off, the engine looked up a record that a live
+  run (`--inputs -`) had let go, and panicked. In releases since v0.18.0.
+- **The approver's page says when a question has expired by its own computer's clock**, and opens it again when the
+  clock is put right. It used to leave the question out, so with a clock two hours fast the page was empty.
+
+## v0.20.3 (2026-12-23)
+
+Format minor 0.15, unchanged; trace 1; level 1 protocol 1; peer wire 2. 486 fixtures, unchanged.
+
+Approvals across machines and networks ([decision 0040](docs/decisions/0040-approvals-across-machines.md), SPEC
+Appendix F). An approval is a signed statement by a named person about one exact question. A run without the
+new flags is as it was.
+
+- **`run --grants <json> --asks <folder>`**: a person in the grants may have `keys` (SSH public keys). A human neuron
+  granted to anyone with keys takes signed answers only: its questions are files in the folder, a signed answer that
+  arrives there releases it, and no address of the page answers it.
+- **`neuron-engine desk --asks <folder> --as <person> --key <file>`**: the approver's page, on their own computer.
+- **`run ... --run-file <file>`**: a run started again with it finds its open questions, takes the answers that came
+  meanwhile, and never uses an answer twice.
+- **`neuron-engine approval verify <ask> <answer> --grants <json>`**: checks an answer with no run involved.
+- Signatures are made and checked by the system's `ssh-keygen`; the engine still has no dependency.
+- `npm run demo:approval`, and [examples/approval](examples/approval/README.md) for two computers.
+
+## v0.20.2 (2026-12-21)
+
+Format minor 0.15, unchanged; trace 1; level 1 protocol 1; peer wire 2. 486 fixtures, unchanged.
+
+- **The inspection stream** ([decision 0039](docs/decisions/0039-inspecting-a-composed-neuron.md), SPEC 2.6):
+  `run --inspect <instance path> --inspect-stream <path>` writes, for an operator, the events inside the named
+  composed neurons (and what is nested in them), each tagged with the `instance` it belongs to. The outer
+  trace, the stream, the tallies and the answers are unchanged, and no format moves. A path that names no
+  composed instance, or one placed on a peer, refuses the run before it starts.
+- **On macOS a program no longer inherits another call's pipe** (issue #116): macOS makes a pipe and marks it
+  close-on-exec in two steps, so a program a peer started between them kept another call's input open, and that
+  call did not see its input end until the program exited. Starts now take turns on macOS; one that hangs holds
+  the others up for a second in all.
+- **Peer, serve and clock tests no longer depend on the machine's speed** (issue #106).
+
 ## v0.20.1 (2026-12-20)
 
 Format minor 0.15, unchanged; trace 1; level 1 protocol 1; peer wire 2. 486 fixtures, unchanged.

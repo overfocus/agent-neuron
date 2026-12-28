@@ -131,7 +131,7 @@ the next call opens another.
 
 | Message | Direction | Carries |
 |---|---|---|
-| `hello` | both | peer name, `v`, the network tree's digest (FNV-1a over the file text: agreement, not authentication), the neurons it hosts |
+| `hello` | both | peer name, `v`, the network tree's digest (FNV-1a over the file text: agreement, not authentication), the neurons it hosts; the worker's answer says `longest`, the longest call it runs in ms (decision 0042) |
 | `call` | driver to host | signal id, trace id, node id, hops, payload, replaces key, timeout, cost, `effect` (as built: `id`, `node`, `argv`, `cwd`, `env`, `input`, `timeout`) |
 | `calls` *(v2)* | driver to host | one `input` and a list of targets (`id`, `node`, `argv`, `cwd`, `env`, `timeout`): the calls of one forward to many neurons on this peer; each is answered by its own `done` |
 | `signals` *(v2)* | driver to a serve host | one `common` (the signal's fields but `re`, `as`, `args`) and a list of `{re, as, args}`: the signals of one forward to the entries of a shared process |

@@ -108,6 +108,13 @@ of my own, written into a scratch directory outside the repository.
   resumes keeps the run from exiting and, on stdout, from writing its trace.
   A write that fails (a full disk) ends the stream, not the run, with one
   message on stderr and the reason; a reader that closes its end gets none.
+- The inspection stream (`--inspect <instance path>`, given once for each path, with `--inspect-stream <path>`,
+  SPEC 2.6, decision 0039): the events of the inside of the named composed neurons and of everything nested in
+  them, one per line as the engine builds them, each with an added `"instance"` (their instance path). A file or
+  a pipe, gzip for `.gz`, failing open, as `--stream`. Only the operator's file has them: the outer trace, the
+  stream, the tallies and the answers are as they are without it. An unknown path, a composed neuron placed on a
+  peer, or one flag without the other refuses the run before it starts. The `exit`'s reply is the composed
+  neuron's own reply, in the outer trace, and is not an inner event.
 - Tallies (`--tally <path>`, `--tally-every <ms>`, SPEC 9.2, decision 0031 step 4): for watching a big run,
   one line a window (a second unless said, a day at most) for each neuron and link that had traffic: counts
   by event type, error code, drop reason and note, and the least, median and most call time. A counted
@@ -162,17 +169,20 @@ of my own, written into a scratch directory outside the repository.
 ```sh
 cargo fmt --check                                   # max_width 140 (rustfmt.toml)
 cargo clippy --all-targets -- -D warnings           # zero
-cargo test                                          # 468: unit 74, args 4, check 40, composed_depth 8, composed_identity 7, confine 24, desk 19, format 2, gzip 4, http 26, journal 8, layout 2, live 15, mcp 37, mcp_http 8, mounts 16, page 5, peers 83, real 71, result 5, settings 8, version 2
-cargo run --manifest-path rust-engine/Cargo.toml -- conform spec/fixtures   # 486, 0, 0
+cargo test                                          # all of them; tests/confine.rs runs on a Mac only
+cargo run --manifest-path rust-engine/Cargo.toml -- conform spec/fixtures   # 506, 0, 0
 cargo run --manifest-path rust-engine/Cargo.toml -- conform spec/probes     # 10, 0, 0
 target/debug/neuron-engine run spec/examples/alerts.network.json --inputs spec/examples/alerts.inputs.jsonl --trace alert.json
 target/debug/neuron-engine run spec/examples/alerts-python-serve.network.json --inputs spec/examples/alerts.inputs.jsonl
 target/debug/neuron-engine run spec/examples/alerts-budget.network.json --inputs spec/examples/alerts.inputs.jsonl
 target/debug/neuron-engine check <file>
 target/debug/neuron-engine run <file> --inputs <jsonl> --confine <json>   # every program held to its neuron's `may` (decision 0018, macOS)
+neuron-engine desk --asks <folder> --as <person> --key <file>  # the approver's page (decision 0040)
+neuron-engine approval verify <ask> <answer> --grants <json>   # a signed answer, checked with no run (decision 0040, SPEC Appendix F)
 neuron-engine --version                             # `neuron-engine <version> <commit>`: the release and the commit it was built from
 neuron-engine --version --contract                  # one JSON object: versions, format minor, the SHA-256 of the contract it embeds (decision 0029)
 neuron-engine mcp                                   # the M3 server on stdin/stdout
+neuron-engine mcp-neuron --tool <name>... (--url <url> | --url-env <NAME> | -- <command>) [--bearer-env <NAME>]  # a neuron: a client of one MCP server
 neuron-engine peer --listen 127.0.0.1:7301 --token <hex> [--name b]   # a peer (P0, decision 0013); programs start where it was started
 neuron-engine peer --listen 127.0.0.1:7302 --token <hex> --network f.network.json [--peers g.json]  # a peer that is one neuron (P0.5)
 cd .. && npm run demo:p2p                            # three peers + a driver, the nested graph demo
@@ -226,9 +236,10 @@ end-to-end one.
   peeked before use and dropped if the server closed it or sent something
   unasked. A request that still failed on a kept connection before any byte of
   a response is sent once more on a new one, only without `effect` (11.3).
-- **`https://` is refused at plant time**: no TLS in a std-only crate. This
-  is an honest limitation against SPEC 3.3, not a reading of it ("the http
-  neuron names 'https://…', and this engine has no TLS").
+- **`https://` goes through the system's `curl`** (`src/curl.rs`, decision
+  0044), one process a call: a std-only crate has no TLS. The request goes in
+  on its standard input, so no key or body is on a command line. Without a
+  `curl` that speaks `https` the run is refused at plant time.
 - `check` keeps its `http` warning (2.7's table; an engine cannot reach the
   network without asking for it), and `run` now RUNS it — the M2 choice,
   where the TypeScript reference engine of the day refused.
@@ -263,7 +274,8 @@ end-to-end one.
   is not answering. It stops when the run is over, when its token is
   refused, or after ten failures in a row, and says which. What a person
   has typed and not sent stays. The desk closes with the run, so at a normal
-  end the page mostly sees failures: it says the run has most likely ended.
+  end the page mostly sees failures: it says the desk has most likely closed.
+  The approver's page (`neuron-engine desk`) is the same page.
 - A human neuron inside a composed instance asks on the same page, its item
   named by instance path (`box/who`); `effect` human calls behave as the
   fixtures of M0 prove (a timeout is `unknown`); withdrawn and timed-out
@@ -299,6 +311,50 @@ end-to-end one.
   buttons, a why line, other people's items read-only ("waiting on …"), the
   record, and the viewer's waiting count in its title.
 - Covered by `tests/desk.rs` (4 more, 16 in all).
+
+### A signed answer: `approval verify` (decision 0040, step 1)
+
+- `src/approval.rs`: `approval verify <ask> <answer> --grants <json>` checks an answer made on any machine, with no
+  run involved: the signature beside it (`<answer>.sig`) by one of the person's `keys` in the grants, the digest of the
+  ask, its expiry, the grants, and that the kind fits the question. The formats are SPEC Appendix F.
+- It starts the system's `ssh-keygen` (`-Y verify`); the crate still has no dependency.
+- Valid: one JSON line with the `reply` the neuron would send, exit 0. Refused: `refused: <why>` on stderr, exit 1.
+  Not checkable: `cannot verify: <why>`, exit 2.
+- Covered by `tests/approval.rs`, with real keys made for the test.
+
+### Signed answers in a run: `--asks <folder>` (decision 0040, step 2)
+
+- A human neuron granted to anyone with `keys` takes signed answers only. `src/asks.rs` writes each of its questions to
+  the folder; the desk's thread looks there five times a second, checks what arrives as `approval verify` does, and
+  releases the neuron. How the folder reaches the approver (a share, a synced folder, a repository) is not the engine's.
+- stderr gains `desk ask: {item, neuron, file, expires}` for each question written, `ask` (the digest signed) on
+  `desk answer:`, and `file` on `desk refused:`. `/state` gains `signed: true` on such an item and `ask` in the record.
+- The run is refused at the start when no answer could ever be taken (the reasons are in the decision).
+- Without `--asks` and `keys`, nothing changes.
+- Set the neuron's `timeout`: the default is 30 seconds, too short for a person elsewhere (at most a day).
+- Covered by `tests/asks.rs`.
+
+### A restart: `--run-file <file>` (decision 0040, step 3)
+
+- With `--asks`, the file keeps the run's name and a line for each question asked, used and closed, each synced before
+  what it notes happens. Started again with it, the run begins from its inputs, finds its open questions with the time
+  they had left, and takes the answers that came meanwhile. A used answer is never used again: the question is asked
+  anew and says why.
+- The file is made owner-only, locked while a run has it, and refused inside the `--asks` folder. Without it a restart
+  asks everything anew, as before.
+- Covered by `tests/asks.rs`, with engines killed while they wait and after they used an answer.
+
+### The approver's page: `neuron-engine desk` (decision 0040, step 4)
+
+- `desk --asks <folder> --as <person> --key <ssh key file>` opens the desk's page on the approver's own machine (its
+  address on stderr, 127.0.0.1 only) and runs until it is stopped. `src/approver.rs` reads the folder twice a second,
+  shows the open questions addressed to that person with all that a signature covers, signs an answer with
+  `ssh-keygen -Y sign` and puts it in the folder.
+- The run says in `<id>.status.json` when it refused an answer or closed a question; the page shows it, and a refused
+  question can be answered again.
+- A question whose time is over by this computer's clock stays on the page and says what the clock shows. It cannot be
+  answered, and opens again if the clock is put right.
+- Covered by `tests/asks.rs`, a run and a page on one folder.
 
 ### Gates measured when M2 closed
 
@@ -424,8 +480,7 @@ surface.
   refuses at plant with the M1 wording carried by an extra clause (the desk
   is the person's surface, not an MCP surface), because a person answers at
   a desk and an MCP result never holds that page; and a network with an
-  `https://` neuron is refused by the engine as at M2 (no TLS in a std-only
-  crate). `conform` and the fixtures are not exposed.
+  `https://` neuron is refused where there is no `curl` (decision 0044). `conform` and the fixtures are not exposed.
 - Pointing a client at it: run `neuron-engine mcp` as a child process and
   speak the protocol to its stdin/stdout — the tests do exactly that
   (`tests/mcp.rs`, a subprocess with a buffered reader, no MCP client
@@ -510,12 +565,12 @@ the machines that execute some of the network's neurons, and
   worker does not ask.
 - **A `serve` is back when its peer is.** A peer is *away* when it cannot be
   reached, when it says nothing to a new connection for 5 s (or the neuron's
-  `timeout`, if shorter), or when the connection is lost before the program is
+  `silence`, or its `timeout` without one, if shorter), or when the connection is lost before the program is
   ready. That is not a program that does not start: it does not count towards
   the five failed starts (3.2), nor does a connection lost soon after the
   start. The engine tries again at most 2 s after the last attempt, for as long
   as the run is open. Meanwhile an input waits as long as the neuron's
-  `timeout`, then fails with code `start`, never started. The program that
+  `silence` (its `timeout` without one), then fails with code `start`, never started. The program that
   answers afterwards is a new one, without the old one's state. An outage has
   two `restart` notes: the first attempt, and the start that reached the peer.
   While a run is starting, a peer that is away counts as any failed start: the
@@ -534,6 +589,10 @@ the machines that execute some of the network's neurons, and
 - **Whose timeout it is.** The caller's: it reports a placed call's `timeout` and
   cancels the call. The worker keeps only a backstop 5 s later, for a caller that
   is not heard from, so its own count of the same time is never an `inner` error.
+- **How long a call may be.** A worker says the longest call it runs in its hello (`longest`, ms: a week since
+  decision 0042). One from before says nothing and cuts a longer call down to an hour, so the caller does not send it
+  one: the call fails at once, never started, with both numbers in its message. A placed `serve` has no such limit: its
+  caller counts its calls' time, and its pings are lines like any other.
 - **What is not placed.** `http` and `human` neurons, and a composed
   node inside another network (an instance is placed whole). The ground does not
   replicate, budgets are the driver's, and quiescence is single-machine. The rest
@@ -922,7 +981,7 @@ with `--inputs`, `--trace`, `--stream`, `--tally`, `--tally-every`, `--ping`, `-
 `describe_network`, `spec://` resources, `run://` jobs, stdio JSON-RPC);
 `peer --listen` (P0/P0.5: a program worker, or `--network <file>` for a peer that
 is one neuron). Inside: level 0 and level 1 with the whole 6.1/6.3 failure and
-note surface, `http` (`http://` only, `https` refused at plant), the desk for
+note surface, `http` (`https` through the system's `curl`), the desk for
 `human` neurons (0008/0010), composed neurons with sealing and 10.5 pools,
 budgets, effects, observers and the live stream, and the ground (0012).
 
@@ -937,7 +996,8 @@ runs; `conform py/probes` 10/0/0. Sizes: 14,599 lines of `src` in 15 files,
 
 - `describe_network` does not carry `ground`: the demos' run manifest loses it.
 - The `http` failure row has no fixture (decision 0004).
-- Durable state is the ground only (`--journal`): an open hold and the grants die with the run.
+- Durable state is the ground (`--journal`) and the questions that take signed answers (`--run-file`): any other open hold
+  dies with the run.
 - No presence event and no quiescence trigger: "the run settled" has no shape.
 - Peers carry `run` and `network` nodes only; there is no `cancel` message (the
   socket's shutdown plus the worker's deadline is the backstop); budgets stay
@@ -947,7 +1007,7 @@ runs; `conform py/probes` 10/0/0. Sizes: 14,599 lines of `src` in 15 files,
   composed exit at its timeout instant), #21, #20, #19, #23, #22, #26, #25, #27,
   #28, #29.
 - POSIX only; no TLS. CI (`.github/workflows/check.yml`) runs the whole gate on macOS and
-  Linux for every pull request and every push to `main`, with Rust pinned there.
+  Linux for every pull request and every push to `dev` or `main`, with Rust pinned there.
 
 **Roadmap.**
 

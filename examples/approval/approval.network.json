@@ -1,0 +1,15 @@
+{
+  "$schema": "../../spec/network.schema.json",
+  "version": 0,
+  "name": "refunds",
+  "description": "A change waits for a signed approval from another computer before it is published (decision 0040).",
+  "neurons": [
+    { "id": "changes", "source": true, "description": "A finished change, keyed by its name (replaces)." },
+    { "id": "maintainer", "human": true, "timeout": 3600000, "description": "Approve, edit or no. Waits an hour." },
+    { "id": "publish", "run": ["node", "publish.mjs"], "effect": true, "description": "Publishes what was approved." }
+  ],
+  "links": [
+    { "from": "changes", "to": "maintainer" },
+    { "from": "maintainer", "to": "publish" }
+  ]
+}

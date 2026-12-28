@@ -470,7 +470,15 @@ fn first_line_of(start: &Value) -> Value {
 /// Why a scripted first line is not the `ready` the engine's `hello` (v 1)
 /// asks for (SPEC 3.2), or None when it is.
 fn ready_line_error(line: &Value) -> Option<String> {
-    if line.get("type").and_then(Value::as_str) != Some("ready") {
+    let kind = line.get("type").and_then(Value::as_str);
+    // A program that says why it cannot start (an `error` of the process
+    // itself, one without `re`) is quoted: nobody else knows.
+    if kind == Some("error") && !line.has("re") {
+        if let Some(why) = line.get("message").and_then(Value::as_str) {
+            return Some(trim_500(why));
+        }
+    }
+    if kind != Some("ready") {
         return Some("the first line is not a ready object".into());
     }
     if line.get("v").and_then(Value::as_i64) != Some(1) {
@@ -508,7 +516,15 @@ struct Grace {
 }
 
 struct Serve {
-    timeout: u64,
+    /// How long the process may leave the engine without an answer: to its
+    /// start, a ping or a cancel (3.2). The neuron's `silence`, or its
+    /// `timeout` when it has none.
+    silence: u64,
+    /// The neuron has a `silence` (2.4): it is pinged while it works too, and
+    /// any message it writes says that it is alive.
+    asked_while_busy: bool,
+    /// When the process last wrote a message (3.2).
+    heard: Option<u64>,
     procs: usize,
     down: bool,
     failed: bool, // five consecutive failed starts: the neuron is failed
@@ -592,6 +608,8 @@ struct INode {
     within: u64,
     max_hops: Option<u64>,
     timeout: u64,
+    /// `silence` (SPEC 2.4), of a `serve` neuron.
+    silence: Option<u64>,
     /// The most calls of this neuron at once (SPEC 2.4): `None` is no limit.
     max_inflight: Option<u64>,
     effect: bool,
@@ -966,6 +984,14 @@ pub struct Engine {
     /// The first live-stream copy of each reported event (the `--stream` pipe
     /// or file; SPEC 9.1). Never holds the run up.
     stream: Option<crate::run::StreamSink>,
+    /// The operator's inspection of composed neurons' insides (SPEC 2.6): the
+    /// sink and the instances it takes, each with its instance path. `None`
+    /// is the default, and then an inner event is dropped as ever.
+    inspect: Option<(crate::run::StreamSink, HashMap<u32, String>)>,
+    /// Every inner instance planted here, with its instance path (5.1), and the
+    /// paths of the `network` nodes placed on a peer (their inside runs there).
+    inst_paths: Vec<(u32, String)>,
+    placed_nets: Vec<String>,
     /// False on the real host while its serve programs are still starting:
     /// nothing is reported before the engine's clock starts.
     reporting: bool,
@@ -998,6 +1024,8 @@ pub struct Engine {
     wants_desk: bool,
     /// The people at the desk (decision 0010), when the run names them.
     grants: Option<crate::desk::Grants>,
+    /// Where the questions that need a signed answer go (decision 0040).
+    asks: Option<crate::asks::Asks>,
     /// The ground of the network that declared one, if any (SPEC 4.5,
     /// decision 0012): 4.5 refuses a ground in a composed file, so only the
     /// outer network's — instance 0 — can ever sit here.
@@ -1122,6 +1150,9 @@ impl Engine {
             refused: None,
             real: None,
             stream: None,
+            inspect: None,
+            inst_paths: Vec::new(),
+            placed_nets: Vec::new(),
             reporting: false,
             root: PathBuf::new(),
             answers: Vec::new(),
@@ -1133,6 +1164,7 @@ impl Engine {
             deadline: None,
             wants_desk: true,
             grants: None,
+            asks: None,
             ground: None,
             carry_in: None,
             journal: None,
@@ -1323,6 +1355,36 @@ impl Engine {
         self.stream = Some(sink);
     }
 
+    /// Offer every event of the inside of the composed neurons at `paths`
+    /// (instance paths, 5.1; the instances nested in them too), each tagged with
+    /// the path of the network it belongs to. An operator's tool: nothing it
+    /// writes is in the trace or the stream. Called after `plant`; a path that
+    /// names no composed instance this engine runs is refused.
+    pub fn set_inspect(&mut self, paths: &[String], sink: crate::run::StreamSink) -> Result<(), String> {
+        let mut of = HashMap::new();
+        for p in paths {
+            if !self.inst_paths.iter().any(|(_, q)| q == p) {
+                let placed = self.placed_nets.iter().any(|q| p == q || p.starts_with(&format!("{}/", q)));
+                return Err(if placed {
+                    format!(
+                        "--inspect {}: that composed neuron is placed on a peer, and its inside runs there",
+                        p
+                    )
+                } else {
+                    format!("--inspect {}: no composed neuron has that instance path", p)
+                });
+            }
+            let below = format!("{}/", p);
+            for (inst, q) in &self.inst_paths {
+                if q == p || q.starts_with(&below) {
+                    of.insert(*inst, q.clone());
+                }
+            }
+        }
+        self.inspect = Some((sink, of));
+        Ok(())
+    }
+
     /// A hard deadline for the run, `ms` from now on the real host's clock: a
     /// run still open at the instant stops as timed out (see the field). The
     /// deadline covers the plant and the serve start too, so a route may give
@@ -1335,6 +1397,12 @@ impl Engine {
     /// the human neurons each may answer. Set before the plant.
     pub fn set_grants(&mut self, grants: crate::desk::Grants) {
         self.grants = Some(grants);
+    }
+
+    /// The folder for questions that need a signed answer (decision 0040). Set
+    /// before the plant.
+    pub fn set_asks(&mut self, asks: crate::asks::Asks) {
+        self.asks = Some(asks);
     }
 
     /// A live run (decision 0020): the producer injects while the run is
@@ -1441,10 +1509,18 @@ impl Engine {
     /// engine reports from its run's time zero on; a pre-time-zero fact is a
     /// process fact of the start-up, and the run that follows never sees it).
     fn emit(&mut self, inst: u32, ev: Value) {
-        if inst != 0 {
+        if self.real.is_some() && !self.reporting {
             return;
         }
-        if self.real.is_some() && !self.reporting {
+        if inst != 0 {
+            // Sealed (2.6) except to an operator's inspection, which has a
+            // sink of its own and is never in the trace, the stream or a tally.
+            if let (Some((sink, of)), Value::Obj(mut members)) = (self.inspect.as_mut(), ev) {
+                if let Some(path) = of.get(&inst) {
+                    members.push(("instance".to_string(), Value::Str(path.clone())));
+                    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| sink(Value::Obj(members))));
+                }
+            }
             return;
         }
         // The observer only reads the event, so it may go first; then the
@@ -1542,8 +1618,8 @@ impl Engine {
     /// Load the outer network and every composed file it names. On the virtual
     /// host (conformance) an `http` neuron refuses the run as before: the
     /// fixtures have no page for the network. On the real host the run
-    /// performs http calls (M2), and only a `https://` one is refused, for a
-    /// std-only engine has no TLS. A `human` neuron runs for real: the desk
+    /// performs http calls (M2), and an `https://` one needs the system's
+    /// `curl` (decision 0044): without it the run is refused. A `human` neuron runs for real: the desk
     /// of decision 0008 is opened here, one page for the run, on 127.0.0.1
     /// only, and the run's stderr carries its address.
     pub fn plant(&mut self, outer: &Network, files: &NetFiles, base: Option<&PathBuf>) -> Result<(), String> {
@@ -1624,6 +1700,10 @@ impl Engine {
                 }
             }
         }
+        let https = |n: &INode| matches!(&n.kind, Kind::Http(url) if url.starts_with("https://"));
+        let no_curl = (self.is_real() && self.nodes.iter().any(https))
+            .then(crate::curl::ready)
+            .and_then(Result::err);
         let bad: Option<String> = self.nodes.iter().find_map(|n| match &n.kind {
             Kind::Http(url) => {
                 if !self.is_real() {
@@ -1631,13 +1711,9 @@ impl Engine {
                         "the network has an http neuron ('{}'), which this engine does not run",
                         n.display
                     ))
-                } else if url.starts_with("https://") {
-                    Some(format!(
-                        "the http neuron '{}' names '{url}', and this engine has no TLS (it is std-only; http:// only)",
-                        n.display
-                    ))
                 } else {
-                    None
+                    let why = no_curl.as_ref().filter(|_| https(n))?;
+                    Some(format!("the http neuron '{}' names '{url}', and {why}", n.display))
                 }
             }
             _ => None,
@@ -1692,7 +1768,11 @@ impl Engine {
             // the page "at the first question"; this engine opens it at the
             // plant; with no questions it closes again, unanswered.
             let post = self.host().post_handle();
-            match crate::desk::Desk::open(std::sync::Arc::new(move || post.post(host::Ev::Desk)), self.grants.take()) {
+            match crate::desk::Desk::open(
+                std::sync::Arc::new(move || post.post(host::Ev::Desk)),
+                self.grants.take(),
+                self.asks.take(),
+            ) {
                 Ok(desk) => self.desk = Some(desk),
                 Err(why) => {
                     self.refused = Some(format!("the desk for the network's human neurons could not be opened ({why})"));
@@ -1736,6 +1816,7 @@ impl Engine {
             within: 10_000,
             max_hops: None,
             timeout: 30_000,
+            silence: None,
             max_inflight: None,
             effect: false,
             each: false,
@@ -1853,6 +1934,7 @@ impl Engine {
                 within: n.opts.within.unwrap_or(10_000),
                 max_hops: n.opts.max_hops,
                 timeout: n.opts.timeout.unwrap_or(30_000),
+                silence: n.opts.silence,
                 max_inflight: n.opts.max_inflight,
                 effect: n.opts.effect,
                 each: n.opts.each,
@@ -1873,6 +1955,7 @@ impl Engine {
                 if self.nodes[node].peer.is_some() {
                     // Hosted by a peer: this engine keeps no inner instance
                     // (0013). The peer holds the file tree and plants it.
+                    self.placed_nets.push(format!("{}{}", prefix, n.id));
                     continue;
                 }
                 // Each entry gets the next vector slot immediately before its
@@ -1880,6 +1963,7 @@ impl Engine {
                 // unplanted sibling (SPEC 2.6: one instance per entry).
                 let inner_inst = self.insts.len() as u32;
                 self.inner_inst_of.insert(node, inner_inst);
+                self.inst_paths.push((inner_inst, format!("{}{}", prefix, n.id)));
                 let key = crate::net::composed_path(&dir, p);
                 let file = files.get(&key).ok_or_else(|| format!("the composed file '{}' is not loaded", p))?;
                 let (inner, inner_dir) = (file.net.clone(), file.dir.clone());
@@ -2410,7 +2494,9 @@ impl Engine {
                     }
             }
             (Wake::PongDeadline { server, gen, .. }, Ev::L1Line { server: s, gen: g, line }) => {
-                (server, gen) == (*s, *g) && matches!(line, Line::Obj(v) if type_field(v) == Some("pong"))
+                // With a `silence` any message says that the process is alive.
+                let any = self.serves.get(&server).is_some_and(|s| s.asked_while_busy);
+                (server, gen) == (*s, *g) && matches!(line, Line::Obj(v) if type_field(v) == Some("pong") || (any && is_protocol_object(v)))
             }
             _ => false,
         }
@@ -2794,7 +2880,7 @@ impl Engine {
                 // (finding 7, 0014).
                 let gen = self.proc_of(node).map(|p| p.gen).unwrap_or(0);
                 let server = self.srv(node);
-                self.arm(self.now + self.nodes[node].timeout, Wake::SlotDeadline { server, gen, re });
+                self.arm(self.now + self.silence_of(node), Wake::SlotDeadline { server, gen, re });
             }
             WKind::Composed => {
                 self.emit(0, self.node_note(node, "cancel"));
@@ -3471,9 +3557,9 @@ impl Engine {
                                 // armed deadline belongs to this process only
                                 // (finding 7, 0014).
                                 let gen = p.gen;
-                                let timeout = self.nodes[node].timeout;
+                                let silence = self.silence_of(node);
                                 let server = self.srv(node);
-                                self.arm(self.now + timeout, Wake::SlotDeadline { server, gen, re });
+                                self.arm(self.now + silence, Wake::SlotDeadline { server, gen, re });
                             }
                         }
                         // The cancel line is answered as the entry's
@@ -3890,7 +3976,7 @@ impl Engine {
                     if let Some(s) = self.serves.get_mut(&server) {
                         s.queue.push_back(work);
                         if s.away > 0 {
-                            let (limit, outage) = (self.now + s.timeout, s.outage);
+                            let (limit, outage) = (self.now + s.silence, s.outage);
                             self.arm(limit, Wake::AwayLimit { work, outage });
                         }
                     }
@@ -3907,9 +3993,18 @@ impl Engine {
         self.start_new_call(work);
     }
 
+    /// How long the process of a `serve` neuron may leave the engine without
+    /// an answer (2.4, 3.2): its `silence`, or its `timeout` without one.
+    fn silence_of(&self, node: usize) -> u64 {
+        let n = &self.nodes[node];
+        n.silence.unwrap_or(n.timeout)
+    }
+
     fn new_serve(&mut self, node: usize) -> Serve {
         Serve {
-            timeout: self.nodes[node].timeout,
+            silence: self.silence_of(node),
+            asked_while_busy: self.nodes[node].silence.is_some(),
+            heard: None,
             procs: 0,
             down: true,
             failed: false,
@@ -4429,7 +4524,7 @@ impl Engine {
             };
             let neuron = item.neuron.clone();
             let title = item.title.clone();
-            let id = desk.register(item);
+            let (id, waits) = desk.register(item);
             // One line per item, as it opens (decision 0024): a host watching
             // the stderr learns of every question, not only the first, since
             // the desk's address line is printed once per run.
@@ -4437,14 +4532,14 @@ impl Engine {
                 .str("item", &id)
                 .str("neuron", neuron)
                 .set_if("title", title.map(Value::Str))
-                .int("timeout", self.nodes[node].timeout as i64)
+                .int("timeout", waits as i64)
                 .build();
             host::say(&format!("desk item: {}", json::write(&note)));
             self.works[work].desk = Some(id);
             self.reserve_call(work);
             self.works[work].st = WSt::Running;
             self.effect_begun(work);
-            self.arm(self.now + self.nodes[node].timeout, Wake::CallTimeout { work });
+            self.arm(self.now + waits, Wake::CallTimeout { work });
             return;
         }
         let prog = self.nodes[node].prog.clone();
@@ -4507,35 +4602,12 @@ impl Engine {
 
     // -- The desk (decision 0008, Appendix D) --------------------------------
 
-    /// The desk item's shape (Appendix D): `title` and `notes` are shown,
-    /// never sent; the `draft`/`proposal` pair is the diff convention; any
-    /// other input is shown as its text, else its JSON. The neuron is named
-    /// by its instance path (a human inside a composed instance is its own
-    /// item: "outer/inner"). A host recording the run needs the ask itself:
-    /// the item's `payload` is the input, whole, and `t` its run millisecond.
+    /// The question of a `human` call, as the desk shows it. The neuron is
+    /// named by its instance path (a human inside a composed instance is its
+    /// own item: "outer/inner").
     fn desk_item_of(&self, work: usize) -> crate::desk::NewItem {
-        let node = self.works[work].node;
-        let input = self.input_value_of(work);
-        let text_of = |v: Option<&Value>| v.and_then(|v| v.as_str()).map(str::to_string);
-        let title = text_of(input.get("title"));
-        let notes = match input.get("notes") {
-            Some(Value::Arr(items)) => items.iter().filter_map(|v| v.as_str().map(str::to_string)).collect::<Vec<String>>(),
-            _ => Vec::new(),
-        };
-        let (draft, proposal, text) = match (text_of(input.get("draft")), text_of(input.get("proposal"))) {
-            (Some(d), Some(p)) => (Some(d), Some(p), None),
-            (draft, proposal) => (draft, proposal, Some(display_text(&input))),
-        };
-        crate::desk::NewItem {
-            neuron: self.nodes[node].prog.clone(),
-            title,
-            notes,
-            draft,
-            proposal,
-            text,
-            payload: input.clone(),
-            t: self.now,
-        }
+        let node = &self.nodes[self.works[work].node];
+        crate::desk::NewItem::of(node.prog.clone(), self.input_value_of(work).clone(), self.now, node.timeout)
     }
 
     /// The desk's accepted answers, taken and settled; each at its own now.
@@ -5084,15 +5156,6 @@ fn payload_of(v: Value) -> PVal {
     }
 }
 
-/// The desk item's display text (Appendix D): a string input is shown as its
-/// text; anything else as its JSON.
-fn display_text(input: &Value) -> String {
-    match input {
-        Value::Str(s) => s.clone(),
-        other => json::write(other),
-    }
-}
-
 fn trim_500(s: &str) -> String {
     s.chars().take(500).collect()
 }
@@ -5413,12 +5476,12 @@ impl Engine {
     /// cancelled `re` is discarded, but the slot frees, which commits the cut
     /// call and starts the next one in the queue.
     fn fire_cancel_reply(&mut self, work: usize) {
+        if self.works[work].done {
+            return; // its record may be let go, and names no neuron
+        }
         let node = self.srv(self.works[work].node);
         let Some(slot_ix) = self.slot_index_of(work) else { return };
         if !self.slot_index_cancelled(node, slot_ix) {
-            return;
-        }
-        if self.works[work].done {
             return;
         }
         let Some(entry) = self.works[work].entry.clone() else { return };
@@ -5483,6 +5546,10 @@ impl Engine {
                 if !is_protocol_object(&v) {
                     self.junk_line(node, line_no, json_text(&v));
                     return;
+                }
+                let now = self.now;
+                if let Some(s) = self.serves.get_mut(&node) {
+                    s.heard = Some(now);
                 }
                 match type_field(&v).unwrap_or_default() {
                     "answer" | "quiet" | "error" => self.reply_line(node, v),
@@ -5778,12 +5845,13 @@ impl Engine {
     /// host spawns a process and writes `hello` to it; its ready line arrives
     /// through the stream, and only its start deadline is armed here.
     fn spawn_process(&mut self, node: usize, restart_note: bool) {
-        let (timeout, gen) = {
+        let (silence, gen) = {
             let s = self.serves.get_mut(&node).expect("the server");
             s.procs += 1;
             s.down = false;
             s.ping_open = None;
-            (s.timeout, s.procs)
+            s.heard = None;
+            (s.silence, s.procs)
         };
         let prog = self.nodes[node].prog.clone();
         let spec = if self.is_real() {
@@ -5836,7 +5904,7 @@ impl Engine {
                     argv: cmd.clone(),
                     cwd: cwd.clone(),
                     env: env.clone(),
-                    timeout: self.nodes[node].timeout,
+                    timeout: silence,
                     again: gen > 1,
                 };
                 let post = self.host().post_handle();
@@ -5845,6 +5913,13 @@ impl Engine {
                     None => Err("no peers table for a placed neuron".into()),
                 }
             } else {
+                #[cfg(unix)]
+                if gen == 1 {
+                    let has = |n: &str| crate::settings::given(n, &env, &settings)?.into_string().ok();
+                    if let Some(why) = crate::mcp_neuron::caution(&cmd, has) {
+                        host::say(&format!("warning: '{display}': {why}"));
+                    }
+                }
                 self.host()
                     .l1_begin(node, gen, &hello, &cmd, cwd.as_deref(), &env, &settings)
                     .map(Some)
@@ -5898,7 +5973,7 @@ impl Engine {
                 self.arm(self.now + ready_ms, Wake::ReadyAt { server: node, gen });
             }
         }
-        self.arm(self.now + timeout, Wake::StartDeadline { server: node, gen });
+        self.arm(self.now + silence, Wake::StartDeadline { server: node, gen });
     }
 
     /// The start deadline of a process that never said `ready` (5.3): the
@@ -5913,11 +5988,11 @@ impl Engine {
         if !valid {
             return;
         }
-        let timeout = self.serves.get(&server).map(|s| s.timeout).unwrap_or(0);
+        let silence = self.serves.get(&server).map(|s| s.silence).unwrap_or(0);
         // A peer that has not even taken the start by now is away; one that
         // has says nothing about its program.
         let away = self.nodes[server].peer.is_some() && self.peers.as_ref().is_some_and(|p| !p.serve_taken(server, gen));
-        self.start_failed(server, gen, format!("no ready within {} ms", timeout), away);
+        self.start_failed(server, gen, format!("no ready within {} ms", silence), away);
     }
 
     /// A start failed (no ready, a `ready` of the wrong shape, a spawn that
@@ -6052,18 +6127,18 @@ impl Engine {
 
     /// An attempt did not reach the peer of a serve: try again soon, and from
     /// the first such attempt on a call waits no longer than the neuron's
-    /// `timeout`, counted from when it began to wait or the process was lost,
+    /// `silence` (its `timeout` without one), counted from when it began to wait or the process was lost,
     /// whichever is later.
     fn peer_is_away(&mut self, server: usize) {
         let Some(s) = self.serves.get_mut(&server) else { return };
         s.away += 1;
-        let (attempts, timeout, down_at) = (s.away, s.timeout, s.down_at);
+        let (attempts, silence, down_at) = (s.away, s.silence, s.down_at);
         if attempts == 1 {
             s.outage += 1;
             let outage = s.outage;
             for work in s.queue.clone() {
                 let since = self.works[work].queued_at.max(down_at);
-                self.arm(self.now.max(since + timeout), Wake::AwayLimit { work, outage });
+                self.arm(self.now.max(since + silence), Wake::AwayLimit { work, outage });
             }
         }
         self.arm(self.now + backoff(attempts).min(AWAY_RETRY_MS), Wake::RestartDue { server });
@@ -6072,9 +6147,13 @@ impl Engine {
     /// The peer is still away, and this call has waited for it long enough.
     /// Nothing of it ever started.
     fn fire_away_limit(&mut self, work: usize, outage: usize) {
+        // Answered since, its record may be let go, and names no neuron.
+        if self.works[work].done {
+            return;
+        }
         let node = self.srv(self.works[work].node);
         let Some(s) = self.serves.get_mut(&node) else { return };
-        if s.away == 0 || s.outage != outage || self.works[work].done || self.works[work].st != WSt::Queued {
+        if s.away == 0 || s.outage != outage || self.works[work].st != WSt::Queued {
             return;
         }
         s.queue.retain(|&w| w != work);
@@ -6434,12 +6513,12 @@ impl Engine {
         }
         // The next tick is due pingEvery after this one.
         self.arm(self.now + self.ping_every, Wake::PingTick { server, gen });
-        let (busy, ping_open, timeout, ping_n) = {
+        let (busy, ping_open, silence, ping_n) = {
             let s = self.serves.get(&server).expect("server");
             (
-                s.cur.as_ref().map(|p| !p.slots.is_empty()).unwrap_or(true),
+                !s.asked_while_busy && s.cur.as_ref().map(|p| !p.slots.is_empty()).unwrap_or(true),
                 s.ping_open,
-                s.timeout,
+                s.silence,
                 s.ping_n,
             )
         };
@@ -6447,7 +6526,7 @@ impl Engine {
             return;
         }
         // A tick is skipped while an earlier ping is unanswered; a ping is
-        // sent only when nothing is running.
+        // sent only when nothing is running, or to a neuron with a `silence`.
         let n = ping_n + 1;
         let pong = {
             let s = self.serves.get_mut(&server).expect("server");
@@ -6467,7 +6546,7 @@ impl Engine {
         } else if let Some(pong) = pong {
             self.arm(self.now + pong, Wake::PongArrive { server, gen, n });
         }
-        self.arm(self.now + timeout, Wake::PongDeadline { server, gen, n });
+        self.arm(self.now + silence, Wake::PongDeadline { server, gen, n });
     }
 
     fn fire_pong_arrive(&mut self, server: usize, gen: usize, n: u64) {
@@ -6487,8 +6566,11 @@ impl Engine {
         }
     }
 
-    /// No pong within timeout is a hang: the process is killed and restarted
-    /// (3.2); a pong deadline is not work and does not keep a finished run
+    /// No pong within the neuron's `silence` (its `timeout` without one) is a
+    /// hang: the process is killed and restarted (3.2). With a `silence`, a
+    /// message written since then says that the process is alive, and the wait
+    /// begins again from that message: a ping may stand behind lines the
+    /// program has not read yet. A pong deadline is not work and does not keep a finished run
     /// open.
     fn fire_pong_deadline(&mut self, server: usize, gen: usize, n: u64) {
         let ok = self
@@ -6498,6 +6580,13 @@ impl Engine {
             .unwrap_or(false);
         if !ok {
             return;
+        }
+        if let Some(s) = self.serves.get(&server).filter(|s| s.asked_while_busy) {
+            let until = s.heard.map_or(0, |at| at.saturating_add(s.silence));
+            if until > self.now {
+                self.arm(until, Wake::PongDeadline { server, gen, n });
+                return;
+            }
         }
         self.process_down(server, true, true);
     }

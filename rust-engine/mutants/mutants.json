@@ -194,8 +194,8 @@
     "file": "src/engine.rs",
     "edits": [
       [
-        "    fn emit(&mut self, inst: u32, ev: Value) {\n        if inst != 0 {\n            return;\n        }",
-        "    fn emit(&mut self, inst: u32, ev: Value) {\n        let _ = inst;"
+        "        if inst != 0 {\n            // Sealed (2.6)",
+        "        if inst != 0 && false {\n            // Sealed (2.6)"
       ]
     ]
   },
@@ -429,6 +429,17 @@
     ]
   },
   {
+    "name": "programs started side by side, where a pipe of one can leak into another (#116)",
+    "file": "src/host.rs",
+    "test": ["--lib", "starts_take_turns"],
+    "edits": [
+      [
+        "            Some(turn) => turn.take(|| self.start_now(spawn)),",
+        "            Some(_) => self.start_now(spawn),"
+      ]
+    ]
+  },
+  {
     "name": "a refused thread ignored, the call left without its outcome (#111)",
     "file": "src/host.rs",
     "test": ["--lib", "refused"],
@@ -436,6 +447,103 @@
       [
         "    spawn_thread(name, move || {\n        if let Ok(work) = rx.recv() {\n            f(work);\n        }\n    })?;",
         "    let _ = spawn_thread(name, move || {\n        if let Ok(work) = rx.recv() {\n            f(work);\n        }\n    });"
+      ]
+    ]
+  },
+  {
+    "name": "an operator's inspection writing nothing (decision 0039)",
+    "file": "src/engine.rs",
+    "test": ["inspect", "an_inspected_run_writes_the_inside_tagged_with_its_instance_path"],
+    "edits": [
+      [
+        "if let Some(path) = of.get(&inst) {",
+        "if let Some(path) = of.get(&inst).filter(|_| false) {"
+      ]
+    ]
+  },
+  {
+    "name": "a busy neuron with a silence not pinged (SPEC 3.2, decision 0042)",
+    "file": "src/engine.rs",
+    "edits": [
+      [
+        "                !s.asked_while_busy && s.cur.as_ref()",
+        "                s.cur.as_ref()"
+      ]
+    ]
+  },
+  {
+    "name": "a message that does not put a hang off (SPEC 3.2, decision 0042)",
+    "file": "src/engine.rs",
+    "edits": [
+      [
+        "            if until > self.now {\n                self.arm(until, Wake::PongDeadline",
+        "            if until > self.now && false {\n                self.arm(until, Wake::PongDeadline"
+      ]
+    ]
+  },
+  {
+    "name": "the timeout in place of the silence (SPEC 2.4, decision 0042)",
+    "file": "src/engine.rs",
+    "edits": [
+      [
+        "        n.silence.unwrap_or(n.timeout)",
+        "        n.timeout"
+      ]
+    ]
+  },
+  {
+    "name": "a call sent to a peer that would cut it short (decision 0042)",
+    "file": "src/peers.rs",
+    "test": [
+      "peers",
+      "a_call_a_peer_would_cut_short_is_not_sent"
+    ],
+    "edits": [
+      [
+        "(req.timeout > longest).then(",
+        "(req.timeout > longest && false).then("
+      ]
+    ]
+  },
+  {
+    "name": "an https call lost on its way back reported as never sent (decision 0044)",
+    "file": "src/curl.rs",
+    "test": [
+      "https",
+      "an_mcp_call_that_was_sent_and_lost"
+    ],
+    "edits": [
+      [
+        "NEVER_SENT.contains(&code)",
+        "NEVER_SENT.contains(&code) || code == 52 || code == 56"
+      ]
+    ]
+  },
+  {
+    "name": "a curl that failed read as a server that closed (decision 0044)",
+    "file": "src/curl.rs",
+    "test": [
+      "https",
+      "a_certificate_that_is_not_trusted"
+    ],
+    "edits": [
+      [
+        "            self.end().map_err(|(kind, why)| Error::new(kind, why))?;",
+        "            let _ = self.end();"
+      ]
+    ]
+  },
+  {
+    "name": "a key over plain http that nobody is told of (decision 0044)",
+    "file": "src/mcp_neuron.rs",
+    "test": [
+      "https",
+      "a_key_that_leaves_this_machine"
+    ],
+    "edits": [
+      [
+        "filter(|(host, ..)| !this_machine(host))?;",
+        "filter(|_| false)?;"
       ]
     ]
   }

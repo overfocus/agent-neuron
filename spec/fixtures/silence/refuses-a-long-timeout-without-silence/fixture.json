@@ -1,0 +1,9 @@
+{
+  "fixture": 0,
+  "description": "A `serve` neuron without `silence` is held to an hour (2.4).",
+  "refuses": true,
+  "inputs": [
+    {"at":0,"source":"s","payload":1}
+  ],
+  "expect": []
+}

@@ -1,5 +1,5 @@
 // The command line: `neuron-engine conform <dir> [--only <text>]` and
-// `neuron-engine run <file> --inputs <jsonl> [--trace <out.json>] [--grants <json>] [--stream
+// `neuron-engine run <file> --inputs <jsonl> [--trace <out.json>] [--grants <json>] [--asks <folder> [--run-file <file>]] [--stream
 // <path>] [--ping <ms>]`. `neuron-engine --version` prints the crate version and
 // the commit the binary was built from (`build.rs`).
 //
@@ -10,18 +10,23 @@
 // that never holds the run up, and the trace file when asked, with the
 // events-vs-trace-vs-stream self-check.
 use rust_engine::mcp;
+use rust_engine::mcp_neuron;
 use rust_engine::mounts;
 use rust_engine::run::{self, RunOpts};
 use rust_engine::runner;
 use rust_engine::trace;
-use rust_engine::{check, host, json, net, peers, tally};
+use rust_engine::{approval, approver, check, host, json, net, peers, tally};
 use std::path::{Path, PathBuf};
 
 fn usage() -> ! {
     eprintln!("usage: neuron-engine conform <dir> [--only <text>]");
-    eprintln!("       neuron-engine run <file> --inputs <jsonl | -> [--trace <out.json[.gz]>] [--stream <path[.gz]>] [--tally <path>] [--tally-every <ms>] [--ping <ms>] [--grants <json>] [--peers <json>] [--confine <json>] [--at-once <n>] [--journal <file>] [--result <path | ->] [--mount <uri>]... [--mount-root <dir>] [--mcpfs <path>]");
+    eprintln!("       neuron-engine run <file> --inputs <jsonl | -> [--trace <out.json[.gz]>] [--stream <path[.gz]>] [--inspect <instance path>]... [--inspect-stream <path[.gz]>] [--tally <path>] [--tally-every <ms>] [--ping <ms>] [--grants <json>] [--asks <folder> [--run-file <file>]] [--peers <json>] [--confine <json>] [--at-once <n>] [--journal <file>] [--result <path | ->] [--mount <uri>]... [--mount-root <dir>] [--mcpfs <path>]");
     eprintln!("       neuron-engine check <file> [--peers <json>]");
+    eprintln!("       neuron-engine desk --asks <folder> --as <person> --key <ssh key file>");
+    eprintln!("       neuron-engine approval verify <ask> <answer> --grants <json>");
     eprintln!("       neuron-engine mcp [--listen <host:port>]");
+    eprintln!("       neuron-engine mcp-neuron --tool <name>... (--url <http url> | --url-env <NAME>) [--bearer-env <NAME>]");
+    eprintln!("       neuron-engine mcp-neuron --tool <name>... -- <command> [args]...");
     eprintln!("       neuron-engine peer --listen <host:port> --token <hex> [--name <name>]");
     eprintln!("       neuron-engine --version");
     std::process::exit(2);
@@ -60,7 +65,10 @@ fn main() {
         "conform" => conform(&args[1..]),
         "run" => run(&args[1..]),
         "check" => check::main(&args[1..]),
+        "approval" => approval::main(&args[1..]),
+        "desk" => approver::main(&args[1..]),
         "mcp" => mcp::main(&args[1..]),
+        "mcp-neuron" => mcp_neuron::main(&args[1..]),
         "peer" => peers::main(&args[1..]),
         // One line of three words, which tools read as such; `--contract`
         // adds the contract the binary embeds, as JSON (decision 0029).
@@ -146,10 +154,14 @@ fn run(args: &[String]) {
             "inputs"
                 | "trace"
                 | "stream"
+                | "inspect"
+                | "inspect-stream"
                 | "tally"
                 | "tally-every"
                 | "ping"
                 | "grants"
+                | "asks"
+                | "run-file"
                 | "peers"
                 | "confine"
                 | "at-once"
@@ -191,6 +203,22 @@ fn run(args: &[String]) {
     if get("tally").is_some() && get("tally") == get("stream") {
         eprintln!("--tally and --stream name the same path: the tallies are a stream of their own");
         std::process::exit(1);
+    }
+    // An inspection (SPEC 2.6) names the insides to watch and the file it goes to.
+    let inspect_paths: Vec<String> = flags.named.iter().filter(|(n, _)| n == "inspect").map(|(_, v)| v.clone()).collect();
+    let inspect_path = get("inspect-stream");
+    if inspect_paths.is_empty() != inspect_path.is_none() {
+        eprintln!("--inspect and --inspect-stream go together: the instance paths to watch, and the file their events are written to");
+        std::process::exit(1);
+    }
+    if let Some(p) = &inspect_path {
+        if [get("stream"), get("tally"), get("trace"), get("result")]
+            .iter()
+            .any(|o| o.as_deref() == Some(p))
+        {
+            eprintln!("--inspect-stream names the path of another output: the inspection is a stream of its own");
+            std::process::exit(1);
+        }
     }
     // Every usage error is found above: `usage` exits at once, so nothing may
     // have started yet that a run would have to clean up.
@@ -305,11 +333,26 @@ fn run(args: &[String]) {
             }
         }));
     }
+    // The inspection stream (SPEC 2.6): the operator's file, apart from the
+    // stream and the tallies; it fails open as they do.
+    let inspect_out: Option<trace::Stream> =
+        inspect_path.and_then(|path| match trace::Stream::open_gz_as(&path, "the inspection stream") {
+            Ok(s) => Some(s),
+            Err(why) => {
+                host::say(&why);
+                None
+            }
+        });
+    let inspect = inspect_out
+        .clone()
+        .map(|s| (inspect_paths, Box::new(move |ev: json::Value| s.emit(&ev)) as run::StreamSink));
     let mut opts = RunOpts {
         result: false,
         inputs: inputs.clone(),
         ping_every,
         grants: get("grants"),
+        asks: get("asks"),
+        run_file: get("run-file"),
         peers: get("peers"),
         confine: get("confine"),
         at_once,
@@ -317,7 +360,7 @@ fn run(args: &[String]) {
     };
     let result_out = get("result");
     opts.result = result_out.is_some();
-    let code = match run::run_with_stream(&file, &opts, sink) {
+    let code = match run::run_inspected(&file, &opts, sink, inspect) {
         Ok(result) => {
             // The stream's record rides only when a stream opened: one that is
             // off (9.1) holds nothing to check the trace against.
@@ -334,6 +377,7 @@ fn run(args: &[String]) {
     // the mounts end with the run. (A signal has a teardown of its own, which
     // ends the stream where it is.)
     let unsaid = stream.as_ref().and_then(|s| s.finish());
+    let uninspected = inspect_out.as_ref().and_then(|s| s.finish());
     let untallied = tallies.and_then(|(out, t)| {
         if let Ok(mut t) = t.lock() {
             for line in t.finish() {
@@ -343,7 +387,7 @@ fn run(args: &[String]) {
         out.finish()
     });
     teardown_mounts(std::mem::take(&mut mounts.0));
-    for line in [unsaid, untallied].into_iter().flatten() {
+    for line in [unsaid, untallied, uninspected].into_iter().flatten() {
         host::say(&line);
     }
     if code != 0 {

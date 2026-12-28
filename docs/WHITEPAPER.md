@@ -313,7 +313,7 @@ plus 106 Rust tests on its own gates and 264 vitest tests on the merged tree, re
 
 **Scope:** the whole of the specification, for the first time in one engine: the real process layer
 (level 0 `run`, level 1 `serve`, pings, restart backoff, SIGTERM then SIGKILL after the kill grace, with
-the 6.3 notes), real `http` neurons (`https` refused honestly: no TLS in a std-only crate), `human`
+the 6.3 notes), real `http` neurons (`https` through the system's `curl`), `human`
 neurons answered on the desk of Appendix D (decision 0008), budgets, effects, the live stream and
 traces. It is also the family's MCP surface: `neuron-engine mcp` speaks JSON-RPC 2.0 over stdio
 (`check_network`, `describe_network`, `run_network`, `start_run`/`poll_run` as a job with live `run://{id}` resources and
@@ -475,8 +475,9 @@ MCP, A2A or ANP at their layer.
 
 ### 7.1 Composition with MCP and A2A (proposal)
 
-Everything in this subsection is a proposal. The specification says nothing about MCP, A2A or
-OpenTelemetry today, and none of it is built.
+Everything in this subsection was a proposal. The specification says nothing about A2A or OpenTelemetry today, and
+neither is built. The first item is, as a program the engine ships (`neuron-engine mcp-neuron`,
+[decision 0043](decisions/0043-a-neuron-that-calls-an-mcp-server.md)).
 
 - **A neuron that wraps an MCP tool.** A level 1 adapter that is an MCP client: a `signal` becomes a
   `tools/call`, the result the `answer`, an `isError` result an `error`, and a `cancel` MCP's cancellation

@@ -421,7 +421,12 @@ impl Out {
 
 impl Stream {
     pub fn open(path: &str) -> Result<Stream, String> {
-        let stream = Stream::open_as(path, "the stream")?;
+        Stream::open_gz_as(path, "the stream")
+    }
+
+    /// `open`, its messages calling the stream `name` (the inspection's own).
+    pub fn open_gz_as(path: &str, name: &'static str) -> Result<Stream, String> {
+        let stream = Stream::open_as(path, name)?;
         if is_gz(path) {
             stream.out().gz = Some(crate::gzip::Gz::new());
         }

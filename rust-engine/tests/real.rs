@@ -718,7 +718,8 @@ fn l1_hang_on_pong() {
                 "s",
                 "\"serve\"",
                 &format!("[\"python3\", \"{}\"]", progs("serve_hang.py")),
-                ", \"timeout\": 300",
+                // Also the limit of its first start, and Python can take over 300 ms.
+                ", \"timeout\": 2000",
             )],
         ),
     );
@@ -854,18 +855,18 @@ fn l1_protocol_error() {
 // -- The run command's surfaces ----------------------------------------------
 
 #[test]
-fn run_refuses_https() {
-    // An `http` neuron runs for real over http:// (3.3); a `https://` one is
-    // refused at the start, for a std-only engine has no TLS. The reason
-    // names the neuron and the scheme.
+fn run_refuses_https_without_curl() {
+    // An `https://` neuron needs the system's `curl` (decision 0044); without
+    // one the run is refused at the start. The reason names the neuron and
+    // what is missing. What it does with one: tests/https.rs.
     let temp = Temp::new("run-https");
     let net = temp.write("network.json", &network("", &[("h", "\"http\"", "\"https://127.0.0.1:9/x\"", "")]));
     let inputs = inputs_file(&temp, &[("0", "src", "{}")]);
-    let out = run_cli(&temp, &net, &inputs, &[]);
+    let out = run_with_env(&temp, &net, &inputs, &[], &[("PATH", "/nowhere")]);
     assert!(!out.status.success());
     let err = stderr(&out);
     assert!(has(&err, "refused the run"), "{}", err);
-    assert!(has(&err, "https"), "{}", err);
+    assert!(has(&err, "https needs the system's `curl`"), "{}", err);
     assert!(has(&err, "'h'"), "{}", err);
 }
 
@@ -2168,6 +2169,55 @@ fn tally_refuses_what_would_lose_events_or_overflow() {
         "{}",
         stderr(&out)
     );
+}
+
+// -- Silence (SPEC 2.4 and 3.2, decision 0042) ---------------------------------
+
+fn silence_run(name: &str, says: bool) -> (Output, std::time::Duration) {
+    let temp = Temp::new(name);
+    let net = temp.write(
+        "network.json",
+        &format!(
+            r#"{{
+  "version": "0.16", "name": "silence", "description": "a program that works without reading",
+  "neurons": [
+    {{"id": "src", "source": true}},
+    {{"id": "a", "serve": ["python3", "{}"], "timeout": 7200000, "silence": 2000}}
+  ],
+  "links": [{{"from": "src", "to": "a"}}]
+}}
+"#,
+            progs("silence_serve.py")
+        ),
+    );
+    let ms = if says { 5000 } else { 60000 };
+    let inputs = inputs_file(&temp, &[("0", "src", &format!("{{\"ms\": {ms}, \"says\": {says}}}"))]);
+    let began = std::time::Instant::now();
+    let out = run_cli(&temp, &net, &inputs, &["--ping", "200", "--trace", "trace.json"]);
+    let took = began.elapsed();
+    let trace = std::fs::read_to_string(temp.path("trace.json")).unwrap_or_default();
+    assert_eq!(has(&trace, "\"code\":\"crash\""), !says, "{trace}");
+    (out, took)
+}
+
+/// A busy process that says nothing is found by its `silence`, with a timeout
+/// of two hours.
+#[test]
+fn a_busy_process_that_says_nothing_for_its_silence_is_a_hang() {
+    let (out, took) = silence_run("silence-hang", false);
+    assert!(!has(&stdout(&out), "done"), "{}", stdout(&out));
+    assert!(
+        took < std::time::Duration::from_secs(30),
+        "found by silence, not at the end of its work: {took:?}"
+    );
+}
+
+/// A program that cannot read a ping while it works stays alive by writing a
+/// message of a type the engine does not know, for longer than its `silence`.
+#[test]
+fn a_busy_process_that_writes_a_message_now_and_then_is_not_a_hang() {
+    let (out, _) = silence_run("silence-says", true);
+    assert!(has(&stdout(&out), "\"done\":true"), "{} {}", stdout(&out), stderr(&out));
 }
 
 // -- Share (SPEC 2.10, decision 0030 step 3) ---------------------------------

@@ -39,6 +39,12 @@ pub struct RunOpts {
     pub ping_every: u64,
     /// A grants file for the desk (decision 0010): who may answer what.
     pub grants: Option<String>,
+    /// A folder for the questions that need a signed answer, and for those
+    /// answers (decision 0040).
+    pub asks: Option<String>,
+    /// The file that keeps this run's name and its questions, so that it can be
+    /// started again and take the answers that came meanwhile (decision 0040).
+    pub run_file: Option<String>,
     /// A peers file (decision 0013): the machines that execute some of this
     /// run's neurons, and who runs which. Absent: every call is local.
     pub peers: Option<String>,
@@ -86,6 +92,18 @@ pub fn read_inputs(path: &str) -> Result<Vec<fixture::Input>, String> {
 /// no outgoing links, in the order they happened (4.4), a text payload as its
 /// text and the rest as its JSON — the events, and the network's tree.
 pub fn run_with_stream(file: &str, opts: &RunOpts, sink: Option<StreamSink>) -> Result<RunResult, String> {
+    run_inspected(file, opts, sink, None)
+}
+
+/// `run_with_stream`, and an operator's inspection of composed neurons' insides:
+/// the instance paths to inspect (SPEC 2.6) and the sink their events go to. A
+/// path that names no composed instance refuses the run before it starts.
+pub fn run_inspected(
+    file: &str,
+    opts: &RunOpts,
+    sink: Option<StreamSink>,
+    inspect: Option<(Vec<String>, StreamSink)>,
+) -> Result<RunResult, String> {
     // `--inputs -` is a live run (decision 0020): the injections are read
     // from standard input as they arrive, and none is known in advance.
     let live = opts.inputs == LIVE;
@@ -134,6 +152,12 @@ pub fn run_with_stream(file: &str, opts: &RunOpts, sink: Option<StreamSink>) -> 
         .map(std::path::Path::to_path_buf)
         .unwrap_or_else(|| std::path::PathBuf::from("."));
     let mut eng = Engine::new_real(inputs, opts.ping_every);
+    if opts.asks.is_some() && opts.grants.is_none() {
+        return Err("cannot run: --asks needs --grants, which says who signs".into());
+    }
+    if opts.run_file.is_some() && opts.asks.is_none() {
+        return Err("cannot run: --run-file keeps the questions of --asks, and there is no --asks folder".into());
+    }
     if let Some(g) = &opts.grants {
         let grants = crate::desk::Grants::load(g).map_err(|e| format!("cannot run: the grants {e}"))?;
         let humans: Vec<String> = outer
@@ -143,6 +167,25 @@ pub fn run_with_stream(file: &str, opts: &RunOpts, sink: Option<StreamSink>) -> 
             .map(|n| n.id.clone())
             .collect();
         grants.check_against(&humans).map_err(|e| format!("cannot run: {e}"))?;
+        let signed = grants.signed().map_err(|e| format!("cannot run: {e}"))?;
+        match &opts.asks {
+            Some(_) if signed.is_empty() => return Err("cannot run: --asks, and the grants list no key to sign an answer with".into()),
+            None if !signed.is_empty() => {
+                return Err(format!(
+                    "cannot run: '{}' takes signed answers only (the grants list keys), and there is no --asks folder for its questions",
+                    signed[0]
+                ))
+            }
+            None => {}
+            Some(folder) => {
+                crate::approval::can_check().map_err(|e| format!("cannot run: signed answers need it, and {e}"))?;
+                let network = crate::asks::network(&absolute, files.keys()).map_err(|e| format!("cannot run: {e}"))?;
+                eng.set_asks(
+                    crate::asks::Asks::open(folder, network, signed, grants.people.clone(), opts.run_file.as_deref())
+                        .map_err(|e| format!("cannot run: {e}"))?,
+                );
+            }
+        }
         eng.set_grants(grants);
     }
     if let Some(peers) = peers {
@@ -168,6 +211,9 @@ pub fn run_with_stream(file: &str, opts: &RunOpts, sink: Option<StreamSink>) -> 
     }
     for line in eng.desk_people_lines() {
         crate::host::say(&line);
+    }
+    if let Some((paths, sink)) = inspect {
+        eng.set_inspect(&paths, sink).map_err(|e| format!("cannot run: {e}"))?;
     }
     // A run-level result (decision 0022) is folded from the events as they
     // are reported, beside the stream: a live run keeps none to read later.

@@ -31,7 +31,7 @@ One JSON object. An engine MUST fail a fixture with an unknown top-level field.
 | `finished` | boolean | `false` | Compare `finished` events (3). |
 | `streamFails` | boolean | `false` | The consumer of the live stream throws on every event (3, item 6). |
 | `pending` | string | none | If present, the fixture is not run; the string is the reason (7). |
-| `pingEvery` | integer ms | `10000` | The idle ping interval the engine uses for level 1 neurons in this run (4.4). |
+| `pingEvery` | integer ms | `10000` | The ping interval the engine uses for level 1 neurons in this run (4.4). |
 | `refuses` | boolean | `false` | The engine must refuse to start (4.3); `expect` is then `[]`. |
 | `inputs` | array | required | Injections: `{"at": ms, "source": id, "payload": any JSON, "replaces"?: string, "budget"?: units}`. |
 | `script` | object | `{}` | The scripted programs, by instance path (4). |
@@ -153,7 +153,7 @@ that raises a budget). The same holds for a carried ground the engine refuses (S
 The idle ping interval is the engine's (the specification gives none); a fixture that depends
 on it sets `pingEvery`, and the runner passes it to the engine for this run. A ping is due
 `pingEvery` ms after the process said `ready` and then every `pingEvery` ms, and is sent only
-when nothing is running (SPEC 3.2); a tick is skipped while an earlier ping is unanswered.
+when nothing is running, or to a neuron with a `silence` (SPEC 3.2); a tick is skipped while an earlier ping is unanswered.
 
 ## 5. The script
 

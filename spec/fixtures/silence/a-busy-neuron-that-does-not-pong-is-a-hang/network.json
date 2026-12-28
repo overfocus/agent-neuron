@@ -1,0 +1,35 @@
+{
+  "version": "0.16",
+  "name": "a-busy-neuron-that-does-not-pong-is-a-hang",
+  "description": "A neuron with `silence` is pinged while it works: no pong and nothing else written for 300 ms after the ping at 1000 fails both open calls, far before their timeout of 5000.",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "a",
+      "serve": [
+        "neuron-a"
+      ],
+      "timeout": 5000,
+      "silence": 300
+    },
+    {
+      "id": "b",
+      "run": [
+        "neuron-b"
+      ]
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "a"
+    },
+    {
+      "from": "s",
+      "to": "b"
+    }
+  ]
+}

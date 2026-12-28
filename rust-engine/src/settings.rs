@@ -66,6 +66,18 @@ pub fn read(dir: &Path) -> Result<Vec<(String, String)>, Bad> {
     Ok(pairs)
 }
 
+/// The value a neuron's program has under `name`: its own settings win over the
+/// engine's environment, and a name it does not list is never passed.
+pub fn given(name: &str, names: &[String], settings: &[(String, String)]) -> Option<std::ffi::OsString> {
+    if !names.iter().any(|n| n == name) {
+        return None;
+    }
+    match settings.iter().find(|(k, _)| k == name) {
+        Some((_, value)) => Some(value.into()),
+        None => std::env::var_os(name),
+    }
+}
+
 /// The settings a neuron's program is started with: the file's value for each
 /// of its `env` names the file has (the last one, if a name is repeated).
 pub fn for_names(dir: &Path, names: &[String]) -> Result<Vec<(String, String)>, Bad> {

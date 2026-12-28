@@ -1,0 +1,24 @@
+{
+  "fixture": 0,
+  "description": "While a ping is unanswered every message starts the wait again: pinged at 1000, the neuron answers one call at 1200 and is hung at 1500, not at 1300.",
+  "pingEvery": 1000,
+  "notes": true,
+  "inputs": [
+    {"at":0,"source":"s","payload":1},
+    {"at":100,"source":"s","payload":2}
+  ],
+  "script": {
+    "a": {"starts":[{"pong":false,"maxInflight":2},{}],"calls":[{"after":1200,"reply":{"answer":"first"}},{"after":3500,"reply":{"answer":"late"}}]},
+    "b": {"calls":[{"after":1,"reply":{"quiet":true}},{"after":3000,"reply":{"answer":"slow"}}]}
+  },
+  "expect": [
+    {"type":"signal","t":0,"id":"#1","from":"s","to":["a","b"],"trace":"#1","hops":0,"payload":{"type":"json","data":1}},
+    {"type":"quiet","t":1,"id":"#2","from":"b","to":["s"],"trace":"#1","replyTo":"#1","hops":1},
+    {"type":"signal","t":100,"id":"#3","from":"s","to":["a","b"],"trace":"#3","hops":0,"payload":{"type":"json","data":2}},
+    {"type":"answer","t":1200,"id":"#4","from":"a","to":["s"],"trace":"#1","replyTo":"#1","hops":1,"payload":{"type":"text","text":"first"}},
+    {"type":"error","t":1500,"id":"#3","from":"s","to":["a","b"],"trace":"#3","hops":0,"payload":{"type":"json","data":2},"neuron":"a","code":"crash","message":"process failed"},
+    {"type":"note","t":1500,"neuron":"a","what":"term"},
+    {"type":"note","t":1700,"neuron":"a","what":"restart"},
+    {"type":"answer","t":3100,"id":"#5","from":"b","to":["s"],"trace":"#3","replyTo":"#3","hops":1,"payload":{"type":"text","text":"slow"}}
+  ]
+}

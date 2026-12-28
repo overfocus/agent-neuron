@@ -18,7 +18,7 @@ Pull requests are welcome, from a one-line doc fix to a new engine. What makes o
 
 - **One change per PR**, with the why in its description. A bug fix says what it observed, what it expected
   and how to reproduce it, the shape the [open issues](https://github.com/overfocus/agent-neuron/issues) use.
-- **`npm run check` passes.** CI runs the same gate on macOS and Linux for every PR.
+- **CI passes.** It runs the whole gate on Linux for every PR; `npm run check` is the same gate on your machine.
 - **A test that fails before the change and passes after it**, for a behaviour change. In the engine that is
   a Rust test or a conformance fixture.
 - **SPEC and fixtures move together.** A change to what a run does comes with the SPEC text that says so and
@@ -31,6 +31,25 @@ Pull requests are welcome, from a one-line doc fix to a new engine. What makes o
   before a setting everyone must learn.
 
 Not sure where to start? The README's [Come build it](README.md#come-build-it) lists ways in.
+
+## Branches and releases
+
+- **`dev` is the integration branch** and the default one. Branch from it, and open your pull request against it.
+- **`main` is the released line.** It changes only by a pull request from `dev`, so a clone of `main` is what the
+  last release was, or what the next is about to be.
+  The `main-from-dev` check fails a pull request to `main` from anywhere else.
+- Both take changes only through a pull request with CI green (`check` on Linux, and `mutants`; macOS is out for now), and
+  neither can be force-pushed or deleted. This binds the maintainer too.
+- The engine's tests use real processes and timing, so a job can fail on a busy runner for a reason that is not
+  yours. Read the failing test first; if it has nothing to do with the change, re-run the failed job.
+
+A release, for the maintainer:
+
+1. A `chore: release v0.N.P` pull request to `dev` raises the versions and adds the `CHANGELOG.md` section and the
+   `docs/VERSIONS.md` row ([decision 0029](docs/decisions/0029-release-identity.md)).
+2. A pull request from `dev` to `main`, merged with a **merge commit** (the only method `main` allows: a squash
+   would make the two branches diverge).
+3. The tag `v0.N.P` on that merge commit of `main`.
 
 ## Set-up
 
@@ -46,8 +65,10 @@ Not sure where to start? The README's [Come build it](README.md#come-build-it) l
 npm run check   # fmt, clippy, the engine's tests, a release build, the fixtures and the probes
 ```
 
-`npm run check` is the gate: run it before you open a pull request. CI runs the same gate on macOS and Linux
-for every pull request and every push to `main` (`.github/workflows/check.yml`), and the mutation check on Linux.
+`npm run check` is the whole gate. CI runs it on Linux for every pull request and every push to `main`
+(`.github/workflows/check.yml`), with the mutation check. It has no Mac for now, and confinement (`tests/confine.rs`) is tested only on one:
+run that test on a Mac after a change to `confine.rs`, `host.rs` or `proxy.rs`. Before you open a pull request, formatting, lint and the tests
+of what you changed are enough; there is no need to run on your machine what CI is about to.
 After changing a line `rust-engine/mutants/mutants.json` names, or adding a rule, run `npm run mutants` too.
 
 ## Commands
@@ -63,6 +84,7 @@ npm run engine:page:test   # not part of check (needs the wasm32 target): builds
 npm run engine:build   # cargo build --release → rust-engine/target/release/neuron-engine
 npm run demo:network   # builds, then runs the alert storm from its network file (about 7 s); `-- <network file>` for another
 npm run demo:human     # builds, then runs a network with a human neuron: open the address it prints on stderr and answer
+npm run demo:approval  # builds, then a signed approval, both sides on this machine; `-- --auto` answers by itself
 npm run demo:team      # the team-decisions demo (builds a debug engine itself); `-- --headless` and `-- --headless --tie` need no browser
 npm run demo:p2p       # builds, then four peer engines and a driver on this machine
 npm run mutants        # the mutation check: every mutant in rust-engine/mutants/ must fail a fixture (about 3 min)
@@ -73,10 +95,11 @@ The engine's own commands, with `neuron-engine` standing for
 
 ```sh
 neuron-engine check <file> [--peers <json>] # validates a network file (schema and SPEC 2.7 findings, with line and column)
-neuron-engine run <file> --inputs <jsonl | -> [--trace out.json[.gz]] [--stream path[.gz]] [--result path | -]
+neuron-engine run <file> --inputs <jsonl | -> [--trace out.json[.gz]] [--stream path[.gz]] [--inspect <instance path>]... [--inspect-stream path[.gz]] [--result path | -]
                                            # runs it; prints the answers of neurons with no outgoing links
 neuron-engine conform spec/fixtures [--only <text>]   # pass/fail/pending per fixture, non-zero exit on a failure (docs/CONFORMANCE.md)
 neuron-engine mcp                          # the MCP server on stdio
+neuron-engine mcp-neuron --tool <name>... (--url <url> | -- <command>)   # a neuron that calls an MCP server's tools
 neuron-engine peer --listen <host:port> --token <hex>   # a peer engine
 neuron-engine --version                    # the crate version and the commit the binary was built from
 ```
@@ -90,7 +113,7 @@ Every flag is in [rust-engine/README.md](rust-engine/README.md).
 | The specification, version 0.1 ([docs/SPEC.md](docs/SPEC.md)), its decisions (`docs/decisions/`) and the closed schemas (`spec/network.schema.json`, `spec/neuron.schema.json`) | `docs/`, `spec/` | the fixtures; `rust-engine/tests/check.rs` (`check` over the schema's rules and the examples) |
 | The conformance fixtures, SPEC section 8 ([docs/CONFORMANCE.md](docs/CONFORMANCE.md)): one directory each, network file, scripted inputs and replies, expected events | `spec/fixtures/` | `neuron-engine conform spec/fixtures` |
 | The probes: ten more fixtures, written while the Python engine was built from the text, kept apart from the contract | `spec/probes/` | `neuron-engine conform spec/probes` |
-| The engine: `engine.rs` (the simulation: routing, threshold, staleness, levels 0 and 1, composed neurons, budgets, effects), `runner.rs` and `fixture.rs` (the conformance runner), `host.rs` and `run.rs` (real processes, `run`), `net.rs` and `check.rs` (loading and validating), `settings.rs`, `trace.rs`, `result.rs`, `http.rs`, `desk.rs` (the page for `human` neurons), `mcp.rs`, `peers.rs`, `confine.rs` and `proxy.rs`, `json.rs`, `gzip.rs` (the `.gz` of `--trace` and `--stream`: its own writer and reader, no dependency), `journal.rs` (a carried ground, the journal file; its compaction is a function of the text, which the page host calls too, decision 0036), `main.rs` (the CLI) | `rust-engine/src/` | `rust-engine/tests/` (real processes, ports and pages; helper programs in `tests/progs/`) |
+| The engine: `engine.rs` (the simulation: routing, threshold, staleness, levels 0 and 1, composed neurons, budgets, effects), `runner.rs` and `fixture.rs` (the conformance runner), `host.rs` and `run.rs` (real processes, `run`), `net.rs` and `check.rs` (loading and validating), `settings.rs`, `trace.rs`, `result.rs`, `http.rs`, `desk.rs` (the page for `human` neurons), `mcp.rs` (the server), `mcp_neuron.rs` (the client, a neuron), `peers.rs`, `confine.rs` and `proxy.rs`, `json.rs`, `gzip.rs` (the `.gz` of `--trace` and `--stream`: its own writer and reader, no dependency), `journal.rs` (a carried ground, the journal file; its compaction is a function of the text, which the page host calls too, decision 0036), `main.rs` (the CLI) | `rust-engine/src/` | `rust-engine/tests/` (real processes, ports and pages; helper programs in `tests/progs/`) |
 | Example networks and their neuron programs: the alert storm and its variants, `diagnosis` (composed), `notify` (an effect) | `spec/examples/`, with the storm's shell detectors and data in `examples/alerts/` | run by hand, and by `npm run demo:network` |
 | The demos (list in [docs/DEMOS.md](docs/DEMOS.md)) | `examples/network.mjs`, `examples/human/`, `examples/team/` with `examples/team-demo.mjs`, `examples/p2p/` | none: run by hand |
 | The trace format ([docs/TRACE.md](docs/TRACE.md)): the replay module and five recordings of the deleted library's demos | `examples/trace/replay.mjs`, `examples/trace/read.mjs` (opens plain or `.gz` files), `traces/` | `examples/trace/read.test.mjs`, run by `rust-engine/tests/gzip.rs` |
@@ -111,8 +134,8 @@ Every flag is in [rust-engine/README.md](rust-engine/README.md).
   ground's deposit rule names the payload fields it records — the engine's own
   bookkeeping, as `replaces` keys the producer's inputs.) **Field budget**: a network file has
   10 top-level fields (`budget` is the ninth, `ground` the tenth — decision 0012), a neuron has `id`, `description`, one kind field and at
-  most 15 options (`threshold`, `within`, `maxHops`, `timeout`, `env`, `cwd`, `cost`, `effect`, `may`, `maxInflight`, `each`, `retry`, `gather`, `count`, `share`; `effect` was
-  the eighth and the last planned, decision 0016 reopened the budget for `may`, the ninth, decision 0021 spent one more on `maxInflight`, the tenth, and decision 0022 extended it for `each`, the eleventh, and `retry`, the twelfth, and decision 0031 spent two, on `gather`, the thirteenth, and `count`, the fourteenth, and decision 0030 spent one on `share`, the fifteenth, written in a `serve` neuron's own file), a link has `from`, `to`, `label` and `group` (the third spent by decision 0026, the fourth by decision 0031). A neuron has one kind field of seven: `neuron`, the seventh, names the neuron's own file (`spec/neuron.schema.json`, decision 0019), which holds what is true of the program wherever it runs, while the entry holds what is true only of this network. Test every proposed field with one question:
+  most 16 options (`threshold`, `within`, `maxHops`, `timeout`, `env`, `cwd`, `cost`, `effect`, `may`, `maxInflight`, `each`, `retry`, `gather`, `count`, `share`, `silence`; `effect` was
+  the eighth and the last planned, decision 0016 reopened the budget for `may`, the ninth, decision 0021 spent one more on `maxInflight`, the tenth, and decision 0022 extended it for `each`, the eleventh, and `retry`, the twelfth, and decision 0031 spent two, on `gather`, the thirteenth, and `count`, the fourteenth, and decision 0030 spent one on `share`, the fifteenth, written in a `serve` neuron's own file, and decision 0042 spent one on `silence`, the sixteenth), a link has `from`, `to`, `label` and `group` (the third spent by decision 0026, the fourth by decision 0031). A neuron has one kind field of seven: `neuron`, the seventh, names the neuron's own file (`spec/neuron.schema.json`, decision 0019), which holds what is true of the program wherever it runs, while the entry holds what is true only of this network. Test every proposed field with one question:
   *does it say how neurons connect, or how one decides?* Only the first kind
   gets in, and only with a decision record in `docs/decisions/` that says what
   it costs against the budget. Descriptive fields are a second, closed class:
@@ -177,7 +200,9 @@ by them.
   trace's `library` and MCP's `serverInfo.version`, so a test reads
   `env!("CARGO_PKG_VERSION")`, never a literal. An edit to SPEC, CONFORMANCE,
   TRACE or either schema changes the contract digest `--version --contract`
-  prints; `docs/VERSIONS.md` records the digest at each tag.
+  prints; `docs/VERSIONS.md` records the digest at each tag. The site shows the
+  spec's and the engine's versions from these files: after a release, run
+  `npm run versions` in `agent-neuron-site`.
 - Run one fixture with `neuron-engine conform spec/fixtures --only <text>`.
   Format and command-line contract: [docs/CONFORMANCE.md](docs/CONFORMANCE.md).
 - `docs/SPEC.md`, `docs/CONFORMANCE.md`, `docs/TRACE.md` and
@@ -194,8 +219,13 @@ by them.
   margins: on a loaded machine one can fail, so run a failing test again alone
   before you believe it.
 - A level 0 call holds 3 threads here (stdout, stderr, the wait), 4 on a peer worker (with the thread of the call itself), and one more while its input is written: a machine that limits threads (about 2,048 a process on a macOS runner) limits the copies running at once, and a refused thread is an `exit 127:` error.
+- Start every program through `host::spawn_group`. On macOS a pipe is not close-on-exec from the moment it is made, so
+  two starts at once can leak one program's pipe into the other, and its call then waits for the other to exit (#116):
+  `spawn_group` starts them one at a time there (past a start that hangs, after a second). Sockets have the same gap:
+  end a connection with `shutdown`, not only by a drop.
 - The engine is POSIX only (process groups): macOS or Linux. Confinement
-  (`run --confine`) is macOS only. `https` is refused (no TLS in a std-only crate).
+  (`run --confine`) is macOS only. `https` goes through the system's
+  `curl` (`src/curl.rs`), since a std-only crate has no TLS: a run that needs it is refused without it.
 - A program gets only `PATH` and the names in its `env`, so a Python neuron
   needs `python3` on `PATH`.
 - `engine run` reads inputs with `at` relative to the start of the run, and the

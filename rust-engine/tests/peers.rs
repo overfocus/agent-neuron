@@ -1156,8 +1156,15 @@ fn a_cut_reaches_the_peer_and_the_run_is_not_held() {
 
     assert_eq!(stdout(&local), stdout(&remote), "the answers differ");
     assert_eq!(stdout(&remote).trim(), "{\"ok\":1}", "the quick answer: {}", stdout(&remote));
-    let a = events(&temp.path("local.json"));
-    let b = events(&temp.path("remote.json"));
+    // Event for event, one input at a time: the cut program's end and the quick
+    // answer are a few ms apart and owe each other no order, here or on a peer.
+    let by_input = |name: &str| {
+        let mut all = events(&temp.path(name));
+        all.sort_by_key(|e| e.get("trace").and_then(Value::as_str).map(str::to_string)); // stable
+        all
+    };
+    let a = by_input("local.json");
+    let b = by_input("remote.json");
     assert_eq!(a.len(), b.len(), "the event counts differ: {:?} vs {:?}", a, b);
     for (i, (x, y)) in a.iter().zip(&b).enumerate() {
         assert!(
@@ -2321,6 +2328,27 @@ impl Drop for BadLink {
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
+}
+
+/// An input that waited for a peer that was away, and was answered once it was
+/// back, leaves the end of its wait behind. By then a live run has let the
+/// call's record go: the engine used to look it up all the same, and died.
+#[test]
+fn the_end_of_a_wait_that_is_over_does_nothing() {
+    let temp = Temp::new("wait-over");
+    let port = free_port();
+    let peer = start_worker(port, TOKEN, "b", &[], &["--serve"]);
+    let mut live = Outage::start(&temp, port, 4000);
+    assert!(live.answers_again());
+    drop(peer);
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    live.say();
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    let _peer = start_worker(port, TOKEN, "b", &[], &["--serve"]);
+    assert!(live.answer(10_000).is_some(), "{:?}", live.events());
+    std::thread::sleep(std::time::Duration::from_millis(4500));
+    assert_eq!(live.child.try_wait().expect("its state"), None, "the run died: {:?}", live.events());
+    assert!(live.answers_again(), "{:?}", live.events());
 }
 
 /// An attempt the engine gave up while it was still connecting gets through
@@ -4366,8 +4394,9 @@ fn a_capped_peers_calls_cross_as_the_places_free() {
 }
 
 /// A worker that states no `maxInflight` has no driver queue in front of it: a
-/// hundred slow calls are all open at once, none spends its timeout waiting,
-/// and the forward is one line.
+/// hundred slow calls are all open at once, none waits for a place, and the
+/// forward is one line. (The timeout is for a busy machine, which can take over
+/// 10 s to start them all.)
 #[test]
 fn a_peer_without_a_cap_has_every_call_open_at_once() {
     let temp = Temp::new("v2-uncapped");
@@ -4378,7 +4407,7 @@ fn a_peer_without_a_cap_has_every_call_open_at_once() {
   "name": "uncapped",
   "neurons": [
     {"id": "src", "description": "in", "source": true},
-    {"id": "d", "description": "echo", "run": ["/bin/sh", "-c", "cat; sleep 1.5"], "count": 250, "timeout": 10000}
+    {"id": "d", "description": "echo", "run": ["/bin/sh", "-c", "cat; sleep 1.5"], "count": 250, "timeout": 40000}
   ],
   "links": [{"from": "src", "to": "d", "group": true}]
 }
@@ -4409,6 +4438,7 @@ fn a_peer_without_a_cap_has_every_call_open_at_once() {
             .join(" | ")
     });
     assert_eq!((tap.of("calls"), tap.of("call")), (1, 0), "one line for the forward");
+    assert_eq!(tap.targets(), 250, "which carried every call: none waited for a place");
 }
 
 // -- Decision 0032: the copies of a counted entry across peers --------------
@@ -4910,5 +4940,77 @@ fn a_hosted_graph_keeps_its_ground_in_a_journal() {
             .rfind(|l| l.contains("\"ground\""))
             .unwrap_or_else(|| panic!("no ground line: {text} / {}", stderr(&remote)));
         assert!(last.contains(&format!("\"v\":{expected}")), "after worker {expected}: {text}");
+    }
+}
+
+// -- Calls longer than an hour (decision 0042) ---------------------------------
+
+fn long_call_net(temp: &Temp) -> PathBuf {
+    temp.write(
+        "network.json",
+        r#"{"version": 0, "name": "long", "neurons": [
+    {"id": "src", "source": true},
+    {"id": "job", "run": ["/bin/sh", "-c", "read line; printf '{\"ok\":1}'"], "timeout": 7200000}
+  ], "links": [{"from": "src", "to": "job"}]}"#,
+    )
+}
+
+/// A worker runs a call that may take longer than an hour.
+#[test]
+fn a_peer_takes_a_call_that_may_last_longer_than_an_hour() {
+    let temp = Temp::new("long-call");
+    let port = free_port();
+    let _peer = start_worker(port, TOKEN, "b", &[], &[]);
+    let net = long_call_net(&temp);
+    let inputs = temp.write("inputs.jsonl", "{\"at\":0,\"source\":\"src\",\"payload\":1}\n");
+    let peers = temp.write("peers.json", &peers_text(port, TOKEN, r#"{"job": "b"}"#));
+    let trace = temp.path("trace.json");
+    let out = run(&temp, &net, &inputs, &trace, &["--peers", peers.to_str().unwrap()], &[]);
+    assert!(stdout(&out).contains("\"ok\":1"), "{} {}", stdout(&out), stderr(&out));
+}
+
+/// A worker from before decision 0042 says no `longest` and would cut the call
+/// to an hour, so it is not sent: the call fails at once and never started, in
+/// either wire version.
+#[test]
+fn a_call_a_peer_would_cut_short_is_not_sent() {
+    for v in [1u64, 2] {
+        let temp = Temp::new(&format!("cut-short-{v}"));
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).expect("a port");
+        let port = listener.local_addr().expect("its address").port();
+        let (tx, sent) = std::sync::mpsc::channel::<String>();
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let mut writer = stream.try_clone().expect("a second handle");
+                let mut lines = BufReader::new(stream).lines();
+                let offered = lines.next().and_then(Result::ok).unwrap_or_default();
+                let offer = json::parse(&offered)
+                    .ok()
+                    .and_then(|h| h.get("v").and_then(Value::as_u64))
+                    .unwrap_or(0);
+                if offer > v {
+                    let _ = writer.write_all(b"{\"type\":\"hello\",\"ok\":false,\"error\":\"this peer speaks wire version 1\"}\n");
+                    continue;
+                }
+                let ok = format!("{{\"type\":\"hello\",\"v\":{v},\"peer\":\"b\",\"mode\":\"program\",\"ok\":true}}\n");
+                let _ = writer.write_all(ok.as_bytes());
+                // A line that does come closes the connection, which ends the
+                // call: nothing here would answer it for two hours.
+                if let Some(Ok(line)) = lines.next() {
+                    let _ = tx.send(line);
+                }
+            }
+        });
+        let net = long_call_net(&temp);
+        let inputs = temp.write("inputs.jsonl", "{\"at\":0,\"source\":\"src\",\"payload\":1}\n");
+        let peers = temp.write("peers.json", &peers_text(port, TOKEN, r#"{"job": "b"}"#));
+        let trace = temp.path("trace.json");
+        run(&temp, &net, &inputs, &trace, &["--peers", peers.to_str().unwrap()], &[]);
+        let said = std::fs::read_to_string(&trace).expect("a trace");
+        assert!(
+            said.contains("it runs a call for at most 3600000 ms, and 'job' may take 7200000 ms"),
+            "v{v}: {said}"
+        );
+        assert!(sent.try_recv().is_err(), "v{v}: the call was sent");
     }
 }

@@ -1,0 +1,15 @@
+{
+  "fixture": 0,
+  "description": "With `silence` a call may run for a week: this one ends 1 ms before.",
+  "pingEvery": 3000000,
+  "inputs": [
+    {"at":0,"source":"s","payload":1}
+  ],
+  "script": {
+    "a": {"calls":[{"after":604799999,"reply":{"answer":"done"}}]}
+  },
+  "expect": [
+    {"type":"signal","t":0,"id":"#1","from":"s","to":["a"],"trace":"#1","hops":0,"payload":{"type":"json","data":1}},
+    {"type":"answer","t":604799999,"id":"#2","from":"a","to":["s"],"trace":"#1","replyTo":"#1","hops":1,"payload":{"type":"text","text":"done"}}
+  ]
+}
