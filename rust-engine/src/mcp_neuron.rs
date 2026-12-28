@@ -680,13 +680,14 @@ fn die(why: &str) -> ! {
 
 /// What the engine says as it first starts `command`, if that is this neuron
 /// and its key would cross a network in the clear (decision 0044). The engine
-/// says it because nobody reads a neuron's stderr.
-pub fn caution(command: &[String]) -> Option<String> {
+/// says it because nobody reads a neuron's stderr. `env` gives what the neuron
+/// will find in its environment, which is not the engine's own.
+pub fn caution(command: &[String], env: impl Fn(&str) -> Option<String>) -> Option<String> {
     let [program, sub, args @ ..] = command else { return None };
     if sub != "mcp-neuron" || !program.ends_with("neuron-engine") {
         return None;
     }
-    let Server::Http { url, bearer: Some(_) } = options(args, |n| std::env::var(n).ok()).ok()?.server else {
+    let Server::Http { url, bearer: Some(_) } = options(args, env).ok()?.server else {
         return None;
     };
     let (host, ..) = parse_url(&url).filter(|(host, ..)| !this_machine(host))?;

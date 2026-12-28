@@ -240,3 +240,20 @@ fn a_key_that_leaves_this_machine_in_the_clear_is_remarked_on() {
     let out = w.run(&neuron.replace("notes.invalid", "127.0.0.1:1"), "1", &[]);
     assert!(!stderr(&out).contains("warning"), "{out:?}");
 }
+
+#[test]
+fn a_key_or_an_address_from_the_settings_file_is_remarked_on_too() {
+    let w = World::new("httpsrv.py", &["json"]);
+    let neuron = format!(
+        r#""serve": ["{ENGINE}", "mcp-neuron", "--tool", "t", "--url-env", "WHERE", "--bearer-env", "HIDDEN"], "env": ["WHERE", "HIDDEN"]"#
+    );
+    let warned = "warning: 'n': its key goes to notes.invalid over plain http";
+    // The file's value is the one the neuron gets, whatever the engine's own environment says.
+    std::fs::write(w.dir.join(".env"), "HIDDEN=k-2\nWHERE=http://notes.invalid/mcp\n").unwrap();
+    let out = w.run(&neuron, "1", &[("WHERE", "http://127.0.0.1:1/mcp")]);
+    assert!(stderr(&out).contains(warned), "{out:?}");
+    assert!(!stderr(&out).contains("k-2"), "{out:?}");
+    std::fs::write(w.dir.join(".env"), "HIDDEN=k-2\nWHERE=http://127.0.0.1:1/mcp\n").unwrap();
+    let out = w.run(&neuron, "1", &[("WHERE", "http://notes.invalid/mcp")]);
+    assert!(!stderr(&out).contains("warning"), "{out:?}");
+}

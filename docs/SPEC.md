@@ -1153,6 +1153,21 @@ input on that trace starts a new group. Each held input has its own `within`
 timer, started when held; at the end it is dropped as `expired` (no phase: 7.2). Consumed inputs never expire. Held inputs do not
 count as running.
 
+**An input left over** (informative). A group is not a round. Where three neurons vote and `threshold` is 2, the
+third vote comes after the call has started and is held in a new group. If a loop asks the same voters again on
+the same trace within `within`, the first new vote crosses with the old one: the call is built from two rounds,
+and the two new votes still to come can make a second call. Two ways to keep rounds apart:
+
+- **`gather`** (5.5), if the voters can answer the neuron that asked them. Each asking has its own gather, so two
+  rounds never mix, and a vote that comes after its gather closed is dropped as `late`. The cost is time: a
+  gather waits for every vote, or for `within`, not for the first two.
+- **A round number in the payload**, which each voter copies into its vote. The neuron with the threshold
+  compares the numbers in `inputs` and answers nothing when they differ. That call has used up a vote of the
+  new round, so the round may end without a verdict, and the neuron that asked must be ready to ask again.
+
+A shorter `within` makes the mix less likely and does not rule it out. A key (5.4) does not help by itself: it makes
+the older votes of the same voter stale, and the mix is between two voters.
+
 ### 5.3 maxHops
 
 An input with `hops` above the neuron's `maxHops` is reported as a signal, never

@@ -1,0 +1,78 @@
+{
+  "version": 0,
+  "name": "a-leftover-input-counts-in-the-next-round",
+  "description": "A loop sends the same question to three voters twice on one trace. Two votes settle round 1; the third is held, and round 2's first vote crosses with it.",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "hub",
+      "run": [
+        "neuron-hub"
+      ],
+      "maxHops": 20
+    },
+    {
+      "id": "r1",
+      "run": [
+        "neuron-r1"
+      ]
+    },
+    {
+      "id": "r2",
+      "run": [
+        "neuron-r2"
+      ]
+    },
+    {
+      "id": "r3",
+      "run": [
+        "neuron-r3"
+      ]
+    },
+    {
+      "id": "v",
+      "run": [
+        "neuron-v"
+      ],
+      "threshold": 2,
+      "within": 100
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "hub"
+    },
+    {
+      "from": "hub",
+      "to": "r1"
+    },
+    {
+      "from": "hub",
+      "to": "r2"
+    },
+    {
+      "from": "hub",
+      "to": "r3"
+    },
+    {
+      "from": "r1",
+      "to": "v"
+    },
+    {
+      "from": "r2",
+      "to": "v"
+    },
+    {
+      "from": "r3",
+      "to": "v"
+    },
+    {
+      "from": "v",
+      "to": "hub"
+    }
+  ]
+}
