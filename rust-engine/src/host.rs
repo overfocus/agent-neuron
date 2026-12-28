@@ -687,11 +687,7 @@ fn spawn(cmd: &[String], cwd: Option<&Path>, env_names: &[String], settings: &[(
         c.env("PATH", path);
     }
     for env_name in env_names {
-        // The neuron's own settings win over the engine's environment
-        // (decision 0022, point 6); only a listed name is ever passed.
-        if let Some((_, value)) = settings.iter().find(|(k, _)| k == env_name) {
-            c.env(env_name, value);
-        } else if let Some(value) = std::env::var_os(env_name) {
+        if let Some(value) = crate::settings::given(env_name, env_names, settings) {
             c.env(env_name, value);
         }
     }

@@ -5914,8 +5914,11 @@ impl Engine {
                 }
             } else {
                 #[cfg(unix)]
-                if let Some(why) = crate::mcp_neuron::caution(&cmd).filter(|_| gen == 1) {
-                    host::say(&format!("warning: '{display}': {why}"));
+                if gen == 1 {
+                    let has = |n: &str| crate::settings::given(n, &env, &settings)?.into_string().ok();
+                    if let Some(why) = crate::mcp_neuron::caution(&cmd, has) {
+                        host::say(&format!("warning: '{display}': {why}"));
+                    }
                 }
                 self.host()
                     .l1_begin(node, gen, &hello, &cmd, cwd.as_deref(), &env, &settings)
