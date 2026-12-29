@@ -1,6 +1,7 @@
 # Decision record 0046: an approval that outlives a restart (2026-12-29)
 
-**Status: proposed, not decided.** Nothing is built, and the SPEC does not change until Kevin decides the questions at the end.
+**Status: decided in part (Kevin, 2026-12-29):** the wrapper that keeps replies, and that an approval is used up by the effect it leads
+to. Questions 3 and 4 are open. The wrapper is built; the rule for chains is not, and the SPEC has not changed.
 
 ## Where the question comes from
 
@@ -97,11 +98,19 @@ Each step is useful alone and stops for a yes.
    killed after the effect started, the first is; an old run file is still read.
 3. **A real use** in agent-neuron-aidlc or the workshop, before anything goes further.
 
+## Step 1, as built
+
+`examples/approval/keep.mjs`, with its tests in `rust-engine/tests/asks.rs`. What building it settled:
+
+- **Only a reply that ended well is kept**, and it is on the disk, whole, before the engine hears it. A failure is tried again.
+- **It is an example to copy**, not a part of the engine: a short Node program with nothing to install.
+- **The failing case is a test too**: without the wrapper, another wording is another question, and nothing is published.
+
 ## Questions for Kevin
 
-| # | Question | Proposed |
-|---|---|---|
-| 1 | Keep replies in a wrapper (B), or in the engine (C)? | **B**, and look at C again after a real use |
-| 2 | Is an approval used up by the effect it leads to, and not by being read? | **Yes.** It changes 0040's fourth decision for chains |
-| 3 | When an answer can reach a program not marked `effect`, refuse the run or warn? | **Refuse**, only for runs with a run file |
-| 4 | Leave unsigned page questions as they are? | **Yes.** Who needs a restart has `--asks` |
+| # | Question | Proposed | Decision |
+|---|---|---|---|
+| 1 | Keep replies in a wrapper (B), or in the engine (C)? | **B**, and look at C again after a real use | **B** (2026-12-29) |
+| 2 | Is an approval used up by the effect it leads to, and not by being read? | **Yes.** It changes 0040's fourth decision for chains | **Yes** (2026-12-29) |
+| 3 | When an answer can reach a program not marked `effect`, refuse the run or warn? | **Refuse**, only for runs with a run file | open |
+| 4 | Leave unsigned page questions as they are? | **Yes.** Who needs a restart has `--asks` | open |

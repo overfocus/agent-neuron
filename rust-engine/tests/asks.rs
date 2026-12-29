@@ -450,6 +450,79 @@ fn a_restarted_run_takes_the_answer_that_came_while_it_was_down() {
     assert_eq!(run.ends().trim(), "merge it");
 }
 
+/// `s → review → lead → publish`, where the review words its reply differently each time, as a model would.
+fn reviewed(t: &Table, kept: bool) {
+    let keep = concat!(env!("CARGO_MANIFEST_DIR"), "/../examples/approval/keep.mjs");
+    let front = if kept {
+        format!(r#""node", "{keep}", "kept", "--", "#)
+    } else {
+        String::new()
+    };
+    t.write(
+        "n.json",
+        &format!(
+            r#"{{"version": 0, "name": "t", "neurons": [{{"id": "s", "source": true}}, {{"id": "review", "run": [{front}"sh", "-c", "echo x >> reviews; echo '{{\"proposal\":\"merge it, says '$$'\"}}'"]}}, {{"id": "lead", "human": true}}, {{"id": "publish", "run": ["sh", "-c", "cat >> published; echo 1"], "effect": true}}], "links": [{{"from": "s", "to": "review"}}, {{"from": "review", "to": "lead"}}, {{"from": "lead", "to": "publish"}}]}}"#
+        ),
+    );
+}
+
+#[test]
+fn an_answer_fits_after_a_restart_when_the_reply_before_it_was_kept() {
+    let t = Table::new();
+    reviewed(&t, true);
+    let mut run = t.run_again();
+    let ask = run.ask(1);
+    run.dies();
+    t.answer(&ask, "ann", APPROVE);
+    let mut run = t.run_again();
+    assert_eq!(run.ask(1), ask, "the same question");
+    run.ends();
+    assert_eq!(t.read("reviews").lines().count(), 1, "reviewed once");
+    assert!(t.read("published").contains("merge it, says"));
+}
+
+#[test]
+fn without_it_another_wording_is_another_question() {
+    let t = Table::new();
+    reviewed(&t, false);
+    let mut run = t.run_again();
+    let ask = run.ask(1);
+    run.dies();
+    t.answer(&ask, "ann", APPROVE);
+    let mut run = t.run_again();
+    assert_ne!(run.ask(1), ask);
+    std::thread::sleep(Duration::from_millis(700));
+    run.waits();
+    assert_eq!((t.read("reviews").lines().count(), t.read("published").as_str()), (2, ""));
+}
+
+#[test]
+fn only_a_reply_that_ended_well_is_kept_and_only_for_its_own_input() {
+    let t = Table::new();
+    let keep = |input: &str, script: &str| {
+        let mut c = Command::new("node")
+            .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/../examples/approval/keep.mjs"))
+            .args(["kept", "--", "sh", "-c", script])
+            .current_dir(&t.dir)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("node runs");
+        c.stdin.take().expect("stdin").write_all(input.as_bytes()).expect("the input");
+        let o = c.wait_with_output().expect("it ends");
+        (o.status.code(), String::from_utf8_lossy(&o.stdout).to_string())
+    };
+    let fails = "echo x >> ran; echo half; exit 3";
+    for n in 1..=2 {
+        assert_eq!(keep("a", fails), (Some(3), "half\n".into()));
+        assert_eq!(t.read("ran").lines().count(), n, "a failure is tried again");
+    }
+    let counts = "echo x >> calls; cat; wc -l < calls | tr -d ' '";
+    assert_eq!(keep("a", counts), (Some(0), "a1\n".into()));
+    assert_eq!(keep("a", counts), (Some(0), "a1\n".into()), "kept");
+    assert_eq!(keep("b", counts), (Some(0), "b2\n".into()), "another input");
+}
+
 #[test]
 fn an_answer_used_before_the_crash_is_not_used_again() {
     let t = Table::new();
