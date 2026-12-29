@@ -19,7 +19,7 @@
 // person's text (3.4).
 use crate::approval::{self, No};
 use crate::approver::Signer;
-use crate::asks::{Ask, Asks, Refusal};
+use crate::asks::{Ask, Asks, Pair, Refusal};
 use crate::contract::sha256;
 use crate::json::{self, Value};
 use std::collections::BTreeMap;
@@ -707,7 +707,8 @@ impl Desk {
         let mut book = self.book();
         let ask = self.shared.asks.as_ref().and_then(|a| a.ask(&item));
         let waits = match &ask {
-            Some(a) => a.until.saturating_sub(crate::asks::now_ms()).min(item.timeout),
+            Some(a) if a.taken.is_none() => a.until.saturating_sub(crate::asks::now_ms()).min(item.timeout),
+            Some(_) => item.timeout, // its answer is here already
             None => item.timeout,
         };
         (book.new_item(item, ask), waits)
@@ -717,6 +718,11 @@ impl Desk {
     /// is no longer waiting, and an answer to it is refused).
     pub fn set_status(&self, id: &str, status: Status) {
         self.book().set_status(id, status);
+    }
+
+    /// `neuron` is about to do what an approval was for (decision 0046).
+    pub fn spend(&self, neuron: &str) -> Result<(), String> {
+        self.shared.asks.as_ref().map_or(Ok(()), |a| a.spend(neuron))
     }
 
     /// Is an accepted answer to this item waiting to be taken?
@@ -872,7 +878,19 @@ fn watch(shared: &Shared, wake: &(dyn Fn() + Send + Sync)) {
                 Err(e) => complain(format!("desk: cannot write a question to the --asks folder, trying again: {e}")),
             }
         }
-        for name in if known.is_empty() { Vec::new() } else { asks.answers() } {
+        // The answers a run started again has already, then those in the folder.
+        let kept: Vec<(String, Option<Pair>)> = {
+            let mut book = shared.book();
+            let waiting = book.items.iter_mut().filter(|i| i.status == Status::Waiting);
+            waiting
+                .filter_map(|i| {
+                    let ask = i.ask.as_mut().filter(|a| a.written && known.contains_key(&a.id))?;
+                    Some((format!("{}.kept", ask.id), Some(ask.taken.take()?)))
+                })
+                .collect()
+        };
+        let arrived = if known.is_empty() { Vec::new() } else { asks.answers() };
+        for (name, kept) in kept.into_iter().chain(arrived.into_iter().map(|n| (n, None))) {
             let Some((item, neuron)) = name.split('.').next().and_then(|id| known.get(id)) else {
                 continue; // another run's
             };
@@ -896,7 +914,8 @@ fn watch(shared: &Shared, wake: &(dyn Fn() + Send + Sync)) {
                     .build();
                 format!("desk refused: {}", json::write(&note))
             };
-            let (answer, sig) = match asks.read(&name) {
+            let again = kept.is_some();
+            let (answer, sig) = match kept.map_or_else(|| asks.read(&name), |pair| Ok(Some(pair))) {
                 Ok(Some(pair)) => pair,
                 Ok(None) => continue, // its signature is not here yet
                 Err(why) => {
@@ -922,10 +941,15 @@ fn watch(shared: &Shared, wake: &(dyn Fn() + Send + Sync)) {
                         crate::host::say(&refused("the question is no longer waiting"));
                         continue;
                     }
-                    // Noted before it is handed on: after a crash in between, the
-                    // question is asked again, and no answer is used twice.
-                    if let Err(e) = asks.used(name.split('.').next().unwrap_or_default()) {
+                    // Noted before it is handed on: whatever uses it up has to
+                    // find it in the run file.
+                    let pair = (answer, sig);
+                    if let Err(e) = asks.take(neuron, name.split('.').next().unwrap_or_default(), &pair) {
                         seen.remove(&name);
+                        if again {
+                            let ask = book.items.iter_mut().find(|i| i.id == *item).and_then(|i| i.ask.as_mut());
+                            ask.expect("a kept answer's question").taken = Some(pair);
+                        }
                         drop(book);
                         complain(refused(&format!("cannot be taken: {e}")));
                         continue;
