@@ -9,6 +9,7 @@ use crate::approval;
 use crate::contract::{hex, sha256};
 use crate::desk::{random_hex, NewItem, Person};
 use crate::json::{self, Obj, Value};
+use crate::net::{Kind, Network};
 use std::collections::HashMap;
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Write};
@@ -31,6 +32,8 @@ pub struct Ask {
     equal: String,
     nth: i64,
     pub written: bool,
+    /// An answer taken before a restart that nothing used up (decision 0046).
+    pub taken: Option<Pair>,
     /// The answers refused so far, the latest of each file.
     pub refused: Vec<Refusal>,
     /// Does the status file say how the question stands now?
@@ -46,6 +49,7 @@ impl Ask {
             equal,
             nth,
             written: false,
+            taken: None,
             refused: Vec::new(),
             told: true, // that it waits is what the ask says
         }
@@ -79,6 +83,53 @@ pub struct Asks {
     asked: Mutex<HashMap<String, Equal>>,
     /// What outlives the engine (`--run-file`), when the run has it.
     notes: Option<Mutex<File>>,
+    /// Which neurons' answers each neuron uses up as it starts (`uses`).
+    uses: Uses,
+    /// The answers taken and not used up yet: the neuron and the question's id.
+    taken: Mutex<Vec<(String, String)>>,
+}
+
+/// By neuron: the signed neurons whose answers it uses up.
+pub type Uses = HashMap<String, Vec<String>>;
+
+/// An approval is used up when an effect it can lead to starts, or when it
+/// leaves the run as the answer of a person nothing follows (decision 0046).
+/// Until then a run started again takes the same answer. So whatever else can
+/// come after a signed answer would run twice on it, and is refused.
+pub fn uses(net: &Network, signed: &[String]) -> Result<Uses, String> {
+    let mut uses = Uses::new();
+    for from in signed {
+        let mut seen: Vec<String> = vec![from.clone()];
+        let mut i = 0;
+        while i < seen.len() {
+            let id = seen[i].clone();
+            i += 1;
+            let Some(node) = net.node(&id) else { continue };
+            let next = net.out(&id);
+            let effect = node.opts.effect;
+            if effect || next.is_empty() {
+                let by = uses.entry(id.clone()).or_default();
+                if !by.contains(from) {
+                    by.push(from.clone());
+                }
+            }
+            if effect {
+                continue; // what follows an effect finds the answer used up
+            }
+            if node.kind != Kind::Human {
+                return Err(format!(
+                    "an answer of '{from}' can lead to '{id}', which is not marked as an effect: a run started again could do it \
+                     twice on one approval. Give '{id}' \"effect\": true, or run without --run-file"
+                ));
+            }
+            for n in next {
+                if !seen.contains(&n) {
+                    seen.push(n);
+                }
+            }
+        }
+    }
+    Ok(uses)
 }
 
 /// The questions that say the same: two of them need two answers.
@@ -97,14 +148,22 @@ struct Stored {
     id: String,
     bytes: Vec<u8>,
     until: u64,
+    taken: Option<Pair>,
 }
 
-const AGAIN: &str = "An answer to this question was taken before the run was started again. What followed may have happened or not.";
+const AGAIN: &str = "An answer to this question was used before the run was started again. What followed may have happened or not.";
 
 impl Asks {
     /// The run is named at random, so no answer to another run's question fits
     /// one of this run. With a run file it keeps the name it has there.
-    pub fn open(folder: &str, network: String, signed: Vec<String>, people: Vec<Person>, run_file: Option<&str>) -> Result<Asks, String> {
+    pub fn open(
+        folder: &str,
+        network: String,
+        signed: Vec<String>,
+        people: Vec<Person>,
+        run_file: Option<&str>,
+        uses: Uses,
+    ) -> Result<Asks, String> {
         let folder = PathBuf::from(folder);
         if !folder.is_dir() {
             return Err(format!("the --asks folder {} is not there", folder.display()));
@@ -117,6 +176,8 @@ impl Asks {
             people,
             asked: Mutex::default(),
             notes: None,
+            uses,
+            taken: Mutex::default(),
         };
         if let Some(path) = run_file {
             asks.load(path).map_err(|e| format!("the run file {path}: {e}"))?;
@@ -159,7 +220,34 @@ impl Asks {
         if new {
             self.note(Obj::new().str("k", "run").int("v", RUN_FILE).str("run", &self.run))?;
         }
-        Ok(())
+        self.check_taken()
+    }
+
+    /// The answers kept from before the restart, against the grants of today:
+    /// one whose key is gone since is used up, and its question asked anew.
+    fn check_taken(&self) -> Result<(), String> {
+        let mut gone = Vec::new();
+        for equal in self.asked.lock().unwrap_or_else(|e| e.into_inner()).values_mut() {
+            let mut open = Vec::new();
+            for s in std::mem::take(&mut equal.open) {
+                let holds = match &s.taken {
+                    None => true,
+                    Some((answer, sig)) => match approval::verify(&s.bytes, answer, sig, &self.people) {
+                        Ok(_) => true,
+                        Err(approval::No::Refused(_)) => false,
+                        Err(approval::No::Unable(why)) => return Err(format!("an answer in it cannot be checked: {why}")),
+                    },
+                };
+                if holds {
+                    open.push(s);
+                } else {
+                    equal.used = true;
+                    gone.push(s.id);
+                }
+            }
+            equal.open = open;
+        }
+        gone.iter().try_for_each(|id| self.used(id))
     }
 
     fn replay(&mut self, text: &str) -> Result<(), String> {
@@ -185,7 +273,14 @@ impl Asks {
                         id: get("id")?.to_string(),
                         bytes: get("ask")?.as_bytes().to_vec(),
                         until: number("until")?,
+                        taken: None,
                     });
+                }
+                (_, "taken") => {
+                    let (id, pair) = (get("id")?, (get("answer")?.as_bytes().to_vec(), get("sig")?.as_bytes().to_vec()));
+                    if let Some(s) = asked.values_mut().flat_map(|e| &mut e.open).find(|s| s.id == id) {
+                        s.taken = Some(pair);
+                    }
                 }
                 (_, k @ ("used" | "closed")) => {
                     let id = get("id")?;
@@ -223,8 +318,41 @@ impl Asks {
         self.notes.is_some()
     }
 
-    /// An answer to this question is about to be handed on.
-    pub fn used(&self, id: &str) -> Result<(), String> {
+    /// An answer to this question is about to be handed on. The run file gets
+    /// it whole, for a run started again before anything used it up.
+    pub fn take(&self, neuron: &str, id: &str, (answer, sig): &Pair) -> Result<(), String> {
+        let text = |b: &[u8]| String::from_utf8(b.to_vec()).map_err(|_| "it is not UTF-8".to_string());
+        self.note(
+            Obj::new()
+                .str("k", "taken")
+                .str("id", id)
+                .str("answer", text(answer)?)
+                .str("sig", text(sig)?),
+        )?;
+        self.taken_now().push((neuron.to_string(), id.to_string()));
+        Ok(())
+    }
+
+    fn taken_now(&self) -> std::sync::MutexGuard<'_, Vec<(String, String)>> {
+        self.taken.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// `neuron` is about to start, or to give the run's answer: every answer
+    /// that can have led to it is used up, on the disk before this returns. It
+    /// may take one of another trace too, and that person is then asked once
+    /// more after a restart; the other way round, something would happen twice.
+    pub fn spend(&self, neuron: &str) -> Result<(), String> {
+        let Some(from) = self.uses.get(neuron) else { return Ok(()) };
+        let mut taken = self.taken_now();
+        while let Some(i) = taken.iter().position(|(n, _)| from.contains(n)) {
+            self.used(&taken[i].1)?;
+            taken.remove(i);
+        }
+        Ok(())
+    }
+
+    /// No restarted run takes this question's answer again.
+    fn used(&self, id: &str) -> Result<(), String> {
         self.note(Obj::new().str("k", "used").str("id", id))
     }
 
@@ -262,8 +390,11 @@ impl Asks {
         // be there already. One that expired meanwhile is asked anew.
         while !equal.open.is_empty() {
             let old = equal.open.remove(0);
-            if old.until > now {
-                return Some(Ask::new(old.id, key, 0, old.bytes, old.until));
+            // An answer taken in time stays in time.
+            if old.taken.is_some() || old.until > now {
+                let mut ask = Ask::new(old.id, key, 0, old.bytes, old.until);
+                ask.taken = old.taken;
+                return Some(ask);
             }
         }
         equal.nth += 1;

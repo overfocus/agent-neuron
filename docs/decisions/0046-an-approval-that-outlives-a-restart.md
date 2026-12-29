@@ -1,7 +1,7 @@
 # Decision record 0046: an approval that outlives a restart (2026-12-29)
 
 **Status: decided in part (Kevin, 2026-12-29):** the wrapper that keeps replies, and that an approval is used up by the effect it leads
-to, and that a run which cannot keep to that does not start. Question 4 is open. The wrapper is built; the rule for chains is not, and the SPEC has not changed.
+to, and that a run which cannot keep to that does not start. Question 4 is open. Steps 1 and 2 are built; the rule for chains is in SPEC Appendix F.
 
 ## Where the question comes from
 
@@ -105,6 +105,20 @@ Each step is useful alone and stops for a yes.
 - **Only a reply that ended well is kept**, and it is on the disk, whole, before the engine hears it. A failure is tried again.
 - **It is an example to copy**, not a part of the engine: a short Node program with nothing to install.
 - **The failing case is a test too**: without the wrapper, another wording is another question, and nothing is published.
+
+## Step 2, as built
+
+In `asks.rs`, with the call that notes it in the engine's one place where every call starts. What building it settled:
+
+- **No new option.** A harmless step between an approval and its effect is refused like any other. Marking it `effect` is the way
+  out, and the approval is then used up there.
+- **A person nothing follows is as before.** The answer leaves the run and may be piped into something, so it is used up as it goes.
+  agent-neuron-aidlc's sign-off is such a run, and nothing changes for it.
+- **It uses up too much rather than too little.** An effect takes every answer in the run that can lead to it, whatever its trace. In
+  a run with many requests at once, a restart can ask somebody again who need not have been.
+- **A kept answer is checked again** at the restart, signature and all. If its key has gone from the grants, the question is asked anew.
+- **The run file keeps version 1.** An older file reads as it did. An older engine refuses a file with a `taken` line.
+- **If the note cannot be written**, the effect does not start and the call fails with `start`.
 
 ## Questions for Kevin
 

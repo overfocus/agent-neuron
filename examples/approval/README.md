@@ -86,6 +86,8 @@ The run prints `published: …` and ends, and the page says the run took the ans
 
   Give each run its own folder, as it has its own run file. Never put it in front of an effect
   ([decision 0046](../../docs/decisions/0046-an-approval-that-outlives-a-restart.md)).
+- **Two people in a row.** With a run file, a restart while the second is asked does not ask the first again. An approval is
+  used up when the step marked `"effect": true` starts, so a run file needs that mark on whatever follows a person.
 - **Later, or elsewhere.** `neuron-engine approval verify <ask> <answer> --grants grants.json`
   checks the pair with no run.
 

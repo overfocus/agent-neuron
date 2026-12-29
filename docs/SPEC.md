@@ -2335,10 +2335,17 @@ questions addressed to its person, and with each the whole of what a signature c
 leaves some fields of the input out.
 
 **A restart.** With `run ... --asks <folder> --run-file <file>` the file keeps the run's name and a line for each
-question asked, used and closed. A run started again with it begins from its inputs. A question it asks again that is
-still open is the same file with the same `expires`, and an answer that came meanwhile is taken. An answer is noted as
-used before it is handed on, so none is used twice: after a crash that follows, the question is asked anew, with
-`again`. The file is the run's own and does not go in the shared folder.
+question asked, taken, used and closed. A run started again with it begins from its inputs. A question it asks again
+that is still open is the same file with the same `expires`, and an answer that came meanwhile is taken. The file is the
+run's own and does not go in the shared folder: it holds the answers taken, each with its signature.
+
+An answer is **used up** when an effect (11) it can lead to starts, or when it leaves the run as the answer of a neuron
+with no link out; that is noted before either happens. Until then a run started again takes the same answer, checked
+against the grants anew, so that a person whose approval led only to the next person's question is not asked twice.
+After it, the question is asked anew, with `again`, so no answer lets something happen twice. An effect uses up every
+answer in the run that can lead to it, another trace's included: that person may be asked once more after a restart.
+So with a run file only `human` neurons may stand between a signed answer and an effect, and the engine refuses the run
+when anything else that is not an effect can follow one ([decision 0046](decisions/0046-an-approval-that-outlives-a-restart.md)).
 
 **A neuron granted to anyone with `keys` takes signed answers only.** Its items are on the page to read, and no address
 answers them, the owner's included.

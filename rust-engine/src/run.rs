@@ -180,8 +180,12 @@ pub fn run_inspected(
             Some(folder) => {
                 crate::approval::can_check().map_err(|e| format!("cannot run: signed answers need it, and {e}"))?;
                 let network = crate::asks::network(&absolute, files.keys()).map_err(|e| format!("cannot run: {e}"))?;
+                let uses = match opts.run_file {
+                    Some(_) => crate::asks::uses(&outer, &signed).map_err(|e| format!("cannot run: {e}"))?,
+                    None => Default::default(),
+                };
                 eng.set_asks(
-                    crate::asks::Asks::open(folder, network, signed, grants.people.clone(), opts.run_file.as_deref())
+                    crate::asks::Asks::open(folder, network, signed, grants.people.clone(), opts.run_file.as_deref(), uses)
                         .map_err(|e| format!("cannot run: {e}"))?,
                 );
             }
