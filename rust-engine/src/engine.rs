@@ -3951,6 +3951,11 @@ impl Engine {
     fn start_placed(&mut self, work: usize) {
         let node = self.works[work].node;
         let kind = self.works[work].kind;
+        // The approvals that led here are used up before anything happens
+        // (decision 0046), so a run started again does not do it on them twice.
+        if self.nodes[node].effect && !self.spend_approvals(work) {
+            return;
+        }
         match kind {
             WKind::Run => self.start_l0(work),
             WKind::Serve => {
@@ -3986,6 +3991,18 @@ impl Engine {
             WKind::Http => self.start_http(work),
             WKind::Composed => self.start_composed(work),
         }
+    }
+
+    /// Notes the approvals `work`'s neuron uses up. When that cannot be written
+    /// the call fails and nothing has happened.
+    fn spend_approvals(&mut self, work: usize) -> bool {
+        let Some(desk) = &self.desk else { return true };
+        let Err(why) = desk.spend(&self.nodes[self.works[work].node].prog) else {
+            return true;
+        };
+        self.emit_fail_unstarted(work, "start", &format!("the approval it needs cannot be noted as used: {why}"));
+        self.set_done(work);
+        false
     }
 
     fn start_call(&mut self, node: usize, sig: u64) {
@@ -4631,6 +4648,11 @@ impl Engine {
         };
         let running = self.works[work].running() && !self.works[work].cut && !self.works[work].reported;
         if !running {
+            return;
+        }
+        // Nothing follows this person: the answer leaves the run.
+        if self.nodes[self.works[work].node].out.is_empty() && !self.spend_approvals(work) {
+            self.finish_check(None);
             return;
         }
         let outcome = match reply.kind {

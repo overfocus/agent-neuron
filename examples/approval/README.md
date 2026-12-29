@@ -76,6 +76,18 @@ The run prints `published: …` and ends, and the page says the run took the ans
   answer it.
 - **A restart.** Add `--run-file refunds.run` to the run, stop it with Ctrl-C while it waits, answer, and start it
   again: it takes the answer that came meanwhile.
+- **A restart with a model before the question.** What comes before the person runs again too, and a model seldom says the
+  same thing twice. The question is then another one, and the answer given to the first is lost. Put `keep.mjs` in front
+  of each such program, and a run started again gets the reply it had:
+
+  ```json
+  { "id": "review", "run": ["node", "keep.mjs", "refunds.kept", "--", "node", "review.mjs"] }
+  ```
+
+  Give each run its own folder, as it has its own run file. Never put it in front of an effect
+  ([decision 0046](../../docs/decisions/0046-an-approval-that-outlives-a-restart.md)).
+- **Two people in a row.** With a run file, a restart while the second is asked does not ask the first again. An approval is
+  used up when the step marked `"effect": true` starts, so a run file needs that mark on whatever follows a person.
 - **Later, or elsewhere.** `neuron-engine approval verify <ask> <answer> --grants grants.json`
   checks the pair with no run.
 

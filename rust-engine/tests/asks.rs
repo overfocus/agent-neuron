@@ -450,6 +450,79 @@ fn a_restarted_run_takes_the_answer_that_came_while_it_was_down() {
     assert_eq!(run.ends().trim(), "merge it");
 }
 
+/// `s → review → lead → publish`, where the review words its reply differently each time, as a model would.
+fn reviewed(t: &Table, kept: bool) {
+    let keep = concat!(env!("CARGO_MANIFEST_DIR"), "/../examples/approval/keep.mjs");
+    let front = if kept {
+        format!(r#""node", "{keep}", "kept", "--", "#)
+    } else {
+        String::new()
+    };
+    t.write(
+        "n.json",
+        &format!(
+            r#"{{"version": 0, "name": "t", "neurons": [{{"id": "s", "source": true}}, {{"id": "review", "run": [{front}"sh", "-c", "echo x >> reviews; echo '{{\"proposal\":\"merge it, says '$$'\"}}'"]}}, {{"id": "lead", "human": true}}, {{"id": "publish", "run": ["sh", "-c", "cat >> published; echo 1"], "effect": true}}], "links": [{{"from": "s", "to": "review"}}, {{"from": "review", "to": "lead"}}, {{"from": "lead", "to": "publish"}}]}}"#
+        ),
+    );
+}
+
+#[test]
+fn an_answer_fits_after_a_restart_when_the_reply_before_it_was_kept() {
+    let t = Table::new();
+    reviewed(&t, true);
+    let mut run = t.run_again();
+    let ask = run.ask(1);
+    run.dies();
+    t.answer(&ask, "ann", APPROVE);
+    let mut run = t.run_again();
+    assert_eq!(run.ask(1), ask, "the same question");
+    run.ends();
+    assert_eq!(t.read("reviews").lines().count(), 1, "reviewed once");
+    assert!(t.read("published").contains("merge it, says"));
+}
+
+#[test]
+fn without_it_another_wording_is_another_question() {
+    let t = Table::new();
+    reviewed(&t, false);
+    let mut run = t.run_again();
+    let ask = run.ask(1);
+    run.dies();
+    t.answer(&ask, "ann", APPROVE);
+    let mut run = t.run_again();
+    assert_ne!(run.ask(1), ask);
+    std::thread::sleep(Duration::from_millis(700));
+    run.waits();
+    assert_eq!((t.read("reviews").lines().count(), t.read("published").as_str()), (2, ""));
+}
+
+#[test]
+fn only_a_reply_that_ended_well_is_kept_and_only_for_its_own_input() {
+    let t = Table::new();
+    let keep = |input: &str, script: &str| {
+        let mut c = Command::new("node")
+            .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/../examples/approval/keep.mjs"))
+            .args(["kept", "--", "sh", "-c", script])
+            .current_dir(&t.dir)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("node runs");
+        c.stdin.take().expect("stdin").write_all(input.as_bytes()).expect("the input");
+        let o = c.wait_with_output().expect("it ends");
+        (o.status.code(), String::from_utf8_lossy(&o.stdout).to_string())
+    };
+    let fails = "echo x >> ran; echo half; exit 3";
+    for n in 1..=2 {
+        assert_eq!(keep("a", fails), (Some(3), "half\n".into()));
+        assert_eq!(t.read("ran").lines().count(), n, "a failure is tried again");
+    }
+    let counts = "echo x >> calls; cat; wc -l < calls | tr -d ' '";
+    assert_eq!(keep("a", counts), (Some(0), "a1\n".into()));
+    assert_eq!(keep("a", counts), (Some(0), "a1\n".into()), "kept");
+    assert_eq!(keep("b", counts), (Some(0), "b2\n".into()), "another input");
+}
+
 #[test]
 fn an_answer_used_before_the_crash_is_not_used_again() {
     let t = Table::new();
@@ -488,6 +561,171 @@ fn an_answer_used_before_the_crash_is_not_used_again() {
     ));
     run.ends();
     assert_eq!(t.read("paid").lines().count(), 2);
+}
+
+/// `s → lead → owner → publish`: ann is the lead and bob the owner.
+fn chain(t: &Table, publish: &str) {
+    t.write(
+        "n.json",
+        &format!(
+            r#"{{"version": 0, "name": "t", "neurons": [{{"id": "s", "source": true}}, {{"id": "lead", "human": true}}, {{"id": "owner", "human": true}}, {{"id": "publish", "run": ["sh", "-c", "{publish}"], "effect": true}}], "links": [{{"from": "s", "to": "lead"}}, {{"from": "lead", "to": "owner"}}, {{"from": "owner", "to": "publish"}}]}}"#
+        ),
+    );
+    chain_grants(t, "ann");
+}
+
+fn chain_grants(t: &Table, leads_key: &str) {
+    t.write(
+        "grants.json",
+        &format!(
+            r#"{{"version": 0, "people": [{{"id": "ann", "answers": ["lead"], "keys": ["{}"]}}, {{"id": "bob", "answers": ["owner"], "keys": ["{}"]}}]}}"#,
+            t.key(leads_key),
+            t.key("bob")
+        ),
+    );
+}
+
+#[test]
+fn an_approval_that_led_only_to_the_next_question_is_taken_again() {
+    let t = Table::new();
+    chain(&t, "echo x >> published; echo 1");
+    let mut run = t.run_again();
+    let lead = run.ask(1);
+    t.answer(&lead, "ann", r#""kind":"edit","text":"merge on Monday""#);
+    let owner = run.ask(2);
+    run.dies();
+    // The run has the answer itself: the folder may lose it.
+    std::fs::remove_file(t.dir.join("asks").join(lead.replace(".ask.", ".ann.answer."))).expect("the answer");
+    t.answer(&owner, "bob", APPROVE);
+    let mut run = t.run_again();
+    assert_eq!((run.ask(1), run.ask(2)), (lead, owner), "the same two questions");
+    run.ends();
+    assert_eq!(t.read("published").lines().count(), 1);
+}
+
+#[test]
+fn an_effect_uses_up_every_approval_that_led_to_it() {
+    let t = Table::new();
+    chain(&t, "echo x >> published; sleep 2; echo 1");
+    let mut run = t.run_again();
+    let (lead, owner) = {
+        let lead = run.ask(1);
+        t.answer(&lead, "ann", APPROVE);
+        let owner = run.ask(2);
+        t.answer(&owner, "bob", APPROVE);
+        (lead, owner)
+    };
+    let end = Instant::now() + Duration::from_secs(20);
+    while t.read("published").is_empty() {
+        assert!(Instant::now() < end, "never published");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    run.dies();
+    let mut run = t.run_again();
+    let again = run.ask(1);
+    assert!(again != lead && again != owner, "the lead is asked anew");
+    std::thread::sleep(Duration::from_millis(700));
+    run.waits();
+    t.answer(&again, "ann", APPROVE);
+    assert_ne!(run.ask(2), owner, "and so is the owner");
+    std::thread::sleep(Duration::from_millis(700));
+    run.waits();
+    assert_eq!(t.read("published").lines().count(), 1, "published once on two approvals");
+}
+
+#[test]
+fn a_kept_answer_stays_in_time_but_not_when_its_key_is_gone() {
+    for key_gone in [false, true] {
+        let t = Table::new();
+        chain(&t, "echo x >> published; echo 1");
+        let n = t.read("n.json").replace(r#""id": "lead""#, r#""id": "lead", "timeout": 2500"#);
+        t.write("n.json", &n);
+        let mut run = t.run_again();
+        let lead = run.ask(1);
+        // `answer` signs with the clock of 2020, long before it expires.
+        t.answer(&lead, "ann", APPROVE);
+        let owner = run.ask(2);
+        run.dies();
+        if key_gone {
+            t.keygen(&["-q", "-t", "ed25519", "-N", "", "-C", "", "-f", "new"]);
+            chain_grants(&t, "new");
+        }
+        std::thread::sleep(Duration::from_millis(2600));
+        let mut run = t.run_again();
+        if key_gone {
+            assert_ne!(run.ask(1), lead, "asked anew");
+        } else {
+            assert_eq!((run.ask(1), run.ask(2)), (lead, owner));
+        }
+        run.waits();
+        assert!(t.read("published").is_empty());
+    }
+}
+
+#[test]
+fn a_final_answer_leaves_the_run_once() {
+    let t = Table::new();
+    let mut run = t.run_again();
+    let ask = run.ask(1);
+    t.answer(&ask, "ann", APPROVE);
+    assert_eq!(run.ends().trim(), "merge it");
+    drop(run);
+    let mut run = t.run_again();
+    assert_ne!(run.ask(1), ask, "whatever reads the output has had it");
+    std::thread::sleep(Duration::from_millis(700));
+    run.waits();
+}
+
+#[test]
+fn a_run_file_written_before_answers_were_kept_is_read() {
+    let t = Table::new();
+    chain(&t, "echo x >> published; echo 1");
+    let mut run = t.run_again();
+    let lead = run.ask(1);
+    t.answer(&lead, "ann", APPROVE);
+    run.ask(2);
+    run.dies();
+    let rows = t.read("release.run");
+    let old: String = rows
+        .lines()
+        .map(|l| match l.contains(r#""k":"taken""#) {
+            true => format!("{{\"k\":\"used\",\"id\":\"{}\"}}\n", lead.trim_end_matches(".ask.json")),
+            false => format!("{l}\n"),
+        })
+        .collect();
+    assert_ne!(old, rows);
+    t.write("release.run", &old);
+    let mut run = t.run_again();
+    assert_ne!(run.ask(1), lead, "used is used, as it was");
+    run.waits();
+}
+
+#[test]
+fn a_run_file_needs_what_follows_an_approval_to_be_an_effect() {
+    let t = Table::new();
+    chain(&t, "echo 1");
+    let unmarked = t.read("n.json").replace(r#", "effect": true"#, "");
+    t.write("n.json", &unmarked);
+    let signed = ["--grants", "grants.json", "--asks", "asks"];
+    let kept = [&signed[..], &["--run-file", "release.run"]].concat();
+    t.refused(&kept, "can lead to 'publish', which is not marked as an effect");
+    assert!(!t.dir.join("release.run").exists(), "nothing was begun");
+    // Without a run file nothing is ever taken again, and it runs as before.
+    let mut run = t.run();
+    run.ask(1);
+    run.waits();
+    drop(run);
+    // What only follows an effect is fine.
+    let after = unmarked
+        .replace(r#"["sh", "-c", "echo 1"]"#, r#"["sh", "-c", "echo 1"], "effect": true"#)
+        .replace(
+            r#"], "links": ["#,
+            r#", {"id": "tell", "run": ["cat"]}], "links": [{"from": "publish", "to": "tell"}, "#,
+        );
+    t.write("n.json", &after);
+    let mut run = t.run_again();
+    run.ask(1);
+    run.waits();
 }
 
 #[test]
