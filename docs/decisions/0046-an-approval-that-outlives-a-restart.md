@@ -1,7 +1,7 @@
 # Decision record 0046: an approval that outlives a restart (2026-12-29)
 
 **Status: decided in part (Kevin, 2026-12-29):** the wrapper that keeps replies, and that an approval is used up by the effect it leads
-to. Questions 3 and 4 are open. The wrapper is built; the rule for chains is not, and the SPEC has not changed.
+to, and that a run which cannot keep to that does not start. Question 4 is open. The wrapper is built; the rule for chains is not, and the SPEC has not changed.
 
 ## Where the question comes from
 
@@ -112,5 +112,5 @@ Each step is useful alone and stops for a yes.
 |---|---|---|---|
 | 1 | Keep replies in a wrapper (B), or in the engine (C)? | **B**, and look at C again after a real use | **B** (2026-12-29) |
 | 2 | Is an approval used up by the effect it leads to, and not by being read? | **Yes.** It changes 0040's fourth decision for chains | **Yes** (2026-12-29) |
-| 3 | When an answer can reach a program not marked `effect`, refuse the run or warn? | **Refuse**, only for runs with a run file | open |
+| 3 | When an answer can reach a program not marked `effect`, refuse the run or warn? | **Refuse**, only for runs with a run file | **Refuse** (2026-12-29) |
 | 4 | Leave unsigned page questions as they are? | **Yes.** Who needs a restart has `--asks` | open |
