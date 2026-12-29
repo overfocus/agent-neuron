@@ -3,6 +3,25 @@
 One section per release (a tag `v0.N.P` on `main`, [decision 0029](docs/decisions/0029-release-identity.md)).
 What each release speaks is in [docs/VERSIONS.md](docs/VERSIONS.md).
 
+## v0.23.0 (2026-12-29)
+
+Format minor 0.16, unchanged; trace 1; level 1 protocol 1; peer wire 2. 506 fixtures, unchanged.
+
+A signed approval now outlives a restart ([decision 0046](docs/decisions/0046-an-approval-that-outlives-a-restart.md)).
+
+**Before you update, if you use `run --run-file`:** a run is now refused when a neuron that is neither a person nor an effect can follow a
+signed answer. The engine names it. Give that neuron `"effect": true`, or run without `--run-file`. Every other run starts as it did on v0.22.2.
+
+- **Two approvals in a row.** After a restart, a person whose answer had led only to the next person's question is not asked again. An answer
+  is used up when an effect it can lead to starts, or when it leaves the run as a final answer, and that is on the disk first, so nothing
+  happens twice on one approval. A kept answer's signature is checked again against the grants.
+- **It may ask once more than needed.** An effect uses up every answer in the run that can lead to it, another trace's included.
+- **`examples/approval/keep.mjs`** stands in front of a `run` program and keeps its replies. Without it, a model asked again after a
+  restart words its reply differently, and the signed answer no longer fits the question.
+- **The run file** holds the signed answers now, so keep it to yourself. A file from an older engine is read as before. An older engine refuses
+  one that has such an answer in it.
+- SPEC Appendix F (informative) says all this. No rule of the format changed.
+
 ## v0.22.2 (2026-12-28)
 
 Format minor 0.16, unchanged; trace 1; level 1 protocol 1; peer wire 2. 506 fixtures, unchanged.
