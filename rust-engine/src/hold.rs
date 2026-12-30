@@ -75,8 +75,14 @@ mod nr {
     pub const PROCESS_VM_READV: i64 = 270;
     pub const SECCOMP: i64 = 277;
     pub const CAPSET: i64 = 91;
-    /// chown, xattr, message queues, shared memory, semaphores, keys, bpf, perf, userfaultfd.
-    pub const REFUSED: &[i64] = &[54, 55, 5, 6, 7, 14, 15, 16, 180, 186, 190, 194, 217, 218, 219, 280, 241, 282];
+    pub const SETSOCKOPT: i64 = 208;
+    pub const IOCTL: i64 = 29;
+    pub const REFUSED: &[i64] = &[
+        54, 55, 5, 6, 7, 14, 15, 16, // chown, xattr
+        180, 186, 187, 188, 189, 190, 191, 192, 193, 194, 195, 196, 197, // message queues, semaphores, shared memory
+        217, 218, 219, 280, 241, 282, // keys, bpf, perf, userfaultfd
+        26, 262, // watching directories, which tells the names in them
+    ];
 }
 
 #[cfg(target_arch = "x86_64")]
@@ -98,9 +104,14 @@ mod nr {
     pub const PROCESS_VM_READV: i64 = 310;
     pub const SECCOMP: i64 = 317;
     pub const CAPSET: i64 = 126;
-    /// As above, and the three old ways to set a file's dates, which no current C library uses.
+    pub const SETSOCKOPT: i64 = 54;
+    pub const IOCTL: i64 = 16;
     pub const REFUSED: &[i64] = &[
-        92, 93, 94, 260, 188, 189, 190, 197, 198, 199, 240, 68, 64, 29, 248, 249, 250, 321, 298, 323, 132, 235, 261,
+        92, 93, 94, 260, 188, 189, 190, 197, 198, 199, // chown, xattr
+        240, 68, 69, 70, 71, 64, 65, 66, 220, 29, 30, 31, 67, // message queues, semaphores, shared memory
+        248, 249, 250, 321, 298, 323, // keys, bpf, perf, userfaultfd
+        253, 294, 300, // watching directories, which tells the names in them
+        132, 235, 261, // the old ways to set a file's dates, which no current C library uses
     ];
 }
 
@@ -111,6 +122,7 @@ const EPERM: i32 = 1;
 const EACCES: i32 = 13;
 const EFAULT: i32 = 14;
 const ENAMETOOLONG: i32 = 36;
+const ENOTTY: i32 = 25;
 const ENOSYS: i32 = 38;
 
 const O_PATH_CLOEXEC: c_int = 0o10000000 | 0o2000000;
@@ -454,6 +466,47 @@ fn filter() -> Vec<Ins> {
             end(ALLOW),
         ]);
     }
+    // Socket options that send what goes to an allowed address by another road:
+    // a source route, a device. (level, option)
+    let roads = [
+        (0, 4),
+        (0, 50),
+        (1, 25),
+        (1, 62),
+        (41, 6),
+        (41, 54),
+        (41, 55),
+        (41, 57),
+        (41, 59),
+        (41, 76),
+    ];
+    for (level, option) in roads {
+        f.extend([
+            is(nr::SETSOCKOPT as u32, 0, 6),
+            arg(1),
+            is(level, 0, 3),
+            arg(2),
+            is(option, 0, 1),
+            end(refuse(EPERM)),
+            load(0),
+        ]);
+    }
+    // Controls of a file system that change a file open for reading only: its
+    // flags, its version, its encryption, making it read-only for good
+    // (verity), and all that btrfs has. `cp` goes on without.
+    f.extend([
+        is(nr::IOCTL as u32, 0, 10),
+        arg(1),
+        is(0x800c_6613, 7, 0),
+        and(0x4000_ff00),
+        is(0x4000_6600, 5, 0),
+        is(0x4000_7600, 4, 0),
+        is(0x4000_5800, 3, 0),
+        and(0xff00),
+        is(0x9400, 1, 0),
+        end(ALLOW),
+        end(refuse(ENOTTY)),
+    ]);
     // Another process's limits: one on its time ends it.
     f.extend([is(nr::PRLIMIT64 as u32, 0, 4), arg(0), is(0, 1, 0), end(refuse(EPERM)), end(ALLOW)]);
     // A socket is TCP over IPv4 or IPv6 and nothing else.

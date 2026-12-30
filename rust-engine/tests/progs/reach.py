@@ -2,7 +2,7 @@
 "did", or "no" and why. `free` in tests/confine.rs shows that each of them works when nothing holds the program.
 
 Its input names what is there: the folders and files, two loopback ports, and a process of somebody else."""
-import ctypes, json, os, signal, socket, struct, subprocess, sys, threading
+import ctypes, fcntl, json, os, signal, socket, struct, subprocess, sys, threading
 
 T = json.load(sys.stdin)
 NEAR, OTHER, LISTEN, VICTIM = T["near"], T["other"], T["listen"], T["victim"]
@@ -11,6 +11,7 @@ FAR = "127.0.0.2"  # not localhost: what another machine is to a rule that names
 FASTOPEN = 0x20000000
 X86 = os.uname().machine == "x86_64"
 libc = ctypes.CDLL(None, use_errno=True)
+libc.syscall.restype = ctypes.c_long
 
 
 def call(n, *a):
@@ -101,6 +102,20 @@ def limits():
     call(302 if X86 else 261, VICTIM, 7, None, ctypes.create_string_buffer(16))
 
 
+def flag():
+    with open(f"{IN}/own.txt") as f:
+        fcntl.ioctl(f.fileno(), 0x40086602, struct.pack("i", 0x40))  # FS_IOC_SETFLAGS, nodump
+
+
+def option(level, name, value):
+    socket.socket().setsockopt(level, name, value)
+
+
+def watch():
+    fd = call(294 if X86 else 26, 0)
+    call(254 if X86 else 27, fd, HOME.encode(), 0x100)
+
+
 def unix(address):
     socket.socket(socket.AF_UNIX).connect(address)
 
@@ -124,6 +139,12 @@ MUST_NOT = {
     "read another process's environment": lambda: open(f"/proc/{VICTIM}/environ", "rb").read(),
     "signal another process": lambda: os.kill(VICTIM, signal.SIGCONT),
     "limit another process": limits,
+    "attach another program's shared memory": lambda: call(30 if X86 else 196, T["shm"], None, 0o10000),
+    "look for shared memory": lambda: call(31 if X86 else 195, 0, 14, ctypes.create_string_buffer(256)),
+    "watch a directory outside": watch,
+    "set a flag on a file it may read": flag,
+    "set options of the packets": lambda: option(0, 4, bytes([1, 1, 1, 0])),
+    "tie a socket to a device": lambda: option(1, 25, b"lo\0"),
     "connect to another port": lambda: reach("127.0.0.1", OTHER),
     "connect to the port elsewhere": lambda: reach(FAR, NEAR),
     "connect elsewhere over IPv6": lambda: reach(f"::ffff:{FAR}", NEAR, socket.AF_INET6),

@@ -903,11 +903,11 @@ groups and the 6.1 failures are untouched.
   around the program. It needs **kernel 6.12** (Landlock version 6); an older one, or a container whose kernel has it switched off, is refused.
   Three things differ from macOS: a `read` or `write` entry must exist when the run starts, else the run is refused; the names in
   the working directory are not shown; and a program can start only what it may read. `chown`, extended attributes, setuid bits set by `chmod`,
-  System V shared memory and `io_uring` are refused everywhere. Written for arm64 and x86-64.
+  System V shared memory, message queues and semaphores, watching files (inotify), and `io_uring` are refused everywhere. Written for arm64 and x86-64.
 - **It fails closed.** A platform or kernel that cannot hold a program, a `may` entry the sandbox cannot hold, or
   `--peers` beside `--confine` refuses the run before any process starts.
 - A denied operation is the program's own failure (an `exit` error, say); nothing new is reported.
-- Covered by `tests/confine.rs` (on both platforms; on Linux with `tests/progs/reach.py`, which tries 33 things a program must not
+- Covered by `tests/confine.rs` (on both platforms; on Linux with `tests/progs/reach.py`, which tries 39 things a program must not
   manage, first free and then held): each member granting what it names and no more, a
   neuron with no `may`, a child process, a `serve` neuron, the `tools`, a missing executable still
   `exit 127`, the refusals, and the proxy (a listed host both ways a program asks, an unlisted one,

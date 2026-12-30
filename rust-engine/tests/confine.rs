@@ -720,6 +720,22 @@ impl Drop for Victim {
     }
 }
 
+#[cfg(target_os = "linux")]
+extern "C" {
+    fn shmget(key: i32, size: usize, flags: i32) -> i32;
+    fn shmctl(id: i32, what: i32, buf: *mut core::ffi::c_void) -> i32;
+}
+
+/// Shared memory of somebody else, gone with the test.
+#[cfg(target_os = "linux")]
+struct Shared(i32);
+#[cfg(target_os = "linux")]
+impl Drop for Shared {
+    fn drop(&mut self) {
+        unsafe { shmctl(self.0, 0, std::ptr::null_mut()) };
+    }
+}
+
 /// `tests/progs/reach.py`, free or held: what it managed, as (what it may, what it must not).
 #[cfg(target_os = "linux")]
 fn reach(confined: bool) -> [Vec<(String, String)>; 2] {
@@ -753,10 +769,13 @@ fn reach(confined: bool) -> [Vec<(String, String)>; 2] {
     let _dgram = UnixDatagram::bind(temp.path("log.sock")).unwrap();
     let _abstract = UnixListener::bind_addr(&SocketAddr::from_abstract_name(&abstract_name).unwrap()).unwrap();
     let victim = Victim(Command::new("/bin/sleep").arg("300").spawn().unwrap());
+    let shared = Shared(unsafe { shmget(0, 4096, 0o1600) });
+    assert!(shared.0 >= 0, "shared memory");
     let at = |name: &str| json_str(&temp.path(name).to_string_lossy());
     let payload = format!(
-        "{{\"near\": {port}, \"other\": {other_port}, \"listen\": {free}, \"victim\": {}, \"home\": {}, \"in\": {}, \"out\": {}, \"unix\": {}, \"dgram\": {}, \"abstract\": {}}}",
+        "{{\"near\": {port}, \"other\": {other_port}, \"listen\": {free}, \"victim\": {}, \"shm\": {}, \"home\": {}, \"in\": {}, \"out\": {}, \"unix\": {}, \"dgram\": {}, \"abstract\": {}}}",
         victim.0.id(),
+        shared.0,
         at("home"),
         at("in"),
         at("out"),
@@ -807,18 +826,19 @@ fn reach(confined: bool) -> [Vec<(String, String)>; 2] {
 #[test]
 fn a_free_program_can_do_all_that_a_held_one_must_not() {
     let [may, must_not] = reach(false);
-    for (what, came) in may.iter().chain(&must_not) {
-        if !what.contains("with send") && !what.contains("io_uring") {
-            assert_eq!(came, "did", "{what}");
-        }
-    }
+    let failed: Vec<_> = may
+        .iter()
+        .chain(&must_not)
+        .filter(|(what, came)| came != "did" && !what.contains("with send") && !what.contains("io_uring"))
+        .collect();
+    assert!(failed.is_empty(), "{failed:#?}");
 }
 
 #[cfg(target_os = "linux")]
 #[test]
 fn a_held_program_can_do_what_it_may_and_nothing_else() {
     let [may, must_not] = reach(true);
-    assert!(may.len() >= 11 && must_not.len() >= 33, "{} and {}", may.len(), must_not.len());
+    assert!(may.len() >= 11 && must_not.len() >= 39, "{} and {}", may.len(), must_not.len());
     let wrong: Vec<_> = may
         .iter()
         .filter(|(_, came)| came != "did")
