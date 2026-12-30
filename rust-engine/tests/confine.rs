@@ -784,7 +784,7 @@ fn reach(confined: bool) -> [Vec<(String, String)>; 2] {
         json_str(&abstract_name)
     );
     let net = format!(
-        "{{\"version\": 0, \"neurons\": [{{\"id\": \"src\", \"source\": true}}, {{\"id\": \"a\", \"run\": [\"python3\", \"in/reach.py\"], \"may\": {{\"read\": [\"in\"], \"write\": [\"out\"], \"connect\": [\"127.0.0.1:{port}\"], \"listen\": [\"127.0.0.1:{free}\"]}}}}], \"links\": [{{\"from\": \"src\", \"to\": \"a\"}}]}}"
+        "{{\"version\": 0, \"neurons\": [{{\"id\": \"src\", \"source\": true}}, {{\"id\": \"a\", \"run\": [\"python3\", \"in/reach.py\"], \"timeout\": 180000, \"may\": {{\"read\": [\"in\"], \"write\": [\"out\"], \"connect\": [\"127.0.0.1:{port}\"], \"listen\": [\"127.0.0.1:{free}\"]}}}}], \"links\": [{{\"from\": \"src\", \"to\": \"a\"}}]}}"
     );
     let mut args = vec![
         "run".to_string(),
