@@ -1,7 +1,7 @@
 # Decision record 0047: limits that hold (2026-12-30)
 
-**Status: proposed. Nothing is built.** Four questions for Kevin are at the end. The measurements are from a throwaway prototype, on the
-local branch `spike/0047-linux-confine`.
+**Status: decided (Kevin, 2026-12-30): every proposal, as the answers at the end say.** Nothing is built yet. The measurements are from a throwaway
+prototype, which is not in this repository.
 
 ## Where the question comes from
 
@@ -101,7 +101,9 @@ This makes the books right. **It does not stop a program from spending**: only t
 2. **Peers.** `peer --confine`, `may` on the wire, the refusals. SPEC 2.9 and P2P.md.
 3. **Spend.** Section 10, the schema, fixtures for each rule, and both ways to report. The Workshop then reports its agents' cost.
 
-## Questions for Kevin
+## The answers (Kevin, 2026-12-30)
+
+Yes to all four, as proposed.
 
 1. **Linux by Landlock and a supervisor, from kernel 6.12 on?** Proposed: yes. Or `bubblewrap`: a known tool, but one more thing to install, it needs
    namespaces, and it would still need the relay.
