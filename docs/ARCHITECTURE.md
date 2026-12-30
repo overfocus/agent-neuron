@@ -47,7 +47,8 @@ RUST ENGINE  rust-engine/src
   net.rs          parse/validate network + neuron files      check.rs  `check` command
   run.rs          `run` command glue, RunOpts, live stdin producer, live_input_of
   desk.rs         human page (HTTP), grants                  http.rs   http neurons
-  confine.rs + proxy.rs   sandbox-exec profile from `may`, loopback connect proxy (macOS only)
+  confine.rs + proxy.rs   sandbox-exec profile from `may` (macOS), loopback connect proxy
+  hold.rs         the same `may` on Linux: Landlock, and a supervisor for connections and chmod (kernel 6.12)
   mcp.rs          stdio JSON-RPC, six tools                  trace.rs  trace file + Stream
   runner.rs + fixture.rs  conformance runner (scripted host; leak check for forgetting)
   mounts.rs       run mounts (mcpfs) for --mount         result.rs `run --result`

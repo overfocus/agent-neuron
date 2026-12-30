@@ -6,17 +6,49 @@
 // the `may` does not name. A run the engine cannot hold to that is refused
 // before any process starts — it fails closed.
 //
-// The mechanism is macOS's `sandbox-exec` and nothing else yet. Its limits are
-// the ones the probes of 0018 found: files are held by path, and connections
-// by port on `*` or `localhost` only. So a `connect` to a named host goes
-// through the engine's own proxy (proxy.rs, S2b): the sandbox lets the program
-// reach that one loopback port, and the proxy lets it out only to what its
-// `may` lists.
+// Two mechanisms. On macOS it is `sandbox-exec`, whose limits are the ones the
+// probes of 0018 found: files are held by path, and connections by port on `*`
+// or `localhost` only. On Linux it is Landlock and a supervisor (hold.rs,
+// decision 0047). On both, a `connect` to a named host goes through the
+// engine's own proxy (proxy.rs, S2b): the program can reach that one loopback
+// port, and the proxy lets it out only to what its `may` lists.
 use crate::json::{self, Value};
 use crate::net::May;
 use std::path::{Path, PathBuf};
 
+#[cfg(not(target_os = "linux"))]
 const SANDBOX_EXEC: &str = "/usr/bin/sandbox-exec";
+
+/// What the host starts in a program's place: the command, and on Linux what
+/// is put on the process before the program begins.
+#[derive(Debug, Clone, Default)]
+pub struct Held {
+    pub cmd: Vec<String>,
+    #[cfg(target_os = "linux")]
+    hold: Option<std::sync::Arc<crate::hold::Hold>>,
+}
+
+impl Held {
+    /// A program that is held to nothing.
+    pub fn free(cmd: Vec<String>) -> Held {
+        Held {
+            cmd,
+            #[cfg(target_os = "linux")]
+            hold: None,
+        }
+    }
+
+    /// Put the hold on the process `c` will start. Its environment is set by
+    /// now, and its working directory.
+    pub fn on(&self, c: &mut std::process::Command) -> std::io::Result<()> {
+        #[cfg(target_os = "linux")]
+        if let Some(hold) = &self.hold {
+            return hold.on(c);
+        }
+        let _ = c;
+        Ok(())
+    }
+}
 
 /// The `--confine` file: what belongs to the machine, not to the house rules.
 /// `tools` are the trees this machine keeps its interpreters in; every
@@ -61,13 +93,18 @@ impl Confine {
 
     /// Can this engine confine a program on this machine at all?
     pub fn supported() -> Result<(), String> {
-        if !cfg!(target_os = "macos") {
-            return Err("this engine confines programs on macOS only (decision 0018)".into());
+        #[cfg(target_os = "linux")]
+        return crate::hold::supported();
+        #[cfg(not(target_os = "linux"))]
+        {
+            if !cfg!(target_os = "macos") {
+                return Err("this engine confines programs on macOS and Linux only (decisions 0018 and 0047)".into());
+            }
+            if !Path::new(SANDBOX_EXEC).is_file() {
+                return Err(format!("{} is missing: this machine has no sandbox the engine knows", SANDBOX_EXEC));
+            }
+            Ok(())
         }
-        if !Path::new(SANDBOX_EXEC).is_file() {
-            return Err(format!("{} is missing: this machine has no sandbox the engine knows", SANDBOX_EXEC));
-        }
-        Ok(())
     }
 
     /// The command that runs `cmd` confined to `may`, for the neuron `id`
@@ -77,10 +114,15 @@ impl Confine {
     /// A program that cannot be found is returned as it came: starting it
     /// fails exactly as it does unconfined (the `exit 127` of SPEC 6.1), and
     /// nothing runs.
-    pub fn wrap(&self, id: &str, cmd: &[String], cwd: &Path, may: Option<&May>) -> Result<Vec<String>, String> {
+    pub fn wrap(&self, id: &str, cmd: &[String], cwd: &Path, may: Option<&May>) -> Result<Held, String> {
         let Some(program) = cmd.first().and_then(|name| find(name, cwd)) else {
-            return Ok(cmd.to_vec());
+            return Ok(Held::free(cmd.to_vec()));
         };
+        self.held(id, cmd, program, cwd, may)
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    fn held(&self, id: &str, cmd: &[String], program: PathBuf, cwd: &Path, may: Option<&May>) -> Result<Held, String> {
         let (profile, proxy) = self.profile(id, cwd, may)?;
         let mut out = vec![SANDBOX_EXEC.to_string(), "-p".to_string(), profile];
         if let Some((port, credential)) = proxy {
@@ -89,21 +131,73 @@ impl Confine {
             // cases: tools differ). One that ignores them reaches no named
             // host at all. The host's spawn clears the environment, so they
             // are set by `env`, which then becomes the program.
-            let url = format!("http://neuron:{credential}@127.0.0.1:{port}");
             out.push("/usr/bin/env".to_string());
-            for name in ["HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"] {
-                out.push(format!("{}={}", name, url));
-            }
-            out.push("NODE_USE_ENV_PROXY=1".to_string());
+            out.extend(
+                proxy_env(port, &credential)
+                    .into_iter()
+                    .map(|(name, value)| format!("{name}={value}")),
+            );
         }
         out.push(program.to_string_lossy().to_string());
         out.extend(cmd.iter().skip(1).cloned());
-        Ok(out)
+        Ok(Held::free(out))
     }
 
-    /// The sandbox profile of one neuron: the baseline of 0018 point 4, then
+    /// The same on Linux: the program is started as it is, and held (hold.rs).
+    #[cfg(target_os = "linux")]
+    fn held(&self, id: &str, cmd: &[String], program: PathBuf, cwd: &Path, may: Option<&May>) -> Result<Held, String> {
+        let none = May::default();
+        let may = may.unwrap_or(&none);
+        // The kernel grants what is there, not a path that will be: a run whose
+        // `may` names nothing yet is refused, and not started with less.
+        let there = |what: &str, entries: &[String]| -> Result<Vec<PathBuf>, String> {
+            let one = |entry: &String| {
+                let path = real(cwd, entry);
+                match path.exists() {
+                    true => Ok(path),
+                    false => Err(format!(
+                        "'{id}' may {what} '{entry}', which does not exist: on Linux a confined run needs it to be there first (decision 0047)"
+                    )),
+                }
+            };
+            entries.iter().map(one).collect()
+        };
+        let mut hold = crate::hold::Hold {
+            program: real(cwd, &program.to_string_lossy()),
+            read: there("read", &may.read)?,
+            write: there("write", &may.write)?,
+            ..Default::default()
+        };
+        hold.read.extend(self.tools.iter().filter(|t| t.exists()).cloned());
+        for entry in &may.listen {
+            let (port, every) = listens(id, entry)?;
+            hold.listen.push((port, every));
+        }
+        let mut named: Vec<String> = Vec::new();
+        for entry in &may.connect {
+            match entry.rsplit_once(':') {
+                Some(("localhost" | "127.0.0.1", port)) => hold.connect.push(number(id, entry, port)?),
+                _ => named.push(entry.clone()),
+            }
+        }
+        // The proxy is started last, once nothing else can refuse the plant.
+        if !named.is_empty() {
+            let (port, credential) = crate::proxy::start(id, named)?;
+            hold.connect.push(port);
+            hold.env = proxy_env(port, &credential);
+        }
+        let mut cmd = cmd.to_vec();
+        cmd[0] = program.to_string_lossy().to_string();
+        Ok(Held {
+            cmd,
+            hold: Some(std::sync::Arc::new(hold)),
+        })
+    }
+
+    /// The macOS sandbox profile of one neuron: the baseline of 0018 point 4, then
     /// what its `may` names. With a named host in `connect`, the neuron's
     /// proxy is started and its port returned beside the profile.
+    #[cfg(not(target_os = "linux"))]
     fn profile(&self, id: &str, cwd: &Path, may: Option<&May>) -> Result<(String, Option<(u16, String)>), String> {
         // The baseline: the system's own base profile, the right to start
         // processes and to signal the ones it started (a program that cannot
@@ -146,17 +240,8 @@ impl Confine {
             }
         }
         for entry in &may.listen {
-            let (host, port) = entry.rsplit_once(':').unwrap_or((entry, ""));
-            let local = match host {
-                "localhost" | "127.0.0.1" => "localhost",
-                "0.0.0.0" => "*",
-                _ => {
-                    return Err(format!(
-                        "'{}' may listen '{}': a confined run holds a listener to localhost, 127.0.0.1 or 0.0.0.0 only (decision 0018)",
-                        id, entry
-                    ));
-                }
-            };
+            let (port, every) = listens(id, entry)?;
+            let local = if every { "*" } else { "localhost" };
             p.push_str(&format!(
                 "(allow network-bind (local tcp \"{l}:{port}\"))(allow network-inbound (local tcp \"{l}:{port}\"))",
                 l = local,
@@ -173,6 +258,37 @@ impl Confine {
         };
         Ok((p, proxy))
     }
+}
+
+/// The port of a `listen` entry, and whether it is on every address.
+fn listens(id: &str, entry: &str) -> Result<(u16, bool), String> {
+    let (host, port) = entry.rsplit_once(':').unwrap_or((entry, ""));
+    let every = match host {
+        "localhost" | "127.0.0.1" => false,
+        "0.0.0.0" => true,
+        _ => {
+            return Err(format!(
+                "'{}' may listen '{}': a confined run holds a listener to localhost, 127.0.0.1 or 0.0.0.0 only (decision 0018)",
+                id, entry
+            ));
+        }
+    };
+    Ok((number(id, entry, port)?, every))
+}
+
+fn number(id: &str, entry: &str, port: &str) -> Result<u16, String> {
+    port.parse().map_err(|_| format!("'{id}' may use '{entry}', which has no port"))
+}
+
+/// How a program is told where its proxy is.
+fn proxy_env(port: u16, credential: &str) -> Vec<(String, String)> {
+    let url = format!("http://neuron:{credential}@127.0.0.1:{port}");
+    let mut env: Vec<(String, String)> = ["HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"]
+        .iter()
+        .map(|name| (name.to_string(), url.clone()))
+        .collect();
+    env.push(("NODE_USE_ENV_PROXY".into(), "1".into()));
+    env
 }
 
 /// A path as the sandbox will see it: joined to `base` when relative, then
@@ -208,6 +324,7 @@ fn real(base: &Path, entry: &str) -> PathBuf {
 }
 
 /// A path as a profile string.
+#[cfg(not(target_os = "linux"))]
 fn quoted(path: &Path) -> String {
     let s = path.to_string_lossy().replace('\\', "\\\\").replace('"', "\\\"");
     format!("\"{}\"", s)

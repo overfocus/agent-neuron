@@ -169,14 +169,14 @@ of my own, written into a scratch directory outside the repository.
 ```sh
 cargo fmt --check                                   # max_width 140 (rustfmt.toml)
 cargo clippy --all-targets -- -D warnings           # zero
-cargo test                                          # all of them; tests/confine.rs runs on a Mac only
+cargo test                                          # all of them; tests/confine.rs needs a Mac, or Linux 6.12
 cargo run --manifest-path rust-engine/Cargo.toml -- conform spec/fixtures   # 506, 0, 0
 cargo run --manifest-path rust-engine/Cargo.toml -- conform spec/probes     # 10, 0, 0
 target/debug/neuron-engine run spec/examples/alerts.network.json --inputs spec/examples/alerts.inputs.jsonl --trace alert.json
 target/debug/neuron-engine run spec/examples/alerts-python-serve.network.json --inputs spec/examples/alerts.inputs.jsonl
 target/debug/neuron-engine run spec/examples/alerts-budget.network.json --inputs spec/examples/alerts.inputs.jsonl
 target/debug/neuron-engine check <file>
-target/debug/neuron-engine run <file> --inputs <jsonl> --confine <json>   # every program held to its neuron's `may` (decision 0018, macOS)
+target/debug/neuron-engine run <file> --inputs <jsonl> --confine <json>   # every program held to its neuron's `may` (decisions 0018 and 0047, macOS and Linux)
 neuron-engine desk --asks <folder> --as <person> --key <file>  # the approver's page (decision 0040)
 neuron-engine approval verify <ask> <answer> --grants <json>   # a signed answer, checked with no run (decision 0040, SPEC Appendix F)
 neuron-engine --version                             # `neuron-engine <version> <commit>`: the release and the commit it was built from
@@ -870,10 +870,10 @@ A `network` neuron states `"effect": true` exactly when its file has an effect n
 
 ## Confinement — `run --confine` (decision 0018, S2a and S2b)
 
-`run <file> --confine <confine.json>` starts every `run` and `serve` program of the tree under
-macOS's `sandbox-exec`, with a profile built from its neuron's `may` (SPEC 2.4). Without the flag
+`run <file> --confine <confine.json>` starts every `run` and `serve` program of the tree held to its
+neuron's `may` (SPEC 2.4): under macOS's `sandbox-exec`, with a profile built from it, and on Linux by the kernel (below). Without the flag
 nothing is confined and a run is what it was. `src/confine.rs` builds the profile and `src/proxy.rs`
-is the proxy: the engine swaps the command for the sandbox's at the plant, so the host, the process
+is the proxy: on macOS the engine swaps the command for the sandbox's at the plant, so the host, the process
 groups and the 6.1 failures are untouched.
 
 - **The confine file** is a side file, as `--grants` and `--peers` are: `{"version": 0, "tools":
@@ -897,10 +897,18 @@ groups and the 6.1 failures are untouched.
   before any upstream connection, and the authorization header is not forwarded. The program is
   given `HTTP_PROXY`, `HTTPS_PROXY` (both cases) and `NODE_USE_ENV_PROXY=1`; one that ignores them,
   or does not speak HTTP, reaches no named host.
-- **It fails closed.** A platform other than macOS, a `may` entry the sandbox cannot hold, or
+- **On Linux** (`src/hold.rs`, [decision 0047](../docs/decisions/0047-limits-that-hold.md)) no other program is needed, nor root. Landlock holds files and signals. A seccomp
+  filter refuses every socket that is not TCP, and stops the program at `connect`, `bind`, `listen`, `chmod` and the setting of file dates; a
+  thread of the engine judges its own copy of the call and makes it in the program's place. It is put on between fork and exec, so no process stays
+  around the program. It needs **kernel 6.12** (Landlock version 6); an older one, or a container whose kernel has it switched off, is refused.
+  Three things differ from macOS: a `read` or `write` entry must exist when the run starts, else the run is refused; the names in
+  the working directory are not shown; and a program can start only what it may read. `chown`, extended attributes, setuid bits set by `chmod`,
+  System V shared memory and `io_uring` are refused everywhere. Written for arm64 and x86-64.
+- **It fails closed.** A platform or kernel that cannot hold a program, a `may` entry the sandbox cannot hold, or
   `--peers` beside `--confine` refuses the run before any process starts.
 - A denied operation is the program's own failure (an `exit` error, say); nothing new is reported.
-- Covered by `tests/confine.rs` (24, macOS only): each member granting what it names and no more, a
+- Covered by `tests/confine.rs` (on both platforms; on Linux with `tests/progs/reach.py`, which tries 33 things a program must not
+  manage, first free and then held): each member granting what it names and no more, a
   neuron with no `may`, a child process, a `serve` neuron, the `tools`, a missing executable still
   `exit 127`, the refusals, and the proxy (a listed host both ways a program asks, an unlisted one,
   a program that ignores the proxy, another neuron's proxy without and with a direct loopback grant,

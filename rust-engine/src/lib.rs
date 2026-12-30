@@ -15,6 +15,8 @@ pub mod engine;
 pub mod fixture;
 pub mod format;
 pub mod gzip;
+#[cfg(target_os = "linux")]
+pub mod hold;
 pub mod host;
 pub mod http;
 pub mod journal;

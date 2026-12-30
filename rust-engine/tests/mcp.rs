@@ -1071,7 +1071,7 @@ fn make_fifo(path: &Path) {
 
 #[cfg(unix)]
 extern "C" {
-    fn mkfifo(path: *const i8, mode: u32) -> i32;
+    fn mkfifo(path: *const core::ffi::c_char, mode: u32) -> i32;
 }
 
 #[test]

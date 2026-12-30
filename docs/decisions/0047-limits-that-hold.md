@@ -1,7 +1,7 @@
 # Decision record 0047: limits that hold (2026-12-30)
 
-**Status: decided (Kevin, 2026-12-30): every proposal, as the answers at the end say.** Nothing is built yet. The measurements are from a throwaway
-prototype, which is not in this repository.
+**Status: decided (Kevin, 2026-12-30): every proposal, as the answers at the end say.** Step 1, Linux, is built (see the end); steps 2 and 3 are not begun.
+The measurements in part A are from a throwaway prototype, which is not in this repository.
 
 ## Where the question comes from
 
@@ -111,3 +111,19 @@ Yes to all four, as proposed.
 3. **Is a claim believed only where the file says `"claims": true`?** Proposed: yes. Or always, which needs no option, and lets any program shrink its cost.
 4. **Does spending over the reservation come out of the pool?** Proposed: yes. Or the commit stops at the reservation, as 10.4 says now, and the pool shows
    money that is not there.
+
+## Step 1 as built (2026-12-30)
+
+`rust-engine/src/hold.rs`. What the prototype did not have, and building it showed:
+
+- **No process stays around the program.** The hold is put on between fork and exec, and the supervisor is a thread of the engine. A wrapper
+  process would have kept the program's pipes open and shown the proxy's credential in the process list.
+- **A path that does not exist yet is refused.** Landlock grants a file or a folder that is there, not a name. 2.9 already says that a run is refused for an
+  entry the mechanism cannot enforce; it now says so for this case. On macOS nothing changes.
+- **A program can start only what it may read**: the system's programs, the `tools`, its `read` entries, and itself. macOS lets it start any.
+- **More to refuse:** a pair of datagram sockets (it can send to any Unix socket by name), another process's limits (one on its time
+  ends it), and the rights of root, which are dropped.
+- **A grant does not follow a link** that another program put where the granted folder was.
+
+Tried on Debian 13, kernel 6.12, arm64 and x86-64, both emulated, as an ordinary user, and on arm64 as root too. 33 things a held program must not manage are tried free and held.
+Thirteen engines with one guard taken out each were tried against the tests: twelve fail them, and the thirteenth, abstract Unix sockets, is guarded twice.

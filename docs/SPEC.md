@@ -596,7 +596,8 @@ program cannot report that it hangs.
 
 An engine MAY offer to **confine** a run: to start every `run` and `serve` program of the network
 tree so that it can touch what its neuron's `may` names (2.4), a fixed baseline, and nothing else.
-The reasons are in [decision 0018](decisions/0018-confining-a-program-to-its-may.md). An engine
+The reasons are in [decision 0018](decisions/0018-confining-a-program-to-its-may.md) and, for Linux,
+[decision 0047](decisions/0047-limits-that-hold.md). An engine
 that offers it MUST follow this section. How a run asks is the engine's business (the Rust
 engine's is `run --confine <file>`); a run that does not ask is not confined, and whether
 confinement should be the default is not decided in this version.
@@ -615,8 +616,9 @@ engine MUST NOT run part of a network confined and the rest not.
 - the trees the operator names as holding the machine's interpreters and tools. These are given to
   the engine outside the network file: they differ from one machine to the next;
 - the platform's TLS configuration and trust roots;
-- its working directory as a directory and no deeper: it can learn where it is and see the names
-  beside it, and cannot read one of them or look inside a directory below.
+- its working directory as a directory and no deeper: it can learn where it is, it MAY see the names
+  beside it (a mechanism that cannot show them without showing what is below does not), and it cannot
+  read one of them or look inside a directory below.
 
 A process a confined program starts is confined as it is. Nothing else is in the baseline: not
 the files of the working directory, not a temporary directory, not a home directory. A neuron with
@@ -625,7 +627,8 @@ no `may` has the baseline alone.
 **Paths.** A `read` or `write` entry is resolved against the neuron's working directory when
 relative. It grants the file it names, or, if it names a directory, the whole tree below it. It is
 resolved through symbolic links when the program starts; an entry whose last part does not exist
-yet is granted as written under its resolved parent, so a program may create the file it declares.
+yet is granted as written under its resolved parent, so a program may create the file it declares; an engine
+whose mechanism can grant only what is there refuses the run, as above.
 `write` does not include `read`: a neuron that does both declares both.
 
 **Connections.** A confined program can open a connection only to a `host:port` its `connect`
@@ -2073,10 +2076,11 @@ to the text, what it leaves out and what it chose where the text is silent. Its 
   (the worker's own: 4.5's refusal is of a composed file), and every reply of it deposits, `exit`'s too. The trace header's `carried` is written by real runs.
 - **A neuron named by its own file** (2.10): read when the network file is, in the loader, so the engine itself
   never sees the `neuron` kind, nor the entry's `args`: the command it is handed is already the longer one.
-- **`may`** (2.4): checked, the fold included. The engine confines (2.9) on macOS when a run asks
+- **`may`** (2.4): checked, the fold included. The engine confines (2.9) on macOS, and on Linux from kernel 6.12 on, when a run asks
   (`run --confine`, `rust-engine/README.md`): files by path, loopback ports directly, a named host through a
   proxy of its own, `localhost` and `127.0.0.1` taken as one, and a listen address other than those or
-  `0.0.0.0` refused; on any other platform it refuses a run that asks. A run that does not ask is not confined:
+  `0.0.0.0` refused. On Linux an entry that does not exist yet is refused, and the names in the working directory are not shown
+  ([decision 0047](decisions/0047-limits-that-hold.md)). On any other platform it refuses a run that asks. A run that does not ask is not confined:
   a program runs with the rights of whoever started it, whatever its `may` says.
 - **Budgets** (section 10): all of it.
 - **Peers** ([decision 0013](decisions/0013-p2p.md), `docs/P2P.md`): `run --peers <file>` places some of a

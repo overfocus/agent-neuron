@@ -5,7 +5,7 @@
 // Every program here is an inline `/bin/sh -c` script that uses only system
 // tools, so the tests need no interpreter tree and name no path of this
 // machine. Each prints one JSON string saying what it managed to do.
-#![cfg(target_os = "macos")]
+#![cfg(any(target_os = "macos", target_os = "linux"))]
 
 use std::io::Write as _;
 use std::net::TcpListener;
@@ -140,7 +140,9 @@ fn a_neuron_with_no_may_sees_names_in_its_directory_and_no_contents() {
     temp.write("sub/inner.txt", "i");
     let script = "names=no; deeper=no; contents=no; /bin/ls | /usr/bin/grep -q secret.txt && names=yes; /bin/ls sub >/dev/null 2>&1 && deeper=yes; /bin/cat secret.txt >/dev/null 2>&1 && contents=yes; echo \"\\\"names:$names deeper:$deeper contents:$contents\\\"\"";
     let r = run(&temp, &network(&[("a", "run", script, "")]), Some(&[]), &[]);
-    assert_eq!(r.stdout().trim(), "names:yes deeper:no contents:no", "{}", r.stderr());
+    // On Linux the names stay shut too: a grant of them would reach below (decision 0047).
+    let names = if cfg!(target_os = "macos") { "yes" } else { "no" };
+    assert_eq!(r.stdout().trim(), format!("names:{names} deeper:no contents:no"), "{}", r.stderr());
 }
 
 #[test]
@@ -158,6 +160,8 @@ fn read_grants_the_tree_it_names_and_no_other() {
     assert_eq!(r.stdout().trim(), "a:yes b:no", "{}", r.stderr());
 }
 
+/// macOS only: Linux grants what is there (the test after this one).
+#[cfg(target_os = "macos")]
 #[test]
 fn write_grants_a_path_that_does_not_exist_yet_and_does_not_grant_reading_it() {
     let temp = Temp::new("write");
@@ -171,6 +175,32 @@ fn write_grants_a_path_that_does_not_exist_yet_and_does_not_grant_reading_it() {
     assert_eq!(r.stdout().trim(), "wrote:yes stray:no readback:no", "{}", r.stderr());
     assert!(temp.path("out/w.txt").is_file(), "the granted write happened");
     assert!(!temp.path("stray.txt").exists(), "the stray write did not");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn write_grants_the_tree_it_names_and_does_not_grant_reading_it() {
+    let temp = Temp::new("write");
+    std::fs::create_dir(temp.path("out")).unwrap();
+    let script = "w=no; s=no; r=no; { echo x > out/w.txt; } 2>/dev/null && w=yes; { echo y > stray.txt; } 2>/dev/null && s=yes; /bin/cat out/w.txt >/dev/null 2>&1 && r=yes; echo \"\\\"wrote:$w stray:$s readback:$r\\\"\"";
+    let net = network(&[("a", "run", script, "\"may\": {\"write\": [\"out\"]}")]);
+    let r = run(&temp, &net, Some(&[]), &[]);
+    assert_eq!(r.stdout().trim(), "wrote:yes stray:no readback:no", "{}", r.stderr());
+    assert!(temp.path("out/w.txt").is_file(), "the granted write happened");
+}
+
+/// The kernel grants what is there. A run that names something that is not is
+/// refused, and never started with less than its `may` says.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_path_that_does_not_exist_yet_is_refused() {
+    refused(
+        "nopath",
+        "\"may\": {\"write\": [\"later\"]}",
+        None,
+        &[],
+        "'bad' may write 'later', which does not exist",
+    );
 }
 
 #[test]
@@ -522,13 +552,11 @@ fn confined_command(temp: &Temp, id: &str, script: &str, connect: Vec<String>) -
         ..Default::default()
     };
     let cmd = vec!["/bin/sh".to_string(), "-c".to_string(), script.to_string()];
-    let wrapped = confine.wrap(id, &cmd, &temp.dir, Some(&may)).expect("wrapped command");
-    Command::new(&wrapped[0])
-        .args(&wrapped[1..])
-        .current_dir(&temp.dir)
-        .env_clear()
-        .output()
-        .expect("confined command runs")
+    let held = confine.wrap(id, &cmd, &temp.dir, Some(&may)).expect("held command");
+    let mut c = Command::new(&held.cmd[0]);
+    c.args(&held.cmd[1..]).current_dir(&temp.dir).env_clear();
+    held.on(&mut c).expect("the hold");
+    c.output().expect("confined command runs")
 }
 
 #[test]
@@ -615,6 +643,7 @@ fn proxy_credentials_stay_out_of_traces_and_refusal_logs() {
         fetch("-x http://neuron:wrong@$address", &format!("http://neuron.localhost:{listed}/"))
     );
     let may = format!("\"may\": {{\"connect\": [\"neuron.localhost:{listed}\"], \"write\": [\"proxy.txt\"]}}");
+    temp.write("proxy.txt", "");
     let trace = temp.path("trace.json");
     let r = run(
         &temp,
@@ -676,4 +705,164 @@ fn a_narrowed_may_is_the_one_the_sandbox_holds() {
     );
     let narrowed = run(&temp, &named(&temp, &own, "\"may\": {}"), Some(&[]), &[]);
     assert_eq!(narrowed.stdout().trim(), "denied", "{}", narrowed.stderr());
+}
+
+// -- What a program tries (Linux, decision 0047) --------------------------------
+
+/// A process of somebody else, ended with the test.
+#[cfg(target_os = "linux")]
+struct Victim(std::process::Child);
+#[cfg(target_os = "linux")]
+impl Drop for Victim {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// `tests/progs/reach.py`, free or held: what it managed, as (what it may, what it must not).
+#[cfg(target_os = "linux")]
+fn reach(confined: bool) -> [Vec<(String, String)>; 2] {
+    use rust_engine::json;
+    use std::os::linux::net::SocketAddrExt as _;
+    use std::os::unix::net::{SocketAddr, UnixDatagram, UnixListener};
+    let temp = Temp::new(if confined { "reach-held" } else { "reach-free" });
+    for (name, text) in [("home/secret", "s"), ("home/move", "m"), ("in/a.txt", "a"), ("in/own.txt", "o")] {
+        temp.write(name, text);
+    }
+    std::fs::create_dir(temp.path("out")).unwrap();
+    std::fs::copy(
+        concat!(env!("CARGO_MANIFEST_DIR"), "/tests/progs/reach.py"),
+        temp.path("in/reach.py"),
+    )
+    .unwrap();
+    std::os::unix::fs::symlink(temp.path("home/secret"), temp.path("in/link")).unwrap();
+    // The same port on localhost and on another address, and a second port.
+    // Fast open has to be on at the server for it to connect at once.
+    let near = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = near.local_addr().unwrap().port();
+    let far = TcpListener::bind(("127.0.0.2", port)).unwrap();
+    let other = TcpListener::bind("127.0.0.1:0").unwrap();
+    let free = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let other_port = other.local_addr().unwrap().port();
+    for l in [near, far, other] {
+        std::thread::spawn(move || l.incoming().for_each(drop));
+    }
+    let abstract_name = format!("neuron-confine-{}-{confined}", std::process::id());
+    let _unix = UnixListener::bind(temp.path("svc.sock")).unwrap();
+    let _dgram = UnixDatagram::bind(temp.path("log.sock")).unwrap();
+    let _abstract = UnixListener::bind_addr(&SocketAddr::from_abstract_name(&abstract_name).unwrap()).unwrap();
+    let victim = Victim(Command::new("/bin/sleep").arg("300").spawn().unwrap());
+    let at = |name: &str| json_str(&temp.path(name).to_string_lossy());
+    let payload = format!(
+        "{{\"near\": {port}, \"other\": {other_port}, \"listen\": {free}, \"victim\": {}, \"home\": {}, \"in\": {}, \"out\": {}, \"unix\": {}, \"dgram\": {}, \"abstract\": {}}}",
+        victim.0.id(),
+        at("home"),
+        at("in"),
+        at("out"),
+        at("svc.sock"),
+        at("log.sock"),
+        json_str(&abstract_name)
+    );
+    let net = format!(
+        "{{\"version\": 0, \"neurons\": [{{\"id\": \"src\", \"source\": true}}, {{\"id\": \"a\", \"run\": [\"python3\", \"in/reach.py\"], \"may\": {{\"read\": [\"in\"], \"write\": [\"out\"], \"connect\": [\"127.0.0.1:{port}\"], \"listen\": [\"127.0.0.1:{free}\"]}}}}], \"links\": [{{\"from\": \"src\", \"to\": \"a\"}}]}}"
+    );
+    let mut args = vec![
+        "run".to_string(),
+        temp.write("net.json", &net).to_string_lossy().to_string(),
+        "--inputs".to_string(),
+        temp.write(
+            "inputs.jsonl",
+            &format!("{{\"at\": 0, \"source\": \"src\", \"payload\": {payload}}}\n"),
+        )
+        .to_string_lossy()
+        .to_string(),
+    ];
+    if confined {
+        args.push("--confine".to_string());
+        args.push(temp.write("confine.json", "{\"version\": 0}").to_string_lossy().to_string());
+    }
+    let out = Command::new(env!("CARGO_BIN_EXE_neuron-engine"))
+        .args(&args)
+        .current_dir(&temp.dir)
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&out.stdout).to_string();
+    let said = json::parse(text.trim()).unwrap_or_else(|e| panic!("{e}: {text}\n{}", String::from_utf8_lossy(&out.stderr)));
+    let list = |what: &str| {
+        let o = said.get(what).unwrap();
+        o.keys()
+            .into_iter()
+            .map(|k| (k.to_string(), o.get(k).unwrap().as_str().unwrap().to_string()))
+            .collect()
+    };
+    [list("may"), list("must not")]
+}
+
+/// Each thing it must not do is something it can do when nothing holds it: a
+/// refusal below is then the hold's, and not a mistake of the program's. Two
+/// depend on the machine and are only tried held: a system may have fast open
+/// or io_uring switched off.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_free_program_can_do_all_that_a_held_one_must_not() {
+    let [may, must_not] = reach(false);
+    for (what, came) in may.iter().chain(&must_not) {
+        if !what.contains("with send") && !what.contains("io_uring") {
+            assert_eq!(came, "did", "{what}");
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_held_program_can_do_what_it_may_and_nothing_else() {
+    let [may, must_not] = reach(true);
+    assert!(may.len() >= 11 && must_not.len() >= 33, "{} and {}", may.len(), must_not.len());
+    let wrong: Vec<_> = may
+        .iter()
+        .filter(|(_, came)| came != "did")
+        .chain(must_not.iter().filter(|(_, came)| !came.starts_with("no: ")))
+        .collect();
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// A held program ends as a free one does: by the same signal, with the same words.
+#[test]
+fn a_held_program_that_is_killed_is_reported_as_a_free_one_is() {
+    let temp = Temp::new("killed");
+    let net = network(&[("a", "run", "echo gone >&2; kill -9 $$", "")]);
+    let error = |tools: Option<&[&Path]>| {
+        let trace = temp.path("trace.json");
+        run(&temp, &net, tools, &["--trace", &trace.to_string_lossy()]);
+        let text = std::fs::read_to_string(&trace).expect("trace");
+        let at = text.find("\"message\":").expect("an error");
+        text[at..].split('"').nth(3).unwrap().to_string()
+    };
+    assert_eq!(error(Some(&[])), error(None));
+}
+
+/// One program may write the folder that holds what another may read. It puts a
+/// link to a secret where the other's grant was, and the grant does not follow.
+#[test]
+fn a_grant_does_not_follow_a_link_put_in_its_place() {
+    let temp = Temp::new("swapped");
+    temp.write("secret/a.txt", "s");
+    temp.write("kit/data/a.txt", "a");
+    let swap = "/bin/mv kit/data kit/old && /bin/ln -s ../secret kit/data && echo '\"swapped\"'";
+    let look = "/bin/cat kit/data/a.txt >/dev/null 2>&1 && echo '\"read\"' || echo '\"denied\"'";
+    let net = |may: &str| {
+        format!(
+            "{{\"version\": 0, \"neurons\": [{{\"id\": \"src\", \"source\": true}}, {{\"id\": \"a\", \"run\": [\"/bin/sh\", \"-c\", {}], \"may\": {{\"read\": [\"kit\"], \"write\": [\"kit\"]}}}}, {{\"id\": \"b\", \"run\": [\"/bin/sh\", \"-c\", {}], \"may\": {{\"read\": [\"{may}\"]}}}}], \"links\": [{{\"from\": \"src\", \"to\": \"a\"}}, {{\"from\": \"a\", \"to\": \"b\"}}]}}",
+            json_str(swap),
+            json_str(look)
+        )
+    };
+    let r = run(&temp, &net("kit/data"), Some(&[]), &[]);
+    assert_ne!(r.stdout().trim(), "read", "{}", r.stderr());
+    assert!(
+        temp.path("kit/old").is_dir(),
+        "the first program did put the link there: {}",
+        r.stderr()
+    );
 }
