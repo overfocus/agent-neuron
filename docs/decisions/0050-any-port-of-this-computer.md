@@ -1,6 +1,19 @@
 # Decision record 0050: any port of this computer (2026-12-31)
 
-**Status: decided (Kevin, 2026-12-31): every proposal, as the answers below say. Nothing is built.** Nothing here changes the SPEC, the schema or a fixture until its contract commit.
+**Status: decided (Kevin, 2026-12-31): every proposal, as the answers below say. Being built, and stopped at a finding** that the answers did not know of: see the next part. The SPEC is not changed yet.
+
+## Found while building: macOS does not hold a listener to this computer (2026-12-31)
+
+**`listen` on `localhost:P` does not do on macOS what SPEC 2.9 says, and never did.** `confine.rs` has had the rule since v0.12.0. In `sandbox-exec`, `localhost` in a rule for
+listening takes in every address of the machine. A held program with that grant opened a server on `0.0.0.0`, and on the network address itself, and was reached at the network address. Only
+a program that itself asks for `127.0.0.1` stays on it. The port is held; the address is not.
+
+- Tried from the same Mac, by its network address. **Not tried from a second machine**, but nothing seen here would stop one, except a firewall.
+- The rule was tried as `tcp`, `tcp4`, `ip` and `ip4`, and with a condition on who connects: that one closes the server to everybody. A rule cannot name `127.0.0.1` or `0.0.0.0`.
+- Linux does hold it: the supervisor sees the address.
+- An earlier version of this record said that macOS keeps out what does not come from this computer. That check was wrong: its server had stopped after the first connection.
+
+With `localhost:*` it matters more: any test that starts a server without an address, Node's default, is open to the network while it runs, as it is without the hold. **What to do is for Kevin.**
 
 ## Where the question comes from
 
@@ -60,8 +73,7 @@ grant of that one port allows the same today, but there the file names it. The t
 
 Not tried. From reading `hold.rs`: the supervisor sees each address, so both entries are a small change there, and two things differ from macOS.
 
-- **A server that names no address** listens on every address of the machine; Node does that by default. macOS lets it start and keeps out what does not come from this computer: tried from the same Mac by its network address, not yet
-  from a second machine. The Linux supervisor refuses it at the start, so the same test would pass on a Mac and fail on Linux.
+- **A server that names no address** listens on every address of the machine; Node does that by default. macOS lets it start, on every address (see above). The Linux supervisor refuses it at the start, so the same test would pass on a Mac and fail on Linux.
 - **"Only its own ports" could be done there**, because the supervisor could remember which ports the program opened. macOS has no such rule, so an entry that meant it would be refused on a Mac.
 
 ## Instead

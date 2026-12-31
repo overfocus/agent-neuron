@@ -242,7 +242,7 @@ impl Confine {
         if proxied && !named.is_empty() {
             let (port, credential, proxy) = crate::proxy::start(id, named)?;
             open = Some(std::sync::Arc::new(proxy));
-            hold.connect.push(port);
+            hold.connect.push(Some(port));
             hold.env = proxy_env(port, &credential);
         }
         let mut cmd = cmd.to_vec();
@@ -272,6 +272,9 @@ impl Confine {
         // The system's TLS configuration and trust roots: a client that
         // cannot read them does not start, and they are public.
         p.push_str("(allow file-read* (subpath \"/private/etc/ssl\"))");
+        // The names this machine gives itself: without them `localhost` is
+        // not found, whatever ports the program may use (decision 0050).
+        p.push_str("(allow file-read* (literal \"/private/etc/hosts\"))");
         for tool in &self.tools {
             p.push_str(&format!("(allow file-read* (subpath {}))", quoted(tool)));
         }
@@ -296,7 +299,7 @@ impl Confine {
         for entry in &may.connect {
             let (host, port) = entry.rsplit_once(':').unwrap_or((entry, ""));
             if matches!(host, "localhost" | "127.0.0.1") {
-                let port = number(id, entry, port)?;
+                let port = written(number(id, entry, port)?);
                 p.push_str(&format!("(allow network-outbound (remote tcp \"localhost:{}\"))", port));
             } else {
                 named.push(entry.clone());
@@ -304,7 +307,9 @@ impl Confine {
         }
         for entry in &may.listen {
             let (port, every) = listens(id, entry)?;
-            let local = if every { "*" } else { "localhost" };
+            // `localhost` lets a program open a listener on every address, and
+            // lets in only what comes from this machine.
+            let (local, port) = (if every { "*" } else { "localhost" }, written(port));
             p.push_str(&format!(
                 "(allow network-bind (local tcp \"{l}:{port}\"))(allow network-inbound (local tcp \"{l}:{port}\"))",
                 l = local,
@@ -327,8 +332,8 @@ impl Confine {
 #[cfg(not(target_os = "linux"))]
 type Profile = (String, Option<(u16, String, crate::proxy::Open)>);
 
-/// The port of a `listen` entry, and whether it is on every address.
-fn listens(id: &str, entry: &str) -> Result<(u16, bool), String> {
+/// The port of a `listen` entry (`None`: any), and whether it is on every address.
+fn listens(id: &str, entry: &str) -> Result<(Option<u16>, bool), String> {
     let (host, port) = entry.rsplit_once(':').unwrap_or((entry, ""));
     let every = match host {
         "localhost" | "127.0.0.1" => false,
@@ -343,8 +348,20 @@ fn listens(id: &str, entry: &str) -> Result<(u16, bool), String> {
     Ok((number(id, entry, port)?, every))
 }
 
-fn number(id: &str, entry: &str, port: &str) -> Result<u16, String> {
-    port.parse().map_err(|_| format!("'{id}' may use '{entry}', which has no port"))
+/// A port, or `None` for `*`: any port of this machine (decision 0050).
+fn number(id: &str, entry: &str, port: &str) -> Result<Option<u16>, String> {
+    if port == "*" && !entry.starts_with("0.0.0.0:") {
+        return Ok(None);
+    }
+    port.parse()
+        .map(Some)
+        .map_err(|_| format!("'{id}' may use '{entry}', which has no port"))
+}
+
+/// A port as a profile writes it.
+#[cfg(not(target_os = "linux"))]
+fn written(port: Option<u16>) -> String {
+    port.map_or("*".to_string(), |p| p.to_string())
 }
 
 /// How a program is told where its proxy is.

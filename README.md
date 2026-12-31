@@ -541,7 +541,7 @@ All of these are up for debate; experiments should inform them.
 
 ## Status
 
-The specification is version 1.0 ([decision 0048](docs/decisions/0048-version-1-0.md)), with 548 conformance fixtures, and one engine runs it: the Rust engine in
+The specification is version 1.0 ([decision 0048](docs/decisions/0048-version-1-0.md)), with 552 conformance fixtures, and one engine runs it: the Rust engine in
 `rust-engine/` ([decision 0023](docs/decisions/0023-one-engine.md)). Built: network files with a closed schema; neurons
 of every kind (`run`, `serve`, `http`, `human`, composed, and a neuron named by its own file); a `threshold` of distinct
 senders on one trace, with a running call cut when any input it acted on is replaced; stale-work dropping by `replaces`;

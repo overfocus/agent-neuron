@@ -1,0 +1,36 @@
+{
+  "version": 0,
+  "name": "refuses-any-port-over-an-inside-that-names-one",
+  "description": "A `may` covers its inside entry by entry, as written (2.4, decision 0050): `localhost:*` on the composed neuron does not cover `localhost:5432` inside, so check refuses and the engine refuses to start.",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "diag",
+      "network": "inner.network.json",
+      "may": {
+        "connect": [
+          "localhost:*"
+        ]
+      }
+    },
+    {
+      "id": "b",
+      "run": [
+        "neuron-b"
+      ]
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "diag"
+    },
+    {
+      "from": "diag",
+      "to": "b"
+    }
+  ]
+}
