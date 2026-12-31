@@ -892,7 +892,7 @@ groups and the 6.1 failures are untouched.
   held by port. Any other listen address is refused: the sandbox cannot tell one from another. The port may be `*` with `localhost` and
   `127.0.0.1`: any port of this computer ([decision 0050](../docs/decisions/0050-any-port-of-this-computer.md)). A test that starts a server on a free port and calls it needs it in
   both. **On macOS a `listen` on `localhost` holds the port and not the address**: a server that the program opens on every address, as many do when told none,
-  can be reached from other machines. The engine says so on stderr. On Linux the address is held too.
+  can be reached from other machines. The engine says so on stderr, once for each such neuron, and a peer on its own stderr. On Linux the address is held too.
 - **`connect` to a named host** goes through a proxy the engine runs, one loopback listener per
   neuron. The sandbox lets the neuron reach its own proxy and no other port; the proxy opens a way
   out only to a `host:port` the neuron's `may` lists (a `CONNECT` tunnel, so TLS passes through

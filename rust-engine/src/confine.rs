@@ -75,6 +75,9 @@ impl Held {
 pub struct Confine {
     tools: Vec<PathBuf>,
     seen: std::sync::Arc<std::sync::Mutex<Seen>>,
+    /// The neurons whose open listener was told of, shared by the copies too.
+    #[cfg(not(target_os = "linux"))]
+    told: std::sync::Arc<std::sync::Mutex<std::collections::HashSet<String>>>,
 }
 
 type Seen = std::collections::HashMap<(PathBuf, String), PathBuf>;
@@ -112,6 +115,8 @@ impl Confine {
         Ok(Confine {
             tools,
             seen: Default::default(),
+            #[cfg(not(target_os = "linux"))]
+            told: Default::default(),
         })
     }
 
@@ -310,8 +315,10 @@ impl Confine {
             // To this sandbox `localhost` is every address the machine has, so
             // the port is held and the address is not (decision 0050).
             if !every {
-                static SAID: std::sync::Once = std::sync::Once::new();
-                SAID.call_once(|| eprintln!("{}", open_to_others(id, entry)));
+                let mut told = self.told.lock().unwrap_or_else(|p| p.into_inner());
+                if told.insert(id.to_string()) {
+                    eprintln!("{}", open_to_others(id, entry));
+                }
             }
             let (local, port) = (if every { "*" } else { "localhost" }, written(port));
             p.push_str(&format!(
@@ -362,7 +369,7 @@ fn number(id: &str, entry: &str, port: &str) -> Result<Option<u16>, String> {
         .map_err(|_| format!("'{id}' may use '{entry}', which has no port"))
 }
 
-/// What a run on macOS is told, once, before the program starts (SPEC 2.9).
+/// What a run on macOS is told, once for each neuron, before its program starts (SPEC 2.9).
 #[cfg(not(target_os = "linux"))]
 fn open_to_others(id: &str, entry: &str) -> String {
     format!(

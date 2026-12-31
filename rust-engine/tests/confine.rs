@@ -349,7 +349,7 @@ fn any_port_of_this_machine_is_what_it_says_and_no_more() {
     assert_eq!(
         free,
         format!(
-            "own:yes no-address:yes no-address-6:yes unbound:yes another:yes name:yes udp:yes{}",
+            "own:yes no-address:yes no-address-6:yes unbound:yes another:yes name:yes udp:yes remote:tried{}",
             end("yes")
         )
     );
@@ -358,7 +358,7 @@ fn any_port_of_this_machine_is_what_it_says_and_no_more() {
         assert_eq!(
             both,
             format!(
-                "own:yes no-address:yes no-address-6:yes unbound:yes another:yes name:yes udp:no{}",
+                "own:yes no-address:yes no-address-6:yes unbound:yes another:yes name:yes udp:no remote:denied{}",
                 end("no")
             )
         );
@@ -367,7 +367,7 @@ fn any_port_of_this_machine_is_what_it_says_and_no_more() {
     assert_eq!(
         connect,
         format!(
-            "own:no no-address:no no-address-6:no unbound:no another:yes name:yes udp:no{}",
+            "own:no no-address:no no-address-6:no unbound:no another:yes name:yes udp:no remote:denied{}",
             end("no")
         )
     );
@@ -376,7 +376,7 @@ fn any_port_of_this_machine_is_what_it_says_and_no_more() {
         assert_eq!(
             none,
             format!(
-                "own:no no-address:no no-address-6:no unbound:no another:no name:yes udp:no{}",
+                "own:no no-address:no no-address-6:no unbound:no another:no name:yes udp:no remote:denied{}",
                 end("no")
             )
         );
@@ -399,7 +399,8 @@ fn a_run_says_when_the_address_of_a_listener_is_not_held() {
         let (a, b) = (one("a"), one("b"));
         let net = network(&[(a.0, a.1, a.2, &a.3), (b.0, b.1, b.2, &b.3)]);
         let r = run(&temp, &net, Some(&[]), &[]);
-        let want = usize::from(says && cfg!(target_os = "macos"));
+        // Once for each of the two neurons.
+        let want = if says && cfg!(target_os = "macos") { 2 } else { 0 };
         assert_eq!(r.stderr().matches(words).count(), want, "{may}: {}", r.stderr());
     }
 }

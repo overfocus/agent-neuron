@@ -1,6 +1,6 @@
 # What a program gets from `localhost:*` (SPEC 2.4, decision 0050): each line is tried
 # free and held. With a port as its argument it is a server on every address instead.
-use strict; use warnings; use Socket qw(:all);
+use strict; use warnings; use Socket qw(:all); use Errno;
 sub try_ { my ($name, $f) = @_; my $ok = eval { $f->() }; print "$name:", ($ok ? "yes" : "no"), " "; }
 sub on { my ($addr, $bind) = @_; my $six = $addr =~ /:/;
   socket(my $s, $six ? AF_INET6 : AF_INET, SOCK_STREAM, 0) or die;
@@ -25,5 +25,9 @@ try_("unbound", sub { to(port(on("0.0.0.0", 0)), "127.0.0.1") });
 try_("another", sub { to($other, "127.0.0.1") });
 try_("name", sub { my ($e, @a) = getaddrinfo("localhost", "80", { socktype => SOCK_STREAM }); !$e && @a });
 try_("udp", sub { socket(my $u, AF_INET, SOCK_DGRAM, 0) or die; bind($u, pack_sockaddr_in(0, inet_aton("127.0.0.1"))) });
+# An address of no machine (TEST-NET-1): held, the system says no at once; free, it is tried.
+{ socket(my $c, AF_INET, SOCK_STREAM, 0) or die; local $SIG{ALRM} = sub { }; alarm 1;
+  my $denied = !connect($c, pack_sockaddr_in(80, inet_aton("192.0.2.1"))) && ($!{EPERM} || $!{EACCES}); alarm 0;
+  print "remote:", ($denied ? "denied" : "tried"), " " }
 try_("far", sub { to($other, "127.0.0.2") }) if $^O eq 'linux';
 print "\"\n";

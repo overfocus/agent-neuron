@@ -16,7 +16,7 @@ a program that itself asks for `127.0.0.1` stays on it. The port is held; the ad
 With `localhost:*` it matters more: any test that starts a server without an address, Node's default, is open to the network while it runs, as it is without the hold. 
 
 **The answer (Kevin, 2026-12-31): allow it on macOS, and say so plainly.** Or the entry is refused there, as 2.9 asked for one that cannot be held, and then no held program on a Mac could be a server. SPEC 2.9
-now lets an engine that cannot tell the addresses apart hold the port alone, and it must say so before it starts such a program. The Rust engine writes one line on stderr.
+now lets an engine that cannot tell the addresses apart hold the port alone, and it must say so before it starts such a program. The Rust engine writes one line on stderr for each such neuron.
 
 ## Where the question comes from
 
@@ -121,5 +121,7 @@ Yes to all four, as proposed.
   `127.0.0.1` in its IPv6 form, and one that takes IPv6 only gets `::1`.
 - **A peer from before this refuses the run** before anything starts: tried with v0.24.0 ("'s' may use 'localhost:*', which has no port"). An older engine refuses the file.
 - **For a placed program the line about macOS is on the peer's stderr**, not on that of the run.
+- **A review before the pull request** found no way for a held program to get more than its `may`; it attacked the macOS side and read the Linux one. It did find that the line about macOS came once for each process, so that a worker
+  that runs for weeks would say it once, and that no test tried an address outside this computer. Both are mended.
 
 Tried on macOS 26.3, arm64, and on Debian 13, kernel 6.12, arm64, emulated, as an ordinary user. Not tried: x86-64, and a second machine reaching a Mac.
