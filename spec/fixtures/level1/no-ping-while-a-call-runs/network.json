@@ -1,0 +1,34 @@
+{
+  "version": 0,
+  "name": "no-ping-while-a-call-runs",
+  "description": "A ping is sent only when nothing is running: a's ticks at 100 to 400 fall while its call runs and are skipped, so its first ping is at 500 and the run ends before that ping could hang.",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "a",
+      "serve": [
+        "neuron-a"
+      ],
+      "timeout": 500
+    },
+    {
+      "id": "b",
+      "run": [
+        "neuron-b"
+      ]
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "a"
+    },
+    {
+      "from": "s",
+      "to": "b"
+    }
+  ]
+}

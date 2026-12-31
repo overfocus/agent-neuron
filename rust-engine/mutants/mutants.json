@@ -472,6 +472,16 @@
     ]
   },
   {
+    "name": "a busy neuron without a silence pinged (SPEC 3.2)",
+    "file": "src/engine.rs",
+    "edits": [
+      [
+        "s.cur.as_ref().map(|p| !p.slots.is_empty()).unwrap_or(true)",
+        "s.cur.as_ref().map(|_p| false).unwrap_or(true)"
+      ]
+    ]
+  },
+  {
     "name": "a message that does not put a hang off (SPEC 3.2, decision 0042)",
     "file": "src/engine.rs",
     "edits": [
