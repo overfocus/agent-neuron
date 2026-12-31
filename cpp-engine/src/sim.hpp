@@ -28,10 +28,21 @@ struct ScriptCall {
     Json reply;
     bool ignore_term = false;
     bool leaves = false;
+    std::optional<Json> on_cancel;  // level 1: {"after", "reply"}
     bool used = false;
 };
 
-using Script = std::map<std::string, std::vector<ScriptCall>>;
+// A scripted program (CONFORMANCE 5): its calls, and for a `serve` neuron its starts (5.3).
+struct Program {
+    std::vector<ScriptCall> calls;
+    std::vector<Json> starts;
+};
+
+using Script = std::map<std::string, Program>;
+
+struct RunOptions {
+    int64_t ping_every = 10000;  // CONFORMANCE 4.4: the engine's idle ping interval
+};
 
 // The fixture, not the engine, is at fault (CONFORMANCE 5.1: a call no entry matches).
 struct HarnessFailure : std::runtime_error {
@@ -48,6 +59,7 @@ using Sink = std::function<void(Json&)>;
 
 // Runs the network on the virtual clock and returns its events (SPEC 7.2), notes and
 // finished events included. Throws Refused, HarnessFailure or Unsupported.
-std::vector<Json> run_virtual(const Network& net, const std::vector<Injection>& inputs, Script script, const Sink& sink);
+std::vector<Json> run_virtual(const Network& net, const std::vector<Injection>& inputs, Script script, const Sink& sink,
+                              RunOptions options = {});
 
 }  // namespace neuron

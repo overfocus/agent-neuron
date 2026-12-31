@@ -61,8 +61,15 @@ Script read_script(const Json* s) {
     if (!s->is_object()) throw HarnessFailure("script must be an object");
     for (const auto& [path, prog] : s->members()) {
         if (path.find('/') != std::string::npos) throw Unsupported("a script inside a composed neuron");
-        if (prog.has("starts")) throw Unsupported("level 1 starts");
-        auto& calls = out[path];
+        auto& program = out[path];
+        auto& calls = program.calls;
+        if (const Json* st = prog.find("starts")) {
+            if (!st->is_array()) throw HarnessFailure("starts must be an array");
+            for (const auto& one : st->items()) {
+                if (!one.is_object()) throw HarnessFailure("a start must be an object");
+                program.starts.push_back(one);
+            }
+        }
         if (const Json* cs = prog.find("calls")) {
             for (const auto& c : cs->items()) {
                 ScriptCall sc;
@@ -73,6 +80,7 @@ Script read_script(const Json* s) {
                 if (!sc.reply.is_object()) throw HarnessFailure("a call entry needs a reply object");
                 sc.ignore_term = flag(c, "ignoreTerm");
                 sc.leaves = flag(c, "leaves");
+                if (const Json* oc = c.find("onCancel")) sc.on_cancel = *oc;
                 calls.push_back(std::move(sc));
             }
         }
@@ -173,7 +181,9 @@ Outcome run_fixture(const fs::path& dir) {
                 if (e.is_object()) e.set("type", "altered by the stream");
                 if (stream_fails) throw std::runtime_error("the stream fails");
             };
-            events = run_virtual(net, inputs, std::move(script), sink);
+            RunOptions options;
+            if (const Json* pe = fx.find("pingEvery")) options.ping_every = pe->as_int();
+            events = run_virtual(net, inputs, std::move(script), sink, options);
             if (copies.size() != events.size()) return fail("the live stream had " + std::to_string(copies.size()) + " events, the run " + std::to_string(events.size()));
             for (size_t i = 0; i < events.size(); i++)
                 if (!(copies[i] == events[i])) return fail("live stream event " + std::to_string(i + 1) + " differs: " + copies[i].dump());

@@ -32,14 +32,22 @@ neuron-engine-cpp --version
 
 ## What it runs so far
 
-Flat networks of `source` and `run` neurons on the virtual clock of CONFORMANCE 4: routing (4),
-the hops check, `threshold` and `within` (5.2, 5.3), staleness with the cut (5.4), every level 0
-failure of 6.1 and the timeout, the event order of 6.2, the process notes of 6.3 with the kill
-grace, `finished` events (7.2) and the live-stream check (CONFORMANCE 3.6). `check` reads the
-JSON strictly (SPEC 2: no repeated name, no `01`, UTF-8) and applies the schema's rules and those
-of 2.7 that these kinds need, the format's minor (2.1.1) included.
+Flat networks of `source`, `run` and `serve` neurons on the virtual clock of CONFORMANCE 4:
 
-**95 of the 548 fixtures pass, and none of those it runs fails.** The other 453 use something it
+- **Routing and holds:** routing (4), the hops check, `threshold` and `within` (5.2, 5.3), and
+  staleness with the cut (5.4).
+- **Level 0** (3.1): every failure of 6.1, the timeout, and the kill grace.
+- **Level 1** (3.2): the start-up and time zero (CONFORMANCE 4.2), the refusals of a bad first
+  start, `re` and the slots of `maxInflight`, the queue, `cancel` and the slot a cancelled call
+  keeps, pings and pongs, hangs, crashes, restarts with their backoff and the failed neuron, junk
+  lines, lines over 1 MiB, protocol errors, and a reply's `to` and `replaces`.
+- **Events:** the event order of 6.2, the process notes of 6.3, `finished` events (7.2) and the
+  live-stream check (CONFORMANCE 3.6).
+
+`check` reads the JSON strictly (SPEC 2: no repeated name, no `01`, UTF-8) and applies the schema's
+rules and those of 2.7 that these kinds need, the format's minor (2.1.1) included.
+
+**168 of the 548 fixtures pass, and none of those it runs fails.** The other 380 use something it
 does not run yet. The engine says so, `unsupported: <feature>`, and never passes such a fixture,
 not even one that expects a refusal: a refusal must be for the fixture's reason. It looks for
 unsupported features in the whole file before it checks a rule, so a refusal can't pass for a
@@ -48,16 +56,15 @@ it the to-do list:
 
 | Feature | Fixtures |
 |---|---|
+| the smaller options (`each`, `count`, `gather`, `maxInflight`, `effect`, `silence`, `retry`, ...) | 110 |
 | composed neurons (`network`, a script under `outer/inner`) | 76 |
 | budgets (`budget`, `cost`, an injection's budget) | 69 |
-| level 1 (`serve`, `starts`) | 112 |
-| a neuron's own file (`neuron`) | 52 |
+| a neuron's own file (`neuron`) | 62 |
 | the ground and its journal | 41 |
-| `each`, `count`, `gather`, `maxInflight`, `retry`, `effect` and the smaller options | 81 |
 | `human` neurons | 15 |
 | observers | 7 |
 
-These figures are from the first build and move as features land.
+These figures move as features land.
 
 ## Layout
 
@@ -65,7 +72,7 @@ These figures are from the first build and move as features land.
 |---|---|
 | `src/json.cpp` | RFC 8259, strictly, as SPEC 2 reads it; objects keep the order they were written in |
 | `src/network.cpp` | loading and checking a network file |
-| `src/sim.cpp` | the virtual run: wake-ups, routing, holds, calls, staleness, notes |
+| `src/sim.cpp` | the virtual run: wake-ups, routing, holds, level 0 calls, level 1 processes, staleness, notes |
 | `src/conform.cpp` | the fixture runner: discovery, normalisation, comparison, the report |
 | `probe/probe.cpp` | what FTLC gives a Linux engine: headers, processes, raw kernel calls (Landlock, seccomp), sockets, threads, the C++ library |
 | `build.sh` | the build: FTLC on `PATH` or in `~/.ftlc/bin`, or `CXX` |

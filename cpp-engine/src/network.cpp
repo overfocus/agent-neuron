@@ -79,7 +79,7 @@ void check_at(const Json& at, const std::string& where) {
 }
 
 // Fields the schema knows that this engine does not run yet.
-const std::set<std::string> kLaterKinds = {"serve", "http", "human", "network", "neuron"};
+const std::set<std::string> kLaterKinds = {"http", "human", "network", "neuron"};
 const std::set<std::string> kLaterOptions = {"maxInflight", "cost", "claims", "effect", "each", "gather", "count", "may", "retry", "silence", "args"};
 
 Neuron read_neuron(const Json& n, const Version& version, size_t at) {
@@ -94,7 +94,7 @@ Neuron read_neuron(const Json& n, const Version& version, size_t at) {
     int kinds = 0;
     for (const auto& [k, v] : n.members()) {
         (void)v;
-        if (k == "source" || k == "run" || kLaterKinds.count(k)) kinds++;
+        if (k == "source" || k == "run" || k == "serve" || kLaterKinds.count(k)) kinds++;
     }
     if (kinds != 1) throw Invalid(where + " must have exactly one kind field");
     for (const auto& k : kLaterKinds)
@@ -118,7 +118,8 @@ Neuron read_neuron(const Json& n, const Version& version, size_t at) {
         return out;
     }
 
-    out.kind = Kind::Run;
+    out.kind = n.has("serve") ? Kind::Serve : Kind::Run;
+    const std::string kind = out.kind == Kind::Serve ? "serve" : "run";
     for (const auto& [k, v] : n.members()) {
         if (k == "id") continue;
         if (kLaterOptions.count(k)) throw Unsupported("the option " + k);
@@ -127,10 +128,10 @@ Neuron read_neuron(const Json& n, const Version& version, size_t at) {
         } else if (k == "at") {
             need_minor(version, 0, 3, "at");
             check_at(v, where);
-        } else if (k == "run") {
-            if (!v.is_array() || v.items().empty()) throw Invalid(where + ": run must be a non-empty array of strings");
+        } else if (k == kind) {
+            if (!v.is_array() || v.items().empty()) throw Invalid(where + ": " + kind + " must be a non-empty array of strings");
             for (const auto& a : v.items()) {
-                if (!is_literal(a)) throw Invalid(where + ": run must hold literal strings");
+                if (!is_literal(a)) throw Invalid(where + ": " + kind + " must hold literal strings");
                 out.command.push_back(a.as_string());
             }
         } else if (k == "threshold") {
@@ -140,7 +141,8 @@ Neuron read_neuron(const Json& n, const Version& version, size_t at) {
         } else if (k == "maxHops") {
             out.max_hops = int_in(v, where + ": maxHops", 0, INT64_MAX >> 11);
         } else if (k == "timeout") {
-            out.timeout = int_in(v, where + ": timeout", 1, 86400000);
+            // SPEC 2.4: a day on run; an hour on serve without silence.
+            out.timeout = int_in(v, where + ": timeout", 1, out.kind == Kind::Serve ? 3600000 : 86400000);
         } else if (k == "env") {
             static const std::regex name(R"(^[A-Za-z_][A-Za-z0-9_]*$)");
             if (!v.is_array()) throw Invalid(where + ": env must be an array of names");
@@ -153,7 +155,7 @@ Neuron read_neuron(const Json& n, const Version& version, size_t at) {
         } else if (k == "cwd") {
             if (!is_literal(v)) throw Invalid(where + ": cwd must be a literal string");
         } else {
-            throw Invalid(where + ": a run neuron has no " + k);
+            throw Invalid(where + ": a " + kind + " neuron has no " + k);
         }
     }
     if (n.has("within") && !n.has("threshold")) throw Invalid(where + ": within needs threshold");

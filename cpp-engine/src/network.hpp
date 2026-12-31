@@ -21,7 +21,7 @@ struct Unsupported : std::runtime_error {
     explicit Unsupported(const std::string& what) : std::runtime_error("unsupported: " + what) {}
 };
 
-enum class Kind { Source, Run };
+enum class Kind { Source, Run, Serve };
 
 struct Neuron {
     std::string id;
