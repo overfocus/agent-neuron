@@ -1583,6 +1583,13 @@ const PAGE: &str = r#"<!doctype html>
   .card.compact .done, .card.compact .waits { margin-top: 2px; }
   .card.theirs h2, .card.answered h2, .card.withdrawn h2, .card.timed-out h2 { color: #9ca3af; }
   .waits { color: #9ca3af; font-size: 13px; margin-top: 8px; }
+  .plan b { color: #9ca3af; display: block; font-size: 13px; font-weight: normal; margin: 10px 0 4px; }
+  .plan ol { margin: 0; padding-left: 26px; }
+  .plan li { margin: 0 0 6px; overflow-wrap: anywhere; }
+  .plan .helper { color: #39ff00; }
+  .plan .rest { color: #9ca3af; font-size: 13px; }
+  .plan details { margin-top: 10px; }
+  .plan summary { color: #9ca3af; cursor: pointer; font-size: 13px; }
   .options { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
   .news { color: #fbbf24; margin-top: 8px; }
   .signs { font-size: 12px; max-height: 280px; overflow: auto; }
@@ -1699,6 +1706,72 @@ function showPair(card, item) {
   card.appendChild(pair);
 }
 
+// The plan of a team (SPEC 2.12), drawn as steps. Only a plan whose every
+// member is known here is drawn: one that says anything else is shown as JSON,
+// so nothing a person says yes to is left out of what they see.
+const PLAN = { version: "string", name: "string", description: "string", $schema: "string", entry: "string", exit: "string" };
+const STEP = { id: "string", helper: "string", description: "string", at: "object", threshold: "number", within: "number", gather: "boolean", maxHops: "number" };
+function saysOnly(o, known, more) {
+  return o !== null && typeof o === "object" && !Array.isArray(o) &&
+    Object.keys(o).every((k) => (Object.hasOwn(known, k) && typeof o[k] === known[k]) || more.includes(k));
+}
+function planOf(payload) {
+  if (!saysOnly(payload, {}, ["network", "input"]) || !Object.hasOwn(payload, "input")) { return null; }
+  const net = payload.network;
+  if (!saysOnly(net, PLAN, ["neurons", "links", "version"]) || !Array.isArray(net.neurons) || !net.neurons.length) { return null; }
+  const links = net.links === undefined ? [] : net.links;
+  if (!Array.isArray(links)) { return null; }
+  const ids = new Set(net.neurons.map((n) => n && n.id));
+  const steps = net.neurons.every((n) => saysOnly(n, STEP, []) && n.id && n.helper);
+  const joined = links.every((l) => saysOnly(l, { from: "string", to: "string", label: "string" }, []) && ids.has(l.from) && ids.has(l.to));
+  if (!steps || !joined || ids.size !== net.neurons.length || !ids.has(net.entry) || !ids.has(net.exit)) { return null; }
+  // Each step after those it waits for; what is left is on a loop, and keeps
+  // the order the plan has.
+  const order = [], placed = new Set();
+  let left = net.neurons;
+  while (left.length) {
+    const ready = left.filter((n) => links.every((l) => l.to !== n.id || placed.has(l.from)));
+    const next = ready.length ? ready : left.slice(0, 1);
+    for (const n of next) { order.push(n); placed.add(n.id); }
+    left = left.filter((n) => !placed.has(n.id));
+  }
+  return { net: net, links: links, order: order };
+}
+function showPlan(card, item, plan) {
+  const box = el("div", "plan");
+  const line = (cls, text) => box.appendChild(el("div", cls, text));
+  if (plan.net.name) { line(null, plan.net.name); }
+  if (plan.net.description) { line("rest", plan.net.description); }
+  const count = plan.order.length;
+  box.appendChild(el("b", null, "The plan: " + count + (count === 1 ? " step" : " steps")));
+  const list = el("ol");
+  for (const n of plan.order) {
+    const li = el("li", null, n.id + ": ");
+    li.appendChild(el("span", "helper", n.helper));
+    const says = [];
+    if (n.id === plan.net.entry) { says.push("gets the input"); }
+    const from = plan.links.filter((l) => l.to === n.id).map((l) => l.from + (l.label ? " (" + l.label + ")" : ""));
+    if (from.length) { says.push("after " + from.join(", ")); }
+    if (n.threshold !== undefined) { says.push("once " + n.threshold + " of them have answered"); }
+    if (n.within !== undefined) { says.push("within " + n.within + " ms"); }
+    if (n.gather !== undefined) { says.push("gather: " + n.gather); }
+    if (n.maxHops !== undefined) { says.push("at most " + n.maxHops + " hops"); }
+    if (n.id === plan.net.exit) { says.push("gives the answer"); }
+    if (says.length) { li.appendChild(el("div", "rest", says.join("; "))); }
+    if (n.description) { li.appendChild(el("div", "rest", "\u201c" + n.description + "\u201d")); }
+    list.appendChild(li);
+  }
+  box.appendChild(list);
+  box.appendChild(el("b", null, "What it works on"));
+  const input = item.payload.input;
+  box.appendChild(el("div", "single", typeof input === "string" ? input : JSON.stringify(input, null, 2)));
+  const whole = el("details");
+  whole.appendChild(el("summary", null, "The whole plan, as JSON"));
+  whole.appendChild(el("div", "single", JSON.stringify(item.payload, null, 2)));
+  box.appendChild(whole);
+  card.appendChild(box);
+}
+
 let PEOPLE = {};
 let ITEMS = {};
 function optionLabel(r) {
@@ -1776,7 +1849,7 @@ function buttonsFor(card, item) {
   nah.addEventListener("click", () => answer(item, "no"));
   const ta = el("textarea");
   ta.disabled = !ok;
-  ta.placeholder = "or your own text, and send it";
+  ta.placeholder = planOf(item.payload) ? "or the whole plan with your changes, as JSON" : "or your own text, and send it";
   ta.addEventListener("keydown", (ev) => {
     if (ev.key === "Enter" && (ev.metaKey || ev.ctrlKey)) { answer(item, "edit", ta.value); }
   });
@@ -1825,7 +1898,7 @@ function renderTable(state) {
   }
 }
 
-const UNSENT = [["textarea", "value"], [".whyline", "value"], [".err", "textContent"]];
+const UNSENT = [["textarea", "value"], [".whyline", "value"], [".err", "textContent"], [".plan details", "open"]];
 function render(state) {
   renderTable(state);
   say(state.over ? "The run is over." : "");
@@ -1876,6 +1949,8 @@ function render(state) {
       // the body is for whoever answers it, while it waits
     } else if (item.draft !== undefined && item.proposal !== undefined) {
       showPair(card, item);
+    } else if (planOf(item.payload)) {
+      showPlan(card, item, planOf(item.payload));
     } else if (item.text !== undefined && !hasOptions) {
       card.appendChild(el("div", "single", item.text));
     }

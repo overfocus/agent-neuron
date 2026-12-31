@@ -1,0 +1,32 @@
+{
+  "version": "1.1",
+  "name": "a-persons-yes-to-a-plan-is-a-plan",
+  "description": "Text that holds the JSON of a team's input is that input, so a person can stand right before the team; other text is refused (2.12, 3.4).",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "boss",
+      "human": true
+    },
+    {
+      "id": "team",
+      "network": {
+        "helpers": "helpers.json",
+        "most": 3
+      }
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "boss"
+    },
+    {
+      "from": "boss",
+      "to": "team"
+    }
+  ]
+}
