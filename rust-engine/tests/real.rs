@@ -1669,7 +1669,7 @@ fn make_fifo(path: &Path) {
 }
 
 extern "C" {
-    fn mkfifo(path: *const i8, mode: u32) -> i32;
+    fn mkfifo(path: *const core::ffi::c_char, mode: u32) -> i32;
 }
 
 // -- `each` (SPEC 2.4, 4.4, decision 0022) -----------------------------------

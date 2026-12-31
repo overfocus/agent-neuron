@@ -17,6 +17,7 @@
 // `write` (extern "C", POSIX): each child goes in its own process group at
 // spawn (`process_group(0)`, stable on darwin and linux), and a group is
 // signalled with `kill(-pgid, sig)`.
+use crate::confine::Held;
 use crate::json;
 use std::collections::HashMap;
 use std::io::{Read, Write};
@@ -642,7 +643,8 @@ fn resolve_on_extra_path(name: &str) -> Option<PathBuf> {
 /// the program's working directory), a minimal environment (`PATH` and only
 /// the neuron's named variables, a name the engine lacks stays unset), the
 /// working directory, and its own process group (SPEC 2.3, 2.4, 3.1).
-fn spawn(cmd: &[String], cwd: Option<&Path>, env_names: &[String], settings: &[(String, String)]) -> std::io::Result<std::process::Child> {
+fn spawn(held: &Held, cwd: Option<&Path>, env_names: &[String], settings: &[(String, String)]) -> std::io::Result<std::process::Child> {
+    let cmd = &held.cmd;
     let Some(name) = cmd.first() else {
         return Err(std::io::Error::other("an empty command"));
     };
@@ -694,6 +696,8 @@ fn spawn(cmd: &[String], cwd: Option<&Path>, env_names: &[String], settings: &[(
     c.stdin(std::process::Stdio::piped());
     c.stdout(std::process::Stdio::piped());
     c.stderr(std::process::Stdio::piped());
+    // Last: what holds the program (decision 0047) is put on what is above.
+    held.on(&mut c)?;
     spawn_group(&mut c)
 }
 
@@ -1180,7 +1184,7 @@ impl Host {
     pub fn l0_begin(
         &mut self,
         l0: usize,
-        cmd: &[String],
+        cmd: &Held,
         cwd: Option<&Path>,
         env_names: &[String],
         settings: &[(String, String)],
@@ -1310,7 +1314,7 @@ impl Host {
         node: usize,
         gen: usize,
         hello: &str,
-        cmd: &[String],
+        cmd: &Held,
         cwd: Option<&Path>,
         env_names: &[String],
         settings: &[(String, String)],
@@ -1696,8 +1700,8 @@ mod probe {
     fn a_program_that_ended_is_off_the_list() {
         let cmd: Vec<String> = ["/bin/sh", "-c", "exit 0"].map(String::from).to_vec();
         let mut h = Host::new();
-        let l0 = h.l0_begin(0, &cmd, None, &[], &[], b"1").expect("it starts");
-        let l1 = h.l1_begin(0, 1, "{}", &cmd, None, &[], &[]).expect("it starts");
+        let l0 = h.l0_begin(0, &Held::free(cmd.clone()), None, &[], &[], b"1").expect("it starts");
+        let l1 = h.l1_begin(0, 1, "{}", &Held::free(cmd.clone()), None, &[], &[]).expect("it starts");
         for gid in [l0, l1] {
             let off = (0..300).any(|_| {
                 sleep_ms(10);
@@ -1728,7 +1732,9 @@ mod probe {
             } else {
                 None
             };
-            let gid = h.l0_begin(0, &cmd, cwd.as_deref(), &[], &[], input).expect("the call starts");
+            let gid = h
+                .l0_begin(0, &Held::free(cmd.clone()), cwd.as_deref(), &[], &[], input)
+                .expect("the call starts");
             let _ = gid;
             let Some(m) = h.pump(Some(clock_ms() + 5000)) else {
                 panic!("{}: no outcome in 5 s", what);
@@ -1758,7 +1764,8 @@ mod probe {
     fn a_late_reader_still_takes_the_answer() {
         let cmd: Vec<String> = ["/bin/sh", "-c", "echo '{\"n\": 1}'"].map(String::from).to_vec();
         let mut h = Host::new();
-        h.l0_begin(LATE_READER, &cmd, None, &[], &[], b"1").expect("it starts");
+        h.l0_begin(LATE_READER, &Held::free(cmd.clone()), None, &[], &[], b"1")
+            .expect("it starts");
         let m = h.pump(Some(clock_ms() + 5000)).expect("an outcome");
         match m.ev {
             Ev::L0Done { out: L0Out::Answer(_), .. } => {}
@@ -1775,7 +1782,7 @@ mod probe {
             .to_vec();
         let mut h = Host::new();
         let began = clock_ms();
-        h.l0_begin(0, &cmd, None, &[], &[], b"1").expect("it starts");
+        h.l0_begin(0, &Held::free(cmd.clone()), None, &[], &[], b"1").expect("it starts");
         let m = h.pump(Some(clock_ms() + 5000)).expect("an outcome");
         let took = clock_ms() - began;
         match m.ev {
@@ -1792,7 +1799,7 @@ mod probe {
             .map(String::from)
             .to_vec();
         let mut h = Host::new();
-        h.l1_begin(0, 1, "{}", &cmd, None, &[], &[]).expect("it starts");
+        h.l1_begin(0, 1, "{}", &Held::free(cmd.clone()), None, &[], &[]).expect("it starts");
         let mut seen = Vec::new();
         while let Some(m) = h.pump(Some(clock_ms() + 5000)) {
             match m.ev {
@@ -1853,7 +1860,7 @@ mod probe {
             let (path, cmd) = marker(name);
             let _refuse = refusal::refuse(name);
             let mut h = Host::new();
-            let err = h.l0_begin(0, &cmd, None, &[], &[], input).expect_err(name);
+            let err = h.l0_begin(0, &Held::free(cmd.clone()), None, &[], &[], input).expect_err(name);
             assert!(err.contains("the system refused a thread") && err.contains(name), "{name}: {err}");
             sleep_ms(300);
             assert!(!path.exists(), "{name}: the program ran");
@@ -1868,7 +1875,7 @@ mod probe {
             let (path, cmd) = marker(name);
             let _refuse = refusal::refuse(name);
             let mut h = Host::new();
-            let err = h.l1_begin(0, 1, "{}", &cmd, None, &[], &[]).expect_err(name);
+            let err = h.l1_begin(0, 1, "{}", &Held::free(cmd.clone()), None, &[], &[]).expect_err(name);
             assert!(err.contains("the system refused a thread") && err.contains(name), "{name}: {err}");
             sleep_ms(300);
             assert!(!path.exists(), "{name}: the program ran");
@@ -1885,7 +1892,7 @@ mod probe {
         let input = vec![b'x'; 1 << 20];
         let mut h = Host::new();
         let began = Instant::now();
-        let gid = h.l0_begin(0, &cmd, None, &[], &[], &input).expect("it starts");
+        let gid = h.l0_begin(0, &Held::free(cmd.clone()), None, &[], &[], &input).expect("it starts");
         let took = began.elapsed();
         kill_group(gid);
         assert!(took < Duration::from_secs(1), "l0_begin took {took:?}: it wrote the input itself");

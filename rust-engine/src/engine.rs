@@ -630,7 +630,7 @@ struct INode {
     /// the neuron (SPEC 2.4), and the `env` names (2.4). The real host reads
     /// them; the scripted host ignores them. A placed neuron's directory is
     /// the one the peer is told (`cwd_on_a_peer`).
-    cmd: Vec<String>,
+    cmd: crate::confine::Held,
     cwd: Option<PathBuf>,
     env: Vec<String>,
     /// The neuron's own settings (decision 0022, point 6): the values its
@@ -1825,7 +1825,7 @@ impl Engine {
             cost: None,
             out: Vec::new(),
             prog: id,
-            cmd: Vec::new(),
+            cmd: crate::confine::Held::default(),
             cwd: None,
             env: Vec::new(),
             settings: Vec::new(),
@@ -1913,7 +1913,7 @@ impl Engine {
                 Some(confine) if !cmd.is_empty() && peer.is_none() => {
                     confine.wrap(&prog, &cmd, cwd.as_deref().unwrap_or(&dir), n.opts.may.as_ref())?
                 }
-                _ => cmd,
+                _ => crate::confine::Held::free(cmd),
             };
             if inst != 0 && n.opts.effect {
                 self.inner_effects = true;
@@ -4164,7 +4164,7 @@ impl Engine {
                 Some(peer) => {
                     let req = crate::peers::CallReq {
                         node: self.nodes[node].display.clone(),
-                        argv: cmd.clone(),
+                        argv: cmd.cmd.clone(),
                         cwd: cwd.clone(),
                         env: env.clone(),
                         input: input.clone(),
@@ -5923,7 +5923,7 @@ impl Engine {
                 let req = crate::peers::ServeReq {
                     node: display.clone(),
                     hello: hello.clone(),
-                    argv: cmd.clone(),
+                    argv: cmd.cmd.clone(),
                     cwd: cwd.clone(),
                     env: env.clone(),
                     timeout: silence,
@@ -5938,7 +5938,7 @@ impl Engine {
                 #[cfg(unix)]
                 if gen == 1 {
                     let has = |n: &str| crate::settings::given(n, &env, &settings)?.into_string().ok();
-                    if let Some(why) = crate::mcp_neuron::caution(&cmd, has) {
+                    if let Some(why) = crate::mcp_neuron::caution(&cmd.cmd, has) {
                         host::say(&format!("warning: '{display}': {why}"));
                     }
                 }

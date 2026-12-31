@@ -2351,27 +2351,28 @@ fn serve_host_conn(stream: TcpStream, token: &str, name: &str) {
     // engine's lines, stdout re-read as protocol lines, stderr kept for a
     // crash's head (6.1).
     let l1host = Arc::new(Mutex::new(host::Host::new()));
-    let gid = match l1host
-        .lock()
-        .expect("the serve's host")
-        .l1_begin(0, 1, &hello, &argv, cwd.as_deref(), &env, &[])
-    {
-        Ok(gid) => gid,
-        Err(why) => {
-            // A start that never began: the reply says so, the driver's
-            // engine refuses or restarts for the reason it carries (3.2,
-            // Appendix C), and this worker's stderr keeps the cause too (a
-            // log line that cannot be written is dropped, never a panic).
-            let reply = Obj::new()
-                .str("type", "serve_start")
-                .set("ok", Value::Bool(false))
-                .str("error", why.clone())
-                .build();
-            let _ = write_line(&mut writer, &reply);
-            let _ = writeln!(std::io::stderr(), "peer {}: serve {:?} did not start: {}", name, node, why);
-            return;
-        }
-    };
+    let gid =
+        match l1host
+            .lock()
+            .expect("the serve's host")
+            .l1_begin(0, 1, &hello, &crate::confine::Held::free(argv), cwd.as_deref(), &env, &[])
+        {
+            Ok(gid) => gid,
+            Err(why) => {
+                // A start that never began: the reply says so, the driver's
+                // engine refuses or restarts for the reason it carries (3.2,
+                // Appendix C), and this worker's stderr keeps the cause too (a
+                // log line that cannot be written is dropped, never a panic).
+                let reply = Obj::new()
+                    .str("type", "serve_start")
+                    .set("ok", Value::Bool(false))
+                    .str("error", why.clone())
+                    .build();
+                let _ = write_line(&mut writer, &reply);
+                let _ = writeln!(std::io::stderr(), "peer {}: serve {:?} did not start: {}", name, node, why);
+                return;
+            }
+        };
     let ok = Obj::new().str("type", "serve_start").set("ok", Value::Bool(true)).build();
     if write_line(&mut writer, &ok).is_err() {
         stop_serve(&l1host, gid);
@@ -2651,7 +2652,7 @@ fn execute_program(call: &Value, name: &str, cancels: &Mutex<HashSet<i64>>, dead
         },
     };
     let mut host = host::Host::new();
-    if let Err(why) = host.l0_begin(0, &argv, cwd.as_deref(), &env, &[], input.as_bytes()) {
+    if let Err(why) = host.l0_begin(0, &crate::confine::Held::free(argv), cwd.as_deref(), &env, &[], input.as_bytes()) {
         return reply(outcome_json(&L0Out::Exit { code: 127, stderr: why }), false);
     }
     // The worker's backstop: the engine's timeout owns the call, so a program

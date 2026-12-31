@@ -66,8 +66,8 @@ npm run check   # fmt, clippy, the engine's tests, a release build, the fixtures
 ```
 
 `npm run check` is the whole gate. CI runs it on Linux for every pull request and every push to `main`
-(`.github/workflows/check.yml`), with the mutation check. It has no Mac for now, and confinement (`tests/confine.rs`) is tested only on one:
-run that test on a Mac after a change to `confine.rs`, `host.rs` or `proxy.rs`. Before you open a pull request, formatting, lint and the tests
+(`.github/workflows/check.yml`), with the mutation check. It has no Mac for now, so confinement (`tests/confine.rs`) is tested there on Linux alone:
+run that test on a Mac after a change to `confine.rs`, `host.rs` or `proxy.rs`. On Linux it needs kernel 6.12. Before you open a pull request, formatting, lint and the tests
 of what you changed are enough; there is no need to run on your machine what CI is about to.
 After changing a line `rust-engine/mutants/mutants.json` names, or adding a rule, run `npm run mutants` too.
 
@@ -224,7 +224,7 @@ by them.
   `spawn_group` starts them one at a time there (past a start that hangs, after a second). Sockets have the same gap:
   end a connection with `shutdown`, not only by a drop.
 - The engine is POSIX only (process groups): macOS or Linux. Confinement
-  (`run --confine`) is macOS only. `https` goes through the system's
+  (`run --confine`) needs macOS, or Linux 6.12. `https` goes through the system's
   `curl` (`src/curl.rs`), since a std-only crate has no TLS: a run that needs it is refused without it.
 - A program gets only `PATH` and the names in its `env`, so a Python neuron
   needs `python3` on `PATH`.
