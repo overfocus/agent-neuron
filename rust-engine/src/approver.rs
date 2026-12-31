@@ -257,8 +257,10 @@ impl Folder {
     }
 
     /// Brings a question's item up to date; `true` when it is over.
-    fn update(&self, desk: &Desk, id: &str) -> bool {
-        let Some((item, expires)) = self.shown.get(id) else { return true };
+    fn update(&mut self, desk: &Desk, id: &str) -> bool {
+        let Some((item, expires)) = &self.shown.get(id).cloned() else {
+            return true;
+        };
         let told = self.status(id);
         if let Some((status, line)) = told.as_ref().and_then(|t| t.closed.clone()) {
             desk.news(item, status, line);
@@ -268,6 +270,8 @@ impl Folder {
             // Refused, and still the answer that is there: it can be given again.
             if let (Some(t), Some(answer)) = (told, self.answered(id)) {
                 if let Some((_, why)) = t.refused.iter().find(|(a, _)| *a == answer) {
+                    // Answered and refused since the last look: both are told.
+                    self.notify(desk, id);
                     desk.news(item, Status::Waiting, format!("the run refused your answer: {why}"));
                 }
             }
