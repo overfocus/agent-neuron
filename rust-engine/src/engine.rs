@@ -631,6 +631,8 @@ struct INode {
     /// them; the scripted host ignores them. A placed neuron's directory is
     /// the one the peer is told (`cwd_on_a_peer`).
     cmd: crate::confine::Held,
+    /// The neuron's `may`, for a peer to hold it to (decision 0047).
+    may: Option<crate::net::May>,
     cwd: Option<PathBuf>,
     env: Vec<String>,
     /// The neuron's own settings (decision 0022, point 6): the values its
@@ -1700,6 +1702,28 @@ impl Engine {
                 }
             }
         }
+        // A confined run is confined on every machine it uses (2.9): asked now,
+        // before the desk opens or anything starts.
+        if let (Some(_), Some(peers)) = (&self.confine, &self.peers) {
+            let mut meant: std::collections::BTreeMap<usize, Vec<crate::peers::Meant>> = Default::default();
+            for n in &self.nodes {
+                let Some(peer) = n.peer else { continue };
+                let programs = meant.entry(peer).or_default();
+                let Some(program) = n.cmd.cmd.first() else { continue };
+                let one = crate::peers::Meant {
+                    node: n.prog.clone(),
+                    program: program.clone(),
+                    cwd: n.cwd.clone(),
+                    may: n.may.clone().unwrap_or_default(),
+                };
+                // Copies stand together and ask for the same.
+                let same = |m: &crate::peers::Meant| m.program == one.program && m.cwd == one.cwd && m.may == one.may;
+                if !programs.last().is_some_and(same) {
+                    programs.push(one);
+                }
+            }
+            peers.ask_to_hold(&meant.into_iter().collect::<Vec<_>>())?;
+        }
         let https = |n: &INode| matches!(&n.kind, Kind::Http(url) if url.starts_with("https://"));
         let no_curl = (self.is_real() && self.nodes.iter().any(https))
             .then(crate::curl::ready)
@@ -1826,6 +1850,7 @@ impl Engine {
             out: Vec::new(),
             prog: id,
             cmd: crate::confine::Held::default(),
+            may: None,
             cwd: None,
             env: Vec::new(),
             settings: Vec::new(),
@@ -1944,6 +1969,7 @@ impl Engine {
                 out: Vec::new(),
                 prog,
                 cmd,
+                may: n.opts.may.clone().filter(|_| peer.is_some()),
                 cwd,
                 env,
                 settings,
@@ -4170,6 +4196,8 @@ impl Engine {
                         input: input.clone(),
                         timeout: self.nodes[node].timeout,
                         graph: false,
+                        may: self.nodes[node].may.clone(),
+                        confined: self.confine.is_some(),
                     };
                     let post = self.host().post_handle();
                     match self.peers.as_mut() {
@@ -5928,6 +5956,8 @@ impl Engine {
                     env: env.clone(),
                     timeout: silence,
                     again: gen > 1,
+                    may: self.nodes[node].may.clone(),
+                    confined: self.confine.is_some(),
                 };
                 let post = self.host().post_handle();
                 match self.peers.as_mut() {
@@ -6671,6 +6701,8 @@ impl Engine {
                     input: json::write(&payload),
                     timeout: self.nodes[node].timeout,
                     graph: true,
+                    may: None,
+                    confined: self.confine.is_some(),
                 };
                 let post = self.host().post_handle();
                 let started = match self.peers.as_mut() {

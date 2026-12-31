@@ -1,6 +1,6 @@
 # Decision record 0047: limits that hold (2026-12-30)
 
-**Status: decided (Kevin, 2026-12-30): every proposal, as the answers at the end say.** Step 1, Linux, is built (see the end); steps 2 and 3 are not begun.
+**Status: decided (Kevin, 2026-12-30): every proposal, as the answers at the end say.** Steps 1 and 2, Linux and peers, are built (see the end); step 3 is not begun.
 The measurements in part A are from a throwaway prototype, which is not in this repository.
 
 ## Where the question comes from
@@ -134,3 +134,19 @@ what it does not name, so a call the kernel gains later is allowed until somebod
 safer and would break programs with every new C library.
 
 Engines with one guard taken out each were tried against the tests: seventeen of eighteen fail them, and the last, abstract Unix sockets, is guarded twice.
+
+## Step 2 as built (2026-12-30)
+
+As part B says, and three things it did not:
+
+- **The run asks about each program, not only about the peer.** "It confines" does not say that it can hold a given `may`: a listener on an address the
+  mechanism cannot tell apart, or on Linux a path that is not there. SPEC 2.9 refuses such a run before anything starts, so the run sends what it means to start
+  (`holds`) and the peer looks at each.
+- **Every connection is checked again.** A peer can be started again without `--confine` during a run. A call or a start does not go to one whose hello no
+  longer says `confines`.
+- **A program missing at the start is not started later.** Before this, on macOS too, a confined run started it as it was, held to nothing, if another neuron had
+  put it there in the meantime. A neuron that may write where another's program is to be could so get a program run free.
+
+A proxy for a named host used to live as long as the engine. A peer runs many calls for many runs, so it now ends with what it was for.
+
+A graph peer that places neurons on further peers asks them when it starts, and does not start if one is not there yet: start the furthest first.

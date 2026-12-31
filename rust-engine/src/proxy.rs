@@ -14,15 +14,33 @@
 // else, and anything not listed, is refused. Standard library only.
 use std::io::{Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream, ToSocketAddrs};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::Duration;
 
 const HEAD_CAP: usize = 16 * 1024;
 const PATIENCE: Duration = Duration::from_secs(10);
 
+/// Ends its proxy's listener when dropped. A worker holds each call it runs to
+/// the call's own `may`, so a proxy lives as long as the call and no longer.
+#[derive(Debug)]
+pub struct Open {
+    port: u16,
+    over: Arc<AtomicBool>,
+}
+
+impl Drop for Open {
+    fn drop(&mut self) {
+        self.over.store(true, Ordering::SeqCst);
+        // Wakes the listener, which waits in `accept`.
+        let _ = TcpStream::connect_timeout(&([127, 0, 0, 1], self.port).into(), Duration::from_secs(1));
+    }
+}
+
 /// Start the proxy of one neuron: a loopback listener that lives as long as
-/// the engine, enforcing `allow` (entries `host:port`, as the `may` wrote
-/// them). Returns its port and a fresh credential.
-pub fn start(neuron: &str, allow: Vec<String>) -> Result<(u16, String), String> {
+/// the `Open` it returns, enforcing `allow` (entries `host:port`, as the `may`
+/// wrote them). Returns its port and a fresh credential too.
+pub fn start(neuron: &str, allow: Vec<String>) -> Result<(u16, String, Open), String> {
     let credential = fresh_credential()?;
     let authorization = base64(format!("neuron:{credential}").as_bytes());
     let listener = TcpListener::bind("127.0.0.1:0").map_err(|e| format!("the proxy of '{}' cannot listen ({})", neuron, e))?;
@@ -31,10 +49,15 @@ pub fn start(neuron: &str, allow: Vec<String>) -> Result<(u16, String), String> 
         .map_err(|e| format!("the proxy of '{}' has no address ({})", neuron, e))?
         .port();
     let neuron = neuron.to_string();
+    let over = Arc::new(AtomicBool::new(false));
+    let ended = over.clone();
     std::thread::Builder::new()
         .name(format!("proxy-{}", neuron))
         .spawn(move || {
             for client in listener.incoming().flatten() {
+                if ended.load(Ordering::SeqCst) {
+                    return;
+                }
                 let (neuron, allow, authorization) = (neuron.clone(), allow.clone(), authorization.clone());
                 // Refused, the closure and its client go: the connection closes
                 // at once, and the program's request fails, never waits.
@@ -42,7 +65,7 @@ pub fn start(neuron: &str, allow: Vec<String>) -> Result<(u16, String), String> 
             }
         })
         .map_err(|e| format!("a proxy cannot start ({})", e))?;
-    Ok((port, credential))
+    Ok((port, credential, Open { port, over }))
 }
 
 /// One connection from the confined program.
@@ -275,7 +298,7 @@ mod tests {
                 let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
             }
         });
-        let (proxy_port, credential) = start("a", vec![format!("127.0.0.1:{upstream_port}")]).expect("proxy");
+        let (proxy_port, credential, _open) = start("a", vec![format!("127.0.0.1:{upstream_port}")]).expect("proxy");
         let body = format!(
             "Proxy-Authorization: Basic {}\r\n",
             base64(format!("neuron:{credential}").as_bytes())
@@ -301,5 +324,17 @@ mod tests {
             out,
             "POST /path HTTP/1.1\r\nHost: example.local\r\nContent-Length: 4\r\nConnection: close\r\n\r\nbody"
         );
+    }
+
+    #[test]
+    fn a_proxy_ends_with_what_it_was_for() {
+        let (port, _, open) = start("a", vec!["neuron.localhost:80".into()]).expect("proxy");
+        assert!(TcpStream::connect(("127.0.0.1", port)).is_ok(), "it listens");
+        drop(open);
+        let gone = (0..100).any(|_| {
+            std::thread::sleep(Duration::from_millis(20));
+            TcpStream::connect(("127.0.0.1", port)).is_err()
+        });
+        assert!(gone, "it still listens");
     }
 }

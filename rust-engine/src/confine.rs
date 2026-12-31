@@ -24,6 +24,11 @@ const SANDBOX_EXEC: &str = "/usr/bin/sandbox-exec";
 #[derive(Debug, Clone, Default)]
 pub struct Held {
     pub cmd: Vec<String>,
+    /// A program to be held that was not there to be: it is not started, not
+    /// even if it is there by now, for nothing would hold it.
+    absent: bool,
+    /// Its proxy, which ends with the last copy of this.
+    _proxy: Option<std::sync::Arc<crate::proxy::Open>>,
     #[cfg(target_os = "linux")]
     hold: Option<std::sync::Arc<crate::hold::Hold>>,
 }
@@ -31,16 +36,16 @@ pub struct Held {
 impl Held {
     /// A program that is held to nothing.
     pub fn free(cmd: Vec<String>) -> Held {
-        Held {
-            cmd,
-            #[cfg(target_os = "linux")]
-            hold: None,
-        }
+        Held { cmd, ..Default::default() }
     }
 
     /// Put the hold on the process `c` will start. Its environment is set by
     /// now, and its working directory.
     pub fn on(&self, c: &mut std::process::Command) -> std::io::Result<()> {
+        if self.absent {
+            // What the system says of a missing program (ENOENT).
+            return Err(std::io::Error::from_raw_os_error(2));
+        }
         #[cfg(target_os = "linux")]
         if let Some(hold) = &self.hold {
             return hold.on(c);
@@ -111,21 +116,41 @@ impl Confine {
     /// whose working directory is `cwd`. An entry of the `may` the sandbox
     /// cannot enforce is an error: the run is refused.
     ///
-    /// A program that cannot be found is returned as it came: starting it
-    /// fails exactly as it does unconfined (the `exit 127` of SPEC 6.1), and
-    /// nothing runs.
+    /// A program that cannot be found fails to start exactly as it does
+    /// unconfined (the `exit 127` of SPEC 6.1), and nothing runs.
     pub fn wrap(&self, id: &str, cmd: &[String], cwd: &Path, may: Option<&May>) -> Result<Held, String> {
-        let Some(program) = cmd.first().and_then(|name| find(name, cwd)) else {
-            return Ok(Held::free(cmd.to_vec()));
-        };
-        self.held(id, cmd, program, cwd, may)
+        self.wrapped(id, cmd, cwd, may, true)
+    }
+
+    /// Whether `wrap` would hold this program, and why not: a peer is asked
+    /// before the run starts anything (SPEC 2.9). No proxy is started.
+    pub fn can_hold(&self, id: &str, program: &str, cwd: &Path, may: Option<&May>) -> Result<(), String> {
+        self.wrapped(id, &[program.to_string()], cwd, may, false).map(|_| ())
+    }
+
+    fn wrapped(&self, id: &str, cmd: &[String], cwd: &Path, may: Option<&May>, proxied: bool) -> Result<Held, String> {
+        // Looked at whether or not the program is there: the `may` is refused
+        // for what it says.
+        let found = cmd.first().and_then(|name| find(name, cwd));
+        let absent = found.is_none();
+        let program = found.unwrap_or_else(|| PathBuf::from("/"));
+        let held = self.held(id, cmd, program, cwd, may, proxied && !absent)?;
+        Ok(match absent {
+            true => Held {
+                absent,
+                ..Held::free(cmd.to_vec())
+            },
+            false => held,
+        })
     }
 
     #[cfg(not(target_os = "linux"))]
-    fn held(&self, id: &str, cmd: &[String], program: PathBuf, cwd: &Path, may: Option<&May>) -> Result<Held, String> {
-        let (profile, proxy) = self.profile(id, cwd, may)?;
+    fn held(&self, id: &str, cmd: &[String], program: PathBuf, cwd: &Path, may: Option<&May>, proxied: bool) -> Result<Held, String> {
+        let (profile, proxy) = self.profile(id, cwd, may, proxied)?;
         let mut out = vec![SANDBOX_EXEC.to_string(), "-p".to_string(), profile];
-        if let Some((port, credential)) = proxy {
+        let mut open = None;
+        if let Some((port, credential, proxy)) = proxy {
+            open = Some(std::sync::Arc::new(proxy));
             // The program is told where its proxy is, with its own fresh Basic
             // credential, in the variables a proxy-aware program reads (both
             // cases: tools differ). One that ignores them reaches no named
@@ -140,12 +165,15 @@ impl Confine {
         }
         out.push(program.to_string_lossy().to_string());
         out.extend(cmd.iter().skip(1).cloned());
-        Ok(Held::free(out))
+        Ok(Held {
+            _proxy: open,
+            ..Held::free(out)
+        })
     }
 
     /// The same on Linux: the program is started as it is, and held (hold.rs).
     #[cfg(target_os = "linux")]
-    fn held(&self, id: &str, cmd: &[String], program: PathBuf, cwd: &Path, may: Option<&May>) -> Result<Held, String> {
+    fn held(&self, id: &str, cmd: &[String], program: PathBuf, cwd: &Path, may: Option<&May>, proxied: bool) -> Result<Held, String> {
         let none = May::default();
         let may = may.unwrap_or(&none);
         // The kernel grants what is there, not a path that will be: a run whose
@@ -181,8 +209,10 @@ impl Confine {
             }
         }
         // The proxy is started last, once nothing else can refuse the plant.
-        if !named.is_empty() {
-            let (port, credential) = crate::proxy::start(id, named)?;
+        let mut open = None;
+        if proxied && !named.is_empty() {
+            let (port, credential, proxy) = crate::proxy::start(id, named)?;
+            open = Some(std::sync::Arc::new(proxy));
             hold.connect.push(port);
             hold.env = proxy_env(port, &credential);
         }
@@ -190,6 +220,8 @@ impl Confine {
         cmd[0] = program.to_string_lossy().to_string();
         Ok(Held {
             cmd,
+            absent: false,
+            _proxy: open,
             hold: Some(std::sync::Arc::new(hold)),
         })
     }
@@ -198,7 +230,7 @@ impl Confine {
     /// what its `may` names. With a named host in `connect`, the neuron's
     /// proxy is started and its port returned beside the profile.
     #[cfg(not(target_os = "linux"))]
-    fn profile(&self, id: &str, cwd: &Path, may: Option<&May>) -> Result<(String, Option<(u16, String)>), String> {
+    fn profile(&self, id: &str, cwd: &Path, may: Option<&May>, proxied: bool) -> Result<Profile, String> {
         // The baseline: the system's own base profile, the right to start
         // processes and to signal the ones it started (a program that cannot
         // stop its own child leaves it running), metadata of any path (never
@@ -234,6 +266,7 @@ impl Confine {
         for entry in &may.connect {
             let (host, port) = entry.rsplit_once(':').unwrap_or((entry, ""));
             if matches!(host, "localhost" | "127.0.0.1") {
+                let port = number(id, entry, port)?;
                 p.push_str(&format!("(allow network-outbound (remote tcp \"localhost:{}\"))", port));
             } else {
                 named.push(entry.clone());
@@ -249,16 +282,20 @@ impl Confine {
             ));
         }
         // The proxy is started last, once nothing else can refuse the plant.
-        let proxy = if named.is_empty() {
+        let proxy = if named.is_empty() || !proxied {
             None
         } else {
-            let (port, credential) = crate::proxy::start(id, named)?;
+            let (port, credential, open) = crate::proxy::start(id, named)?;
             p.push_str(&format!("(allow network-outbound (remote tcp \"localhost:{}\"))", port));
-            Some((port, credential))
+            Some((port, credential, open))
         };
         Ok((p, proxy))
     }
 }
+
+/// A macOS profile, and the port, credential and end of the neuron's proxy.
+#[cfg(not(target_os = "linux"))]
+type Profile = (String, Option<(u16, String, crate::proxy::Open)>);
 
 /// The port of a `listen` entry, and whether it is on every address.
 fn listens(id: &str, entry: &str) -> Result<(u16, bool), String> {

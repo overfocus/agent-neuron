@@ -904,8 +904,11 @@ groups and the 6.1 failures are untouched.
   Three things differ from macOS: a `read` or `write` entry must exist when the run starts, else the run is refused; the names in
   the working directory are not shown; and a program can start only what it may read. `chown`, extended attributes, setuid bits set by `chmod`,
   System V shared memory, message queues and semaphores, watching files (inotify), and `io_uring` are refused everywhere. Written for arm64 and x86-64.
-- **It fails closed.** A platform or kernel that cannot hold a program, a `may` entry the sandbox cannot hold, or
-  `--peers` beside `--confine` refuses the run before any process starts.
+- **On other machines:** `peer --confine <confine.json>` (any mode) holds what that peer starts, to the `may` that comes with each call, for every
+  run that uses it. With `--peers`, a confined run asks each peer first ([docs/P2P.md](../docs/P2P.md)). A named host's proxy runs on the peer and ends
+  with the call. Whoever has the peer's token chooses the `may`.
+- **It fails closed.** A platform or kernel that cannot hold a program, a `may` entry the sandbox cannot hold, or a peer that does not
+  confine or does not answer refuses the run before any process starts. A program missing at the start is never started later in the run.
 - A denied operation is the program's own failure (an `exit` error, say); nothing new is reported.
 - Covered by `tests/confine.rs` (on both platforms; on Linux with `tests/progs/reach.py`, which tries 39 things a program must not
   manage, first free and then held): each member granting what it names and no more, a

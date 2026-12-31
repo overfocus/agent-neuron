@@ -92,6 +92,7 @@ WIRE (peers; newline JSON over TCP; token handshake)
     cwd = way from the network file's dir to the neuron's, followed from the worker's start dir; absent if the same; absolute only if the file says so
   inject{source,payload,replaces?,budget?}   no reply; refusal on worker stderr "refused an injection: ..."
   one call at a time per connection; calls overlap across connections
+  hello says confines:true under `peer --confine`; run --confine asks holds{programs[{node,program,cwd,may}]} -> holds{ok,error} at the plant; calls and serve starts carry may
   worker modes
     peer                         runs programs (execute_program); --at-once => process-wide Gate (FIFO)
     peer --serve                 hosts driver's serve programs, one per connection
@@ -106,7 +107,7 @@ RUN MODES
   batch   run <f> --inputs <jsonl> [--trace] [--stream]   inputs at `at` ms; ends when nothing left; trace at end
   live    run <f> --inputs - --stream <p>                  stdin lines injected when read; ends at EOF + nothing left; keeps nothing; refuses --trace
   hosted  peer --network                                   never ends; serve programs persist; events only to --stream
-  flags   --ping --grants --peers --confine (not with --peers) --at-once <n> --result <path | -> (one object at the end; exit 3 on any error or unknown)
+  flags   --ping --grants --peers --confine (its peers must confine too) --at-once <n> --result <path | -> (one object at the end; exit 3 on any error or unknown)
           --mount <uri>... --mount-root <dir> --mcpfs <path> (not with --peers or --confine)
   exit    1 = run refused/failed to start, its answers, trace or result could not be written, or a mount's teardown failed; 2 = usage
 

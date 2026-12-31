@@ -114,15 +114,12 @@ pub fn run_inspected(
         );
     }
     // Confinement (decision 0018) fails closed: a run the engine cannot
-    // confine is refused before anything else is read or started. A placed
-    // program runs on another machine, and the wire does not carry `may` yet.
+    // confine is refused before anything else is read or started. The peers it
+    // uses are asked at the plant, before anything starts (decision 0047).
     let confine = match &opts.confine {
         None => None,
         Some(c) => {
             crate::confine::Confine::supported().map_err(|e| format!("cannot run: {e}"))?;
-            if opts.peers.is_some() {
-                return Err("cannot run: --confine and --peers together (a placed program is not confined yet, decision 0018)".into());
-            }
             Some(crate::confine::Confine::load(c).map_err(|e| format!("cannot run: {e}"))?)
         }
     };
