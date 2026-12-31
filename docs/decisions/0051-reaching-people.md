@@ -1,6 +1,6 @@
 # Decision record 0051: reaching people (2026-12-31)
 
-**Status: proposed.** Nothing is built. The questions for Kevin are at the end.
+**Status: decided (Kevin, 2026-12-31):** yes to all five questions at the end.
 
 A run can stop and ask a person, however deep the question sits. Three things are missing around that: nothing tells the person, a person cannot approve a plan before its team starts
 ([decision 0049](0049-a-team-made-during-a-run.md) left this open), and a run cannot say who may answer a question from inside a composed network or a team.
@@ -121,8 +121,8 @@ Each step is useful alone and stops for a yes.
 
 | # | Question | Proposed | Decision |
 |---|---|---|---|
-| 1 | Is the notifier a neuron file given to the run, with no app known to the engine? | **Yes** | |
-| 2 | Leave the question's text out unless `--notify-text` is given? | **Yes** | |
-| 3 | Notices one way only, and answers from a phone in a later record? | **Yes** | |
-| 4 | May a team take its plan as text, so that a person can stand right before it? | **Yes** | |
-| 5 | Do the grants name inside people by path, with `--run-file` refused for their keys at first? | **Yes** | |
+| 1 | Is the notifier a neuron file given to the run, with no app known to the engine? | **Yes** | **Yes** (2026-12-31) |
+| 2 | Leave the question's text out unless `--notify-text` is given? | **Yes** | **Yes** (2026-12-31) |
+| 3 | Notices one way only, and answers from a phone in a later record? | **Yes** | **Yes** (2026-12-31) |
+| 4 | May a team take its plan as text, so that a person can stand right before it? | **Yes** | **Yes** (2026-12-31) |
+| 5 | Do the grants name inside people by path, with `--run-file` refused for their keys at first? | **Yes** | **Yes** (2026-12-31) |
