@@ -37,6 +37,9 @@ struct Neuron {
     // entry's `args`, which ride on its signal lines instead of the command.
     std::optional<size_t> share_lead;
     std::vector<std::string> share_args;
+    // SPEC 2.11: the entry's `count`, and for a copy the id of the entry it is a copy of.
+    std::optional<int64_t> count;
+    std::string copy_of;
 };
 
 struct Network {

@@ -881,10 +881,11 @@ private:
             const Json* to = m.find("to");
             std::vector<std::string> picked;
             if (to) {
-                // The forward lists them in link order, each once.
+                // The forward lists them in link order, each once; a counted entry's id names
+                // every copy of it the neuron links to (SPEC 2.11).
                 for (size_t n : net_.neurons[w.neuron].out)
                     for (const auto& id : to->items())
-                        if (id.as_string() == net_.neurons[n].id) {
+                        if (names(n, id.as_string())) {
                             picked.push_back(net_.neurons[n].id);
                             break;
                         }
@@ -918,7 +919,7 @@ private:
             for (const auto& id : to->items()) {
                 if (!id.is_string()) return "to holds something that is not an id";
                 bool linked = false;
-                for (size_t n : net_.neurons[w.neuron].out) linked |= net_.neurons[n].id == id.as_string();
+                for (size_t n : net_.neurons[w.neuron].out) linked |= names(n, id.as_string());
                 if (!linked) return "to names " + id.as_string() + ", which is not an outgoing link";
             }
         }
@@ -927,6 +928,9 @@ private:
     }
 
     void free_slot(Proc& p, Work& w) { p.slots.erase(w.re); }
+
+    // A reply's `to` names neuron n by its id, or by the counted entry it is a copy of (SPEC 2.11).
+    bool names(size_t n, const std::string& id) const { return net_.neurons[n].id == id || net_.neurons[n].copy_of == id; }
 
     // The process is down (SPEC 3.2 Restart): it exited (`alive` false), or it is still there and
     // the engine kills it: it closed stdout, said error without re, wrote a line over 1 MiB, hung,

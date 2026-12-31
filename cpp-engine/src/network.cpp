@@ -127,8 +127,8 @@ const std::set<std::string> kKinds = {"source", "run", "serve", "http", "human",
 Fields fields_of(Side side, Kind kind) {
     switch (side) {
         case Side::Inline: {
-            Fields f{{"id", "description", "at", "threshold", "within", "maxHops", "timeout", "env", "cwd", "may"},
-                     {"maxInflight", "cost", "claims", "effect", "each", "gather", "count", "retry"},
+            Fields f{{"id", "description", "at", "threshold", "within", "maxHops", "timeout", "env", "cwd", "may", "count"},
+                     {"maxInflight", "cost", "claims", "effect", "each", "gather", "retry"},
                      {"args", "share"}};
             f.allowed.insert(kind == Kind::Serve ? "serve" : "run");
             if (kind == Kind::Serve) {
@@ -148,8 +148,8 @@ Fields fields_of(Side side, Kind kind) {
             return f;
         }
         case Side::Entry: {
-            Fields f{{"id", "description", "at", "neuron", "threshold", "within", "maxHops", "timeout", "env", "may", "args"},
-                     {"maxInflight", "retry", "gather", "count", "cost", "claims"},
+            Fields f{{"id", "description", "at", "neuron", "threshold", "within", "maxHops", "timeout", "env", "may", "args", "count"},
+                     {"maxInflight", "retry", "gather", "cost", "claims"},
                      {"cwd", "effect", "each", "share", "source", "run", "serve", "http", "human", "network"}};
             if (kind == Kind::Serve) f.allowed.insert("silence");
             return f;
@@ -222,6 +222,9 @@ void read_fields(const Json& obj, Side side, Kind kind, const Version& version, 
             need_minor(version, 0, 5, "may");
             check_may(v, where);
             w.may = v;
+        } else if (k == "count") {
+            need_minor(version, 0, 14, "count");
+            out.count = int_in(v, where + ": count", 1, 100000);
         } else if (k == "share") {
             need_minor(version, 0, 15, "share");
             if (!(v.is_bool() && v.as_bool())) throw Invalid(where + ": share must be true");
@@ -310,6 +313,10 @@ Neuron read_entry(const Json& n, const Version& version, const fs::path& dir, co
     }
     out.timeout = ew.timeout.value_or(file_timeout);
     out.silence = ew.silence ? ew.silence : fw.silence;
+    if (fw.share && out.count)
+        for (const auto& c : out.command)
+            if (c.find("{i}") != std::string::npos)
+                throw Invalid(where + ": its copies share one process, and a {i} in the file's command would make them many");
     if (!fw.share) {
         for (const auto& a : ew.args) out.command.push_back(a);  // appended after the file's own
         return out;
@@ -425,9 +432,6 @@ void scan_unsupported(const Json& file, const fs::path& dir) {
             for (const auto& k : fields_of(side, kind).later)
                 if (n.has(k)) throw Unsupported("the option " + k);
         }
-    if (const Json* ls = file.find("links"); ls && ls->is_array())
-        for (const auto& l : ls->items())
-            if (l.is_object() && l.has("group")) throw Unsupported("a link's group");
 }
 
 }  // namespace
@@ -454,14 +458,48 @@ Network check_network(const Json& file, const std::string& dir) {
 
     const Json* neurons = file.find("neurons");
     if (!neurons || !neurons->is_array() || neurons->items().empty()) throw Invalid("neurons must be an array of at least one neuron");
+    // SPEC 2.11: a counted entry is its copies, <id>-0 to <id>-<n-1>, where it stands. `named`
+    // maps each id the file may write (a neuron, or a counted entry) to the neurons it is.
     std::vector<std::optional<Shaping>> shapings;
+    std::map<std::string, std::vector<size_t>> named;
+    std::set<std::string> counted;
+    std::set<std::string> ids;
+    int64_t copies = 0;
+    auto replace_i = [](std::string s, const std::string& i) {
+        for (size_t at = s.find("{i}"); at != std::string::npos; at = s.find("{i}", at + i.size())) s.replace(at, 3, i);
+        return s;
+    };
     for (size_t i = 0; i < neurons->items().size(); i++) {
         std::optional<Shaping> shaping;
         Neuron n = read_neuron(neurons->items()[i], version, dir, i, shaping);
-        if (net.index(n.id)) throw Invalid("the id " + n.id + " is used twice");
-        net.neurons.push_back(std::move(n));
-        shapings.push_back(std::move(shaping));
+        if (named.count(n.id)) throw Invalid("the id " + n.id + " is used twice");
+        std::vector<size_t>& at = named[n.id];
+        if (!n.count) {
+            if (!ids.insert(n.id).second) throw Invalid("the id " + n.id + " is used twice");
+            at.push_back(net.neurons.size());
+            net.neurons.push_back(std::move(n));
+            shapings.push_back(std::move(shaping));
+            continue;
+        }
+        counted.insert(n.id);
+        copies += *n.count;
+        if (copies > 100000) throw Invalid("the counted entries of one file declare at most 100000 neurons together");
+        for (int64_t c = 0; c < *n.count; c++) {
+            Neuron copy = n;
+            std::string number = std::to_string(c);
+            copy.id = n.id + "-" + number;
+            copy.copy_of = n.id;
+            if (!is_id(Json(copy.id))) throw Invalid("neuron " + n.id + ": its copy " + copy.id + " is not an id of at most 64 characters");
+            if (!ids.insert(copy.id).second) throw Invalid("the id " + copy.id + " is used twice (a copy of " + n.id + ")");
+            for (auto& a : copy.command) a = replace_i(a, number);
+            for (auto& a : copy.share_args) a = replace_i(a, number);
+            at.push_back(net.neurons.size());
+            net.neurons.push_back(std::move(copy));
+            shapings.push_back(shaping);
+        }
     }
+    for (const auto& id : counted)
+        if (ids.count(id)) throw Invalid("the id " + id + " is used twice (a counted entry)");
     // SPEC 2.10: the entries that name one shared file are one process, and agree on what shapes it.
     for (size_t i = 0; i < shapings.size(); i++) {
         if (!shapings[i]) continue;
@@ -483,10 +521,15 @@ Network check_network(const Json& file, const std::string& dir) {
             const Json& l = links->items()[i];
             std::string where = "links[" + std::to_string(i) + "]";
             if (!l.is_object()) throw Invalid(where + " must be an object");
+            bool group = false;
             for (const auto& [k, v] : l.members()) {
                 if (k == "label") {
                     need_minor(version, 0, 12, "label");
                     if (!v.is_string() || v.as_string().empty()) throw Invalid(where + ": label must be a string of at least one character");
+                } else if (k == "group") {
+                    need_minor(version, 0, 14, "group");
+                    if (!(v.is_bool() && v.as_bool())) throw Invalid(where + ": group must be true");
+                    group = true;
                 } else if (k != "from" && k != "to") {
                     throw Invalid(where + ": a link has no " + k);
                 }
@@ -494,13 +537,29 @@ Network check_network(const Json& file, const std::string& dir) {
             const Json* from = l.find("from");
             const Json* to = l.find("to");
             if (!from || !to || !is_id(*from) || !is_id(*to)) throw Invalid(where + " needs from and to, each an id");
-            auto f = net.index(from->as_string());
-            auto t = net.index(to->as_string());
-            if (!f) throw Invalid(where + ": no neuron " + from->as_string());
-            if (!t) throw Invalid(where + ": no neuron " + to->as_string());
-            if (net.neurons[*t].kind == Kind::Source) throw Invalid(where + ": a link into the source " + to->as_string());
-            if (!seen.insert({*f, *t}).second) throw Invalid(where + ": the link " + from->as_string() + " -> " + to->as_string() + " is there twice");
-            net.neurons[*f].out.push_back(*t);
+            const std::string &fid = from->as_string(), &tid = to->as_string();
+            if (!named.count(fid)) throw Invalid(where + ": no neuron " + fid);
+            if (!named.count(tid)) throw Invalid(where + ": no neuron " + tid);
+            // SPEC 2.11: a link that names a counted entry is a group link, one link per copy;
+            // between two counted entries, paired, copy i to copy i.
+            bool fc = counted.count(fid) > 0, tc = counted.count(tid) > 0;
+            if ((fc || tc) && !group) throw Invalid(where + ": a link that names a counted entry says \"group\": true");
+            if (group && !fc && !tc) throw Invalid(where + ": a group link names a counted entry");
+            const auto &fs_ = named[fid], &ts = named[tid];
+            std::vector<std::pair<size_t, size_t>> pairs;
+            if (fc && tc) {
+                if (fid == tid) throw Invalid(where + ": a group link from a counted entry to itself");
+                if (fs_.size() != ts.size()) throw Invalid(where + ": a paired group link between counted entries of different counts");
+                for (size_t c = 0; c < fs_.size(); c++) pairs.emplace_back(fs_[c], ts[c]);
+            } else {
+                for (size_t a : fs_)
+                    for (size_t b : ts) pairs.emplace_back(a, b);
+            }
+            for (auto [f, t] : pairs) {
+                if (net.neurons[t].kind == Kind::Source) throw Invalid(where + ": a link into the source " + tid);
+                if (!seen.insert({f, t}).second) throw Invalid(where + ": the link " + fid + " -> " + tid + " is there twice");
+                net.neurons[f].out.push_back(t);
+            }
         }
     }
 
