@@ -867,9 +867,13 @@ struct Page {
 
 impl Page {
     fn open(t: &Table, who: &str, key: &str) -> Page {
+        Page::open_with(t, who, key, &[])
+    }
+    fn open_with(t: &Table, who: &str, key: &str, more: &[&str]) -> Page {
         let log = format!("{who}-{}.log", COUNTER.fetch_add(1, Ordering::SeqCst));
         let child = Command::new(env!("CARGO_BIN_EXE_neuron-engine"))
             .args(["desk", "--asks", "asks", "--as", who, "--key", key])
+            .args(more)
             .current_dir(&t.dir)
             .stdin(Stdio::null())
             .stderr(std::fs::File::create(t.dir.join(&log)).expect("its log"))
@@ -1041,11 +1045,15 @@ fn a_question_expired_by_this_clock_is_shown_and_says_so() {
 #[test]
 fn a_page_that_could_not_answer_does_not_open() {
     let t = Table::new();
+    let whole = ["--asks", "asks", "--as", "ann", "--key", "ann"];
     for (args, says) in [
-        (["--asks", "nowhere", "--as", "ann", "--key", "ann"], "is not there"),
-        (["--asks", "asks", "--as", "Ann B", "--key", "ann"], "is not a person's id"),
-        (["--asks", "asks", "--as", "ann", "--key", "none"], "the key none is not there"),
-        (["--asks", "asks", "--as", "ann", "--as", "bob"], "usage"),
+        (vec!["--asks", "nowhere", "--as", "ann", "--key", "ann"], "is not there"),
+        (vec!["--asks", "asks", "--as", "Ann B", "--key", "ann"], "is not a person's id"),
+        (vec!["--asks", "asks", "--as", "ann", "--key", "none"], "the key none is not there"),
+        (vec!["--asks", "asks", "--as", "ann", "--as", "bob"], "usage"),
+        ([&whole[..], &["--notify-text"]].concat(), "usage"),
+        ([&whole[..], &["--notify"]].concat(), "usage"),
+        ([&whole[..], &["--notify", "none.json"]].concat(), "the notifier none.json"),
     ] {
         let o = Command::new(env!("CARGO_BIN_EXE_neuron-engine"))
             .arg("desk")
@@ -1056,4 +1064,87 @@ fn a_page_that_could_not_answer_does_not_open() {
         let err = String::from_utf8_lossy(&o.stderr);
         assert!(o.status.code() == Some(2) && err.contains(says), "wanted '{says}', got: {err}");
     }
+}
+
+// -- Notices on the approver's machine (decision 0051, step 4) ----------------
+
+impl Table {
+    /// A notifier that keeps each notice, a line each.
+    fn tells(&self) {
+        self.write("tell.sh", "cat >> told; echo >> told");
+        self.write("tell.neuron.json", r#"{"version":"1.1","run":["/bin/sh","tell.sh"]}"#);
+    }
+    /// The notices, once there are `n`; and no more than that.
+    fn told(&self, n: usize) -> Vec<Value> {
+        let end = Instant::now() + Duration::from_secs(20);
+        loop {
+            let told: Vec<Value> = self.read("told").lines().filter_map(|l| json::parse(l).ok()).collect();
+            if told.len() >= n {
+                assert_eq!(told.len(), n, "{}", self.read("told"));
+                return told;
+            }
+            assert!(Instant::now() < end, "never {n} notices: {}", self.read("told"));
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+}
+
+const NOTIFY: [&str; 2] = ["--notify", "tell.neuron.json"];
+
+#[test]
+fn an_approver_is_told_on_their_own_machine() {
+    let t = Table::new();
+    t.tells();
+    let mut run = t.run();
+    let ask = run.ask(1);
+    let page = Page::open_with(&t, "ann", "ann", &NOTIFY);
+    let open = json::parse(&t.read(&format!("asks/{ask}"))).expect("the ask");
+    let first = t.told(1).remove(0);
+    for (key, is) in [
+        ("what", "asked"),
+        ("item", ask.trim_end_matches(".ask.json")),
+        ("neuron", "lead"),
+        ("run", &text(&open, "run")),
+        ("until", &text(&open, "expires")),
+    ] {
+        assert_eq!(text(&first, key), is, "{key}");
+    }
+    assert_eq!(first.get("to").map(json::write).as_deref(), Some(r#"["ann","bob"]"#));
+    let said = t.read("told");
+    assert!(
+        !said.contains("merge it") && !said.contains("token") && !said.contains("network"),
+        "{said}"
+    );
+    page.answer(YES);
+    run.ends();
+    page.hears("the run took ann's answer");
+    let last = t.told(2).remove(1);
+    assert_eq!(
+        (text(&last, "what"), text(&last, "status"), text(&last, "by")),
+        ("closed".into(), "answered".into(), "ann".into())
+    );
+    drop(page);
+    // Opened again, the page tells nothing of what is over.
+    let _page = Page::open_with(&t, "ann", "ann", &NOTIFY);
+    std::thread::sleep(Duration::from_millis(1200));
+    t.told(2);
+}
+
+#[test]
+fn an_approver_is_told_again_when_the_run_refuses_and_when_another_answers() {
+    let t = Table::new();
+    t.tells();
+    let mut run = t.run();
+    let ask = run.ask(1);
+    // ann's page with a key the grants do not list for her.
+    let page = Page::open_with(&t, "ann", "bob", &["--notify", "tell.neuron.json", "--notify-text"]);
+    assert_eq!(text(&t.told(1)[0], "text"), "merge it");
+    page.answer(YES);
+    page.hears("the run refused your answer");
+    let whats = |told: &[Value]| told.iter().map(|n| text(n, "what")).collect::<Vec<_>>();
+    assert_eq!(whats(&t.told(3)), ["asked", "closed", "asked"]);
+    t.answer(&ask, "bob", r#""kind":"approve""#);
+    run.ends();
+    let last = t.told(4).remove(3);
+    assert_eq!((text(&last, "what"), text(&last, "by")), ("closed".into(), "bob".into()));
 }

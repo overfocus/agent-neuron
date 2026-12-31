@@ -314,6 +314,13 @@ end-to-end one.
   record, and the viewer's waiting count in its title.
 - Covered by `tests/desk.rs` (4 more, 16 in all).
 
+### Notices: `run --notify <neuron file> [--notify-text]` (decision 0051)
+
+- `src/notify.rs`: a clerk that turns the desk's news into notices, and a second live engine with the notifier in it. `drop_replies` lets that neuron answer with
+  anything. A notice that no attempt took is one `notify failed: {what, item, why}` line.
+- `desk --notify` is the same on the approver's machine: `src/approver.rs` tells the clerk when a question in the folder starts or stops waiting for that person.
+- Covered by `tests/notify.rs` and `tests/asks.rs`, and the reminder by the unit tests: its shortest wait is 10 minutes.
+
 ### A signed answer: `approval verify` (decision 0040, step 1)
 
 - `src/approval.rs`: `approval verify <ask> <answer> --grants <json>` checks an answer made on any machine, with no

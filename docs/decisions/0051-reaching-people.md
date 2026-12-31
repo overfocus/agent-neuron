@@ -130,6 +130,25 @@ Each step is useful alone and stops for a yes.
 - **The steps are in the order they can start**, not the order the lead wrote them, and the whole JSON is one click away.
 - **The network format does not change**: no field is new. An engine of v0.24.0 refuses at the team what this one runs.
 
+## Step 3, as built
+
+- **The notifier is a second engine**, live, with the one neuron in it. So `timeout`, `retry`, `env` and `may` are the ones it has anywhere, and Ctrl-C ends it with the run.
+- **One notice at a time, its retries too.** The first version let a retried `asked` arrive after its `closed`. A notifier that is down therefore holds up later notices, never the run.
+- **A reply need not be JSON**, from a program either: exit 0 is delivered.
+- **`ended` leaves after the answers and the trace are written**, and the 10 seconds count from there. `ok` is false when a call ended in an error or an unknown, as for `--result`.
+- **`run`** is the name in a run file or a signed question, and otherwise a random one.
+- **`text`** is what Approve would send, at most 2000 characters.
+- `serve`, `human`, `each` and a file that is not there refuse the run before the desk opens. A run refused at its start tells nobody.
+
+## Step 4, as built (the desk; the Workshop is later)
+
+- `desk ... --notify <neuron file> [--notify-text]` is told of `asked`, `reminder` and `closed`. There is no `ended`: a folder can hold questions of many runs, and does not say that one is over.
+- **`network` and `description` are left out.** The signed question has a digest of its network and no name. `item` is the question's id in the folder, the same when the desk is opened again.
+- **A question whose answer the run refused is told again**, for it waits for that person again. An answer counts as given once it is signed and in the folder.
+- **Opened again, the desk tells what still waits**, and nothing of what is over or already answered there.
+- `--confine` is not on `desk`: the notifier is a program of the person whose machine it is.
+- Whoever can write to the folder can have its approver told, as they can already put a question on the page.
+
 ## Questions for Kevin
 
 | # | Question | Proposed | Decision |

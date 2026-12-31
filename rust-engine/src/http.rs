@@ -54,6 +54,9 @@ const CHUNK_LINE_CAP: usize = 256;
 /// One request's whole outcome, as the client reports it (SPEC 3.3).
 #[derive(Debug)]
 pub enum HttpOut {
+    /// A 2xx whose body is not one JSON value: a failure (3.3), except to a
+    /// caller that drops replies.
+    NotJson(String),
     /// A 2xx response whose body is one JSON value: an answer with it.
     Answer(json::Value),
     /// A 2xx response with no body (a 204, or any other 2xx with an empty
@@ -644,11 +647,11 @@ fn shape_body(status: u16, body: &[u8]) -> Option<HttpOut> {
     }
     let text = match std::str::from_utf8(body) {
         Ok(t) => t,
-        Err(_) => return Some(HttpOut::Err("http: the body is not UTF-8".into())),
+        Err(_) => return Some(HttpOut::NotJson("http: the body is not UTF-8".into())),
     };
     match json::parse(text) {
         Ok(v) => Some(HttpOut::Answer(v)),
-        Err(_) => Some(HttpOut::Err(format!(
+        Err(_) => Some(HttpOut::NotJson(format!(
             "http: the server's 2xx body is not one JSON value: {}",
             trim(text, 200)
         ))),

@@ -369,6 +369,11 @@ impl Asks {
         self.note(Obj::new().str("k", "closed").str("id", id))
     }
 
+    /// The run's name, which a run file keeps.
+    pub fn run(&self) -> &str {
+        &self.run
+    }
+
     /// The question of `item`, if its neuron takes signed answers.
     pub fn ask(&self, item: &NewItem) -> Option<Ask> {
         if !self.signed.contains(&item.neuron) {
@@ -529,7 +534,7 @@ pub fn network<'a>(file: &Path, composed: impl Iterator<Item = &'a PathBuf>) -> 
 }
 
 /// Seconds since the epoch as `2026-12-24T09:00:00Z` (Hinnant's civil-from-days).
-fn utc(secs: u64) -> String {
+pub fn utc(secs: u64) -> String {
     let (days, s) = ((secs / 86_400) as i64, secs % 86_400);
     let z = days + 719_468;
     let era = z.div_euclid(146_097);
@@ -540,6 +545,17 @@ fn utc(secs: u64) -> String {
     let (d, m) = (doy - (153 * mp + 2) / 5 + 1, if mp < 10 { mp + 3 } else { mp - 9 });
     let y = yoe + era * 400 + i64::from(m <= 2);
     format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z", s / 3600, s / 60 % 60, s % 60)
+}
+
+/// The ms since the epoch of a UTC time written as `utc` writes it.
+pub fn utc_ms(text: &str) -> Option<u64> {
+    let n = |r: std::ops::Range<usize>| text.get(r)?.parse::<i64>().ok();
+    let (y, m, d) = (n(0..4)?, n(5..7)?, n(8..10)?);
+    let (y, m) = if m <= 2 { (y - 1, m + 9) } else { (y, m - 3) };
+    let (era, yoe) = (y.div_euclid(400), y.rem_euclid(400));
+    let days = era * 146_097 + yoe * 365 + yoe / 4 - yoe / 100 + (153 * m + 2) / 5 + d - 1 - 719_468;
+    let secs = days * 86_400 + n(11..13)? * 3600 + n(14..16)? * 60 + n(17..19)?;
+    u64::try_from(secs).ok()?.checked_mul(1000)
 }
 
 #[cfg(test)]
@@ -556,6 +572,7 @@ mod tests {
             (4_102_444_799, "2099-12-31T23:59:59Z"),
         ] {
             assert_eq!(utc(secs), is);
+            assert_eq!(super::utc_ms(is), Some(secs * 1000));
         }
     }
 }
