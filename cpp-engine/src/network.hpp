@@ -1,0 +1,47 @@
+// The network file (SPEC 2), for the kinds and options this engine runs so far.
+#pragma once
+
+#include "json.hpp"
+
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+namespace neuron {
+
+// The file is not a valid network (SPEC 2.7): the engine refuses it.
+struct Invalid : std::runtime_error {
+    using std::runtime_error::runtime_error;
+};
+
+// The file, a fixture or a script uses something this engine does not do yet.
+// Never a refusal: a fixture that meets one fails, whatever it expects.
+struct Unsupported : std::runtime_error {
+    explicit Unsupported(const std::string& what) : std::runtime_error("unsupported: " + what) {}
+};
+
+enum class Kind { Source, Run };
+
+struct Neuron {
+    std::string id;
+    Kind kind = Kind::Run;
+    std::vector<std::string> command;
+    int64_t threshold = 1;
+    int64_t within = 10000;
+    std::optional<int64_t> max_hops;
+    int64_t timeout = 30000;
+    std::vector<size_t> out;  // targets, in link order
+};
+
+struct Network {
+    std::string name;
+    std::vector<Neuron> neurons;
+    std::optional<size_t> index(const std::string& id) const;
+};
+
+// Reads and checks a network file. Throws Invalid, Unsupported or ParseError.
+Network load_network(const std::string& path);
+Network check_network(const Json& file);
+
+}  // namespace neuron
