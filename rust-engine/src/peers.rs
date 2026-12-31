@@ -35,7 +35,7 @@
 use crate::engine::{Engine, GraphOut, HostedCall, HostedReq};
 use crate::host::{self, L0Out};
 use crate::json::{self, Obj, Value};
-use crate::net::{Kind, NetFiles, Network};
+use crate::net::{Kind, May, NetFiles, Network};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream, ToSocketAddrs};
@@ -79,6 +79,74 @@ fn too_long(reply: &Value, req: &CallReq) -> Option<String> {
         )
     })
 }
+/// Why a call or a start of a confined run cannot go to this peer, if it
+/// cannot: every connection's own hello is looked at, for a peer may have been
+/// started again, without `--confine`, since the run asked it (SPEC 2.9).
+fn unheld(reply: &Value, confined: bool, node: &str) -> Option<String> {
+    let confines = reply.get("confines").and_then(Value::as_bool) == Some(true);
+    (confined && !confines).then(|| format!("it does not confine what it runs (`peer --confine`), and '{node}' is in a confined run"))
+}
+
+/// The machine's confine file, of a worker started with `--confine`: every
+/// program it starts is held to the `may` its call or start carries, and to
+/// the baseline alone when that carries none (decision 0047). One per process.
+static CONFINE: std::sync::OnceLock<crate::confine::Confine> = std::sync::OnceLock::new();
+
+/// A `may` as the wire carries it, and back. What is not a string grants
+/// nothing.
+fn may_value(may: &May) -> Value {
+    let list = |name: &str| Value::Arr(may.member(name).iter().map(|e| Value::Str(e.clone())).collect());
+    Value::Obj(crate::net::MAY_MEMBERS.iter().map(|m| (m.to_string(), list(m))).collect())
+}
+
+fn may_of(told: &Value) -> May {
+    let list = |name: &str| {
+        let entries = told.get("may").and_then(|m| m.get(name)).and_then(Value::as_arr).unwrap_or(&[]);
+        entries.iter().filter_map(|e| e.as_str().map(str::to_string)).collect()
+    };
+    May {
+        connect: list("connect"),
+        listen: list("listen"),
+        read: list("read"),
+        write: list("write"),
+    }
+}
+
+/// What a worker starts for a call or a serve start `told`.
+fn held_here(told: &Value, argv: Vec<String>, cwd: Option<&Path>) -> Result<crate::confine::Held, String> {
+    let Some(confine) = CONFINE.get() else {
+        return Ok(crate::confine::Held::free(argv));
+    };
+    let node = told.get("node").and_then(Value::as_str).unwrap_or("a call");
+    confine.wrap(node, &argv, cwd.unwrap_or(Path::new(".")), Some(&may_of(told)))
+}
+
+/// The answer to `holds`: whether this worker can hold every program the run
+/// means to start here, and the first it cannot.
+fn holds_here(asked: &Value) -> Value {
+    let answer = |ok: bool| Obj::new().str("type", "holds").set("ok", Value::Bool(ok));
+    let Some(confine) = CONFINE.get() else {
+        return answer(false).str("error", "it does not confine what it runs").build();
+    };
+    for p in asked.get("programs").and_then(Value::as_arr).unwrap_or(&[]) {
+        let text = |name: &str| p.get(name).and_then(Value::as_str).unwrap_or("");
+        let cwd = cwd_here(p.get("cwd")).unwrap_or_default();
+        if let Err(why) = confine.can_hold(text("node"), text("program"), &cwd, Some(&may_of(p))) {
+            return answer(false).str("error", why).build();
+        }
+    }
+    answer(true).build()
+}
+
+/// A program a confined run means to start on a peer.
+#[derive(Clone, PartialEq)]
+pub struct Meant {
+    pub node: String,
+    pub program: String,
+    pub cwd: Option<PathBuf>,
+    pub may: May,
+}
+
 /// The most targets one `calls` (or `signals`) line carries; a forward to more
 /// neurons on one peer crosses as several lines.
 const MULTICAST_MAX: usize = 1024;
@@ -207,6 +275,10 @@ pub struct CallReq {
     /// What the driver expects the peer to be: `false` a program worker,
     /// `true` a peer that is one neuron. The handshake must agree.
     pub graph: bool,
+    /// What the program may touch, for a peer that confines.
+    pub may: Option<May>,
+    /// The run is confined: a peer that is not gets no call.
+    pub confined: bool,
 }
 
 /// What one serve start carries (decision 0013, P1): the program's argv as
@@ -227,6 +299,9 @@ pub struct ServeReq {
     /// Not the run's first start of it: the engine tries again by itself, so
     /// a peer that says nothing is given up soon.
     pub again: bool,
+    /// As a call's.
+    pub may: Option<May>,
+    pub confined: bool,
 }
 
 /// One hosted serve (decision 0013, P1): the connection the driver keeps for
@@ -450,6 +525,9 @@ impl Hosted {
             if let Some(n) = at_once {
                 eng.set_at_once(n);
             }
+            if let Some(confine) = CONFINE.get() {
+                eng.set_confine(confine.clone());
+            }
             // The journal is read again for each engine, so a replanted graph
             // starts from what the last one wrote (4.5.2).
             if let Some(journal) = &journal {
@@ -465,8 +543,9 @@ impl Hosted {
         };
         let (reqs, taken) = std::sync::mpsc::channel::<HostedReq>();
         let mut first = plant();
-        // A worker given a journal the graph does not agree with does not start.
-        if let (true, Err(why)) = (journal_given, &first) {
+        // A worker given a journal the graph does not agree with does not start,
+        // nor one that says it confines and cannot hold the graph's programs.
+        if let (true, Err(why)) = (journal_given || CONFINE.get().is_some(), &first) {
             host::say(&format!("peer {}: cannot host the network: {}", name, why));
             std::process::exit(1);
         }
@@ -711,6 +790,54 @@ impl Peers {
             pending: HashMap::new(),
             serve_pending: HashMap::new(),
         })
+    }
+
+    /// Ask every peer a confined run uses whether it confines what it runs, and
+    /// can hold the programs meant for it (SPEC 2.9). Asked before anything
+    /// starts: one that does not, cannot, or does not answer refuses the run.
+    pub fn ask_to_hold(&self, meant: &[(usize, Vec<Meant>)]) -> Result<(), String> {
+        for (peer, programs) in meant {
+            let p = &self.list[*peer];
+            let said = |why: String| format!("peer {}: {}", p.name, why);
+            let Opened {
+                mut stream,
+                mut reader,
+                reply,
+            } = open_conn(p, &self.local, 2, CONNECT_MS, false, |_| true).map_err(|e| said(e.why()))?;
+            if reply.get("confines").and_then(Value::as_bool) != Some(true) {
+                return Err(said(
+                    "it does not confine what it runs (`peer --confine`), and a run is confined everywhere or refused (SPEC 2.9)".into(),
+                ));
+            }
+            if programs.is_empty() {
+                continue;
+            }
+            let one = |m: &Meant| {
+                Obj::new()
+                    .str("node", m.node.clone())
+                    .str("program", m.program.clone())
+                    .set_if("cwd", m.cwd.as_ref().map(|c| Value::Str(c.to_string_lossy().to_string())))
+                    .set("may", may_value(&m.may))
+                    .build()
+            };
+            for part in programs.chunks(MULTICAST_MAX) {
+                let ask = Obj::new()
+                    .str("type", "holds")
+                    .set("programs", Value::Arr(part.iter().map(one).collect()))
+                    .build();
+                write_line(&mut stream, &ask).map_err(said)?;
+                let text = read_line(&mut reader, WIRE_CAP).map_err(said)?;
+                let answer = json::parse(&text).map_err(|e| said(format!("its answer is not JSON ({e})")))?;
+                if answer.get("ok").and_then(Value::as_bool) != Some(true) {
+                    let why = answer
+                        .get("error")
+                        .and_then(Value::as_str)
+                        .unwrap_or("it cannot hold the run's programs");
+                    return Err(said(why.to_string()));
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Dispatch one level 0 call to peer `peer`. The call is held until the
@@ -1084,7 +1211,7 @@ fn dispatch(p: &Peer, local: &str, req: &CallReq, call: &Call, pre: Option<Opene
             p.name, mode, want
         ));
     }
-    if let Some(why) = too_long(&reply, req) {
+    if let Some(why) = too_long(&reply, req).or_else(|| unheld(&reply, req.confined, &req.node)) {
         return fail(why);
     }
     // The call goes out only if no cancel for it is already in: `cancel` marks
@@ -1137,6 +1264,9 @@ fn target_fields(req: &CallReq) -> Vec<(&'static str, Value)> {
     }
     f.push(("env", strs(&req.env)));
     f.push(("timeout", Value::Int(req.timeout as i64)));
+    if let Some(may) = &req.may {
+        f.push(("may", may_value(may)));
+    }
     f
 }
 
@@ -1291,7 +1421,7 @@ impl Link {
                     c.report(exit_127(&self.p.name, &why), false, false);
                     continue;
                 }
-                if let Some(why) = too_long(&m.hello, &c.req) {
+                if let Some(why) = too_long(&m.hello, &c.req).or_else(|| unheld(&m.hello, c.req.confined, &c.req.node)) {
                     c.report(exit_127(&self.p.name, &why), false, false);
                     continue;
                 }
@@ -1718,6 +1848,9 @@ fn serve_dispatch(p: &Peer, local: &str, init: ServeDispatchInit, post: host::Po
             p.name, mode
         ));
     }
+    if let Some(why) = unheld(&reply, req.confined, &req.node) {
+        return start_failed(why);
+    }
     let start_line = Obj::new()
         .str("type", "serve_start")
         .str("node", req.node.clone())
@@ -1725,6 +1858,7 @@ fn serve_dispatch(p: &Peer, local: &str, init: ServeDispatchInit, post: host::Po
         .set_if("cwd", req.cwd.as_ref().map(|c| Value::Str(c.to_string_lossy().to_string())))
         .set("env", Value::Arr(req.env.iter().map(|a| Value::Str(a.clone())).collect()))
         .str("hello", req.hello.clone())
+        .set_if("may", req.may.as_ref().map(may_value))
         .build();
     if let Err(e) = write_line(&mut stream, &start_line) {
         return away(e);
@@ -1852,6 +1986,7 @@ pub fn main(args: &[String]) {
     let mut stream: Option<String> = None;
     let mut at_once: Option<u64> = None;
     let mut journal: Option<String> = None;
+    let mut confine: Option<String> = None;
     let mut serve_host = false;
     let mut on_panic = OnPanic::End;
     let mut i = 0;
@@ -1877,6 +2012,7 @@ pub fn main(args: &[String]) {
             "--network" => network = Some(args[i + 1].clone()),
             "--peers" => peers = Some(args[i + 1].clone()),
             "--stream" => stream = Some(args[i + 1].clone()),
+            "--confine" => confine = Some(args[i + 1].clone()),
             "--journal" => journal = Some(args[i + 1].clone()),
             "--at-once" => match args[i + 1].parse::<u64>() {
                 Ok(n) if n >= 1 => at_once = Some(n),
@@ -1910,6 +2046,19 @@ pub fn main(args: &[String]) {
     // each program once, for the driver that asked, and has none to count.
     if at_once.is_some() && serve_host {
         usage();
+    }
+    // Refused at the start, as a run is: a worker that cannot confine does not
+    // say later that it does.
+    if let Some(file) = &confine {
+        match crate::confine::Confine::supported().and_then(|()| crate::confine::Confine::load(file)) {
+            Ok(c) => {
+                let _ = CONFINE.set(c);
+            }
+            Err(why) => {
+                host::say(&format!("peer {}: cannot confine: {}", name, why));
+                std::process::exit(1);
+            }
+        }
     }
     // A worker that runs programs holds the cap itself; a worker that hosts
     // a file gives it to the file's engine.
@@ -1995,10 +2144,10 @@ pub fn main(args: &[String]) {
 }
 
 fn usage() -> ! {
-    host::say("usage: neuron-engine peer --listen <host:port> --token <hex> [--name <name>] [--at-once <n>]");
-    host::say("       neuron-engine peer --listen <host:port> --token <hex> [--name <name>] --serve");
+    host::say("usage: neuron-engine peer --listen <host:port> --token <hex> [--name <name>] [--at-once <n>] [--confine <json>]");
+    host::say("       neuron-engine peer --listen <host:port> --token <hex> [--name <name>] --serve [--confine <json>]");
     host::say(
-        "       neuron-engine peer --listen <host:port> --token <hex> --network <file> [--peers <json>] [--stream <path[.gz]>] [--journal <file>] [--at-once <n>] [--replant]",
+        "       neuron-engine peer --listen <host:port> --token <hex> --network <file> [--peers <json>] [--stream <path[.gz]>] [--journal <file>] [--at-once <n>] [--replant] [--confine <json>]",
     );
     std::process::exit(2);
 }
@@ -2042,6 +2191,7 @@ fn handshake(stream: TcpStream, token: &str, name: &str, mode: &str, max: Option
         .str("mode", mode.to_string())
         .set("ok", Value::Bool(true))
         .int("longest", LONGEST_MS as i64)
+        .set_if("confines", CONFINE.get().map(|_| Value::Bool(true)))
         .set_if("maxInflight", max.filter(|_| v == 2).map(|m| Value::Int(m as i64)))
         .build();
     if write_line(&mut writer, &ok).is_err() {
@@ -2250,6 +2400,11 @@ fn serve_mux(mut reader: BufReader<TcpStream>, writer: TcpStream, name: &str, gr
     while let Ok(Ok(msg)) = read_line(&mut reader, WIRE_CAP).map(|l| json::parse(&l)) {
         match msg.get("type").and_then(Value::as_str) {
             Some("call") => run(msg),
+            Some("holds") => {
+                if let Ok(mut w) = writer.lock() {
+                    let _ = write_or_hang_up(&mut w, &holds_here(&msg));
+                }
+            }
             Some("calls") => {
                 let input = msg.get("input").cloned().unwrap_or(Value::Null);
                 for t in msg.get("targets").and_then(Value::as_arr).unwrap_or(&[]) {
@@ -2319,13 +2474,23 @@ fn serve_host_conn(stream: TcpStream, token: &str, name: &str) {
     let Some((mut reader, mut writer, _)) = handshake(stream, token, name, "serve", None) else {
         return;
     };
-    let mut line = String::new();
-    match BufRead::read_line(&mut reader, &mut line) {
-        Ok(0) | Err(_) => return,
-        Ok(_) => {}
-    }
-    let Ok(start) = json::parse(&line) else {
-        return;
+    // What a confined run asks first comes in as many lines as it needs, on a
+    // connection of its own.
+    let start = loop {
+        let mut line = String::new();
+        match BufRead::read_line(&mut reader, &mut line) {
+            Ok(0) | Err(_) => return,
+            Ok(_) => {}
+        }
+        let Ok(start) = json::parse(&line) else {
+            return;
+        };
+        if start.get("type").and_then(Value::as_str) != Some("holds") {
+            break start;
+        }
+        if write_line(&mut writer, &holds_here(&start)).is_err() {
+            return;
+        }
     };
     // The handshake's read timeout covers the start line and no more: an idle
     // serve, or one at work on a long call, has nothing to say for as long as
@@ -2351,28 +2516,28 @@ fn serve_host_conn(stream: TcpStream, token: &str, name: &str) {
     // engine's lines, stdout re-read as protocol lines, stderr kept for a
     // crash's head (6.1).
     let l1host = Arc::new(Mutex::new(host::Host::new()));
-    let gid =
-        match l1host
-            .lock()
-            .expect("the serve's host")
-            .l1_begin(0, 1, &hello, &crate::confine::Held::free(argv), cwd.as_deref(), &env, &[])
-        {
-            Ok(gid) => gid,
-            Err(why) => {
-                // A start that never began: the reply says so, the driver's
-                // engine refuses or restarts for the reason it carries (3.2,
-                // Appendix C), and this worker's stderr keeps the cause too (a
-                // log line that cannot be written is dropped, never a panic).
-                let reply = Obj::new()
-                    .str("type", "serve_start")
-                    .set("ok", Value::Bool(false))
-                    .str("error", why.clone())
-                    .build();
-                let _ = write_line(&mut writer, &reply);
-                let _ = writeln!(std::io::stderr(), "peer {}: serve {:?} did not start: {}", name, node, why);
-                return;
-            }
-        };
+    let held = held_here(&start, argv, cwd.as_deref());
+    let begun = held.as_ref().map_err(String::clone).and_then(|held| {
+        let mut host = l1host.lock().expect("the serve's host");
+        host.l1_begin(0, 1, &hello, held, cwd.as_deref(), &env, &[])
+    });
+    let gid = match begun {
+        Ok(gid) => gid,
+        Err(why) => {
+            // A start that never began: the reply says so, the driver's
+            // engine refuses or restarts for the reason it carries (3.2,
+            // Appendix C), and this worker's stderr keeps the cause too (a
+            // log line that cannot be written is dropped, never a panic).
+            let reply = Obj::new()
+                .str("type", "serve_start")
+                .set("ok", Value::Bool(false))
+                .str("error", why.clone())
+                .build();
+            let _ = write_line(&mut writer, &reply);
+            let _ = writeln!(std::io::stderr(), "peer {}: serve {:?} did not start: {}", name, node, why);
+            return;
+        }
+    };
     let ok = Obj::new().str("type", "serve_start").set("ok", Value::Bool(true)).build();
     if write_line(&mut writer, &ok).is_err() {
         stop_serve(&l1host, gid);
@@ -2652,7 +2817,12 @@ fn execute_program(call: &Value, name: &str, cancels: &Mutex<HashSet<i64>>, dead
         },
     };
     let mut host = host::Host::new();
-    if let Err(why) = host.l0_begin(0, &crate::confine::Held::free(argv), cwd.as_deref(), &env, &[], input.as_bytes()) {
+    let held = held_here(call, argv, cwd.as_deref());
+    let begun = held
+        .as_ref()
+        .map_err(String::clone)
+        .and_then(|held| host.l0_begin(0, held, cwd.as_deref(), &env, &[], input.as_bytes()));
+    if let Err(why) = begun {
         return reply(outcome_json(&L0Out::Exit { code: 127, stderr: why }), false);
     }
     // The worker's backstop: the engine's timeout owns the call, so a program

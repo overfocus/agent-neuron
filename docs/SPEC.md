@@ -605,7 +605,14 @@ confinement should be the default is not decided in this version.
 **It fails closed.** A confined run MUST be refused, before any process starts, when the engine
 cannot hold some program to its `may`: on a platform where it has no mechanism, for a `may` entry
 its mechanism cannot enforce, or for a program it would start somewhere it cannot confine. An
-engine MUST NOT run part of a network confined and the rest not.
+engine MUST NOT run part of a network confined and the rest not. A program that cannot be found when the run
+starts fails as it does unconfined (6.1), and MUST NOT be started later, held to nothing, if it has appeared since.
+
+**Programs on another machine.** An engine that has some programs run by another (the Rust engine's `run --peers`)
+MUST have them confined there, or refuse the run. Before any process starts it MUST ask each engine it will use whether it
+confines what it runs, and whether it can hold each program meant for it to its `may`; a no, or no answer, refuses the
+run. It MUST NOT send a call or a start to an engine that, when asked again on that connection, no longer says that it
+confines. The answer is that engine's word, as its outcomes are. Paths are read on the machine where the program runs.
 
 **The baseline.** Whatever its `may` says, a confined program has:
 
@@ -626,7 +633,8 @@ no `may` has the baseline alone.
 
 **Paths.** A `read` or `write` entry is resolved against the neuron's working directory when
 relative. It grants the file it names, or, if it names a directory, the whole tree below it. It is
-resolved through symbolic links when the program starts; an entry whose last part does not exist
+resolved through symbolic links once, when the run starts (or when a machine that runs programs for others first sees it), and a link put there
+later does not move it; an entry whose last part does not exist
 yet is granted as written under its resolved parent, so a program may create the file it declares; an engine
 whose mechanism can grant only what is there refuses the run, as above.
 `write` does not include `read`: a neuron that does both declares both.

@@ -131,9 +131,10 @@ the next call opens another.
 
 | Message | Direction | Carries |
 |---|---|---|
-| `hello` | both | peer name, `v`, the network tree's digest (FNV-1a over the file text: agreement, not authentication), the neurons it hosts; the worker's answer says `longest`, the longest call it runs in ms (decision 0042) |
-| `call` | driver to host | signal id, trace id, node id, hops, payload, replaces key, timeout, cost, `effect` (as built: `id`, `node`, `argv`, `cwd`, `env`, `input`, `timeout`) |
-| `calls` *(v2)* | driver to host | one `input` and a list of targets (`id`, `node`, `argv`, `cwd`, `env`, `timeout`): the calls of one forward to many neurons on this peer; each is answered by its own `done` |
+| `hello` | both | peer name, `v`, the network tree's digest (FNV-1a over the file text: agreement, not authentication), the neurons it hosts; the worker's answer says `longest`, the longest call it runs in ms (decision 0042), and `confines: true` when it holds what it runs to its `may` (`peer --confine`, decision 0047) |
+| `call` | driver to host | signal id, trace id, node id, hops, payload, replaces key, timeout, cost, `effect` (as built: `id`, `node`, `argv`, `cwd`, `env`, `input`, `timeout`, `may`) |
+| `holds` *(v2)* | driver to host, and back | before a confined run starts anything: the programs meant for this peer, each `node`, `program`, `cwd` and `may`; the answer is `ok`, or `error` with the first it cannot hold (decision 0047) |
+| `calls` *(v2)* | driver to host | one `input` and a list of targets (`id`, `node`, `argv`, `cwd`, `env`, `timeout`, `may`): the calls of one forward to many neurons on this peer; each is answered by its own `done` |
 | `signals` *(v2)* | driver to a serve host | one `common` (the signal's fields but `re`, `as`, `args`) and a list of `{re, as, args}`: the signals of one forward to the entries of a shared process |
 | `answer` / `quiet` / `error` | host to driver | payload, `to` resolved by the driver, replaces key; or the 6.1 code and message prefix |
 | `cancel` | driver to host | signal id, the reason (stale, timeout) |
@@ -188,6 +189,21 @@ entry's count, or over something not counted, when it is read against the networ
 one `calls` (or `signals`) line per forward on one connection (wire 2). The entries of a shared `serve` file
 (SPEC 2.10) placed on one peer are one process there, so a shared file on several places is one process for
 each place.
+
+## Confining what a peer runs (decision 0047)
+
+`peer --confine <file>` holds every program the peer starts to the `may` its call or start carries, with that machine's own
+`tools`; one that carries none has the baseline of SPEC 2.9 alone. It does so whether or not the run asked. With `--network` it holds
+the hosted file's programs to that file's own `may`s, and does not start if it cannot. `run --confine --peers` asks every peer it uses
+first and is refused if one does not confine, cannot hold a program, or does not answer; each later connection is checked again by its hello.
+
+This is the peer's word, not proof. The `may` comes with the call, so **whoever has the token still chooses what a program may touch**;
+a ceiling in the peer's own file is not built.
+
+A path is resolved once, when the peer first sees it, and kept for the peer's life, so a link a program puts in a folder's place moves no later grant. A
+folder you move by changing a link (`current` to a new release) needs the peer started again. A confined run has all its paths looked at before it
+starts; a run that does not ask has each looked at with its first call. Two graph peers that both confine cannot place neurons on each other: each asks the
+other before it starts.
 
 ## Fixtures never open sockets
 
