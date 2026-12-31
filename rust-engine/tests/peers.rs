@@ -1408,6 +1408,32 @@ fn without_ms(events: Vec<Value>) -> Vec<Value> {
         .collect()
 }
 
+/// What a placed program says it used comes back with its outcome (10.4): the
+/// 1 that the first call left of its 2 lets the second one start.
+#[test]
+fn a_placed_call_says_what_it_used() {
+    let temp = Temp::new("claims");
+    let net = temp.write(
+        "net.json",
+        &BUDGETED.replacen(
+            r#""run": ["/bin/cat"], "cost": {"credits": 2}"#,
+            r#""run": ["/bin/sh", "-c", "echo '{\"credits\":1}' >&3; cat"], "cost": {"credits": 2}, "claims": true"#,
+            1,
+        ),
+    );
+    let inputs = temp.write("inputs.jsonl", INPUTS);
+    let port = free_port();
+    let _peer = start_worker(port, TOKEN, "b", &[], &[]);
+    let peers = temp.write("peers.json", &peers_text(port, TOKEN, r#"{"a": "b", "b": "b"}"#));
+    let args = ["--peers", peers.to_str().expect("a path")];
+    let out = run(&temp, &net, &inputs, &temp.path("remote.json"), &args, &[]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let trace = std::fs::read_to_string(temp.path("remote.json")).expect("the trace");
+    assert!(trace.contains("\"basis\":\"measured\""), "{trace}");
+    assert!(!trace.contains("\"code\":\"budget\""), "the second call could start: {trace}");
+    assert!(trace.contains("\"remaining\":{\"credits\":0}"), "{trace}");
+}
+
 #[test]
 fn a_remote_call_reserves_commits_and_refuses_the_second_under_a_budget() {
     let temp = Temp::new("budget");
@@ -4974,8 +5000,27 @@ fn a_peer_takes_a_call_that_may_last_longer_than_an_hour() {
 /// either wire version.
 #[test]
 fn a_call_a_peer_would_cut_short_is_not_sent() {
+    let why = "it runs a call for at most 3600000 ms, and 'job' may take 7200000 ms";
+    not_sent_to_an_older_worker("cut-short", why, long_call_net);
+}
+
+/// A worker from before decision 0047 gives the program no descriptor 3, and
+/// one that writes there would fail for it.
+#[test]
+fn a_call_that_may_claim_is_not_sent_to_an_older_worker() {
+    let why = "its engine does not know `claims`, and 'job' may say what it used: update the peer's engine";
+    not_sent_to_an_older_worker("deaf", why, |temp| {
+        temp.write(
+            "net.json",
+            r#"{"version": 0, "name": "deaf", "budget": {"cents": 9}, "neurons": [{"id": "src", "source": true},
+  {"id": "job", "run": ["/bin/cat"], "cost": {"cents": 2}, "claims": true}], "links": [{"from": "src", "to": "job"}]}"#,
+        )
+    });
+}
+
+fn not_sent_to_an_older_worker(tag: &str, why: &str, net: impl Fn(&Temp) -> PathBuf) {
     for v in [1u64, 2] {
-        let temp = Temp::new(&format!("cut-short-{v}"));
+        let temp = Temp::new(&format!("{tag}-{v}"));
         let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).expect("a port");
         let port = listener.local_addr().expect("its address").port();
         let (tx, sent) = std::sync::mpsc::channel::<String>();
@@ -5001,16 +5046,13 @@ fn a_call_a_peer_would_cut_short_is_not_sent() {
                 }
             }
         });
-        let net = long_call_net(&temp);
+        let net = net(&temp);
         let inputs = temp.write("inputs.jsonl", "{\"at\":0,\"source\":\"src\",\"payload\":1}\n");
         let peers = temp.write("peers.json", &peers_text(port, TOKEN, r#"{"job": "b"}"#));
         let trace = temp.path("trace.json");
         run(&temp, &net, &inputs, &trace, &["--peers", peers.to_str().unwrap()], &[]);
         let said = std::fs::read_to_string(&trace).expect("a trace");
-        assert!(
-            said.contains("it runs a call for at most 3600000 ms, and 'job' may take 7200000 ms"),
-            "v{v}: {said}"
-        );
+        assert!(said.contains(why), "v{v}: {said}");
         assert!(sent.try_recv().is_err(), "v{v}: the call was sent");
     }
 }

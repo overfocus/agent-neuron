@@ -1,0 +1,19 @@
+{
+  "fixture": 0,
+  "description": "A reply that breaks the protocol is no reply, and its claim is no claim (6.1, 10.4).",
+  "notes": true,
+  "finished": true,
+  "inputs": [
+    {"at":0,"source":"s","payload":1}
+  ],
+  "script": {
+    "a": {"calls":[{"after":10,"reply":{"answer":2,"to":["nobody"],"used":{"credits":1}}}]}
+  },
+  "expect": [
+    {"type":"signal","t":0,"id":"#1","from":"s","to":["a"],"trace":"#1","hops":0,"payload":{"type":"json","data":1}},
+    {"type":"note","t":0,"neuron":"a","what":"reserve","units":{"credits":6}},
+    {"type":"note","t":10,"neuron":"a","what":"commit","units":{"credits":6},"ms":10,"basis":"estimated"},
+    {"type":"error","t":10,"id":"#1","from":"s","to":["a"],"trace":"#1","hops":0,"neuron":"a","message":"protocol:","code":"protocol","payload":{"type":"json","data":1}},
+    {"type":"finished","t":10,"trace":"#1","status":"done","remaining":{"credits":4}}
+  ]
+}

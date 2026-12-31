@@ -1,0 +1,27 @@
+{
+  "fixture": 0,
+  "description": "A level 1 neuron puts `used` on its answer, its quiet and its error: all three are measured (3.2, 10.4).",
+  "notes": true,
+  "finished": true,
+  "inputs": [
+    {"at":0,"source":"s","payload":1}
+  ],
+  "script": {
+    "a": {"calls":[{"after":10,"reply":{"answer":2,"used":{"credits":0}}}]},
+    "b": {"calls":[{"after":20,"reply":{"quiet":true,"used":{"credits":1}}}]},
+    "c": {"calls":[{"after":30,"reply":{"error":"no","used":{"credits":2}}}]}
+  },
+  "expect": [
+    {"type":"signal","t":0,"id":"#1","from":"s","to":["a","b","c"],"trace":"#1","hops":0,"payload":{"type":"json","data":1}},
+    {"type":"note","t":0,"neuron":"a","what":"reserve","units":{"credits":3}},
+    {"type":"note","t":0,"neuron":"b","what":"reserve","units":{"credits":3}},
+    {"type":"note","t":0,"neuron":"c","what":"reserve","units":{"credits":3}},
+    {"type":"note","t":10,"neuron":"a","what":"commit","units":{"credits":0},"ms":10,"basis":"measured"},
+    {"type":"answer","t":10,"id":"#2","from":"a","to":["s"],"trace":"#1","replyTo":"#1","hops":1,"payload":{"type":"json","data":2}},
+    {"type":"note","t":20,"neuron":"b","what":"commit","units":{"credits":1},"ms":20,"basis":"measured"},
+    {"type":"quiet","t":20,"id":"#3","from":"b","to":["s"],"trace":"#1","replyTo":"#1","hops":1},
+    {"type":"note","t":30,"neuron":"c","what":"commit","units":{"credits":2},"ms":30,"basis":"measured"},
+    {"type":"error","t":30,"id":"#1","from":"s","to":["a","b","c"],"trace":"#1","hops":0,"neuron":"c","message":"no","code":"neuron","payload":{"type":"json","data":1}},
+    {"type":"finished","t":30,"trace":"#1","status":"done","remaining":{"credits":7}}
+  ]
+}

@@ -197,6 +197,8 @@ struct Work {
     reported: bool,
     /// Budget: the pool this work reserved from.
     pool: Option<u64>,
+    /// What the call's program says it used, judged and believed (10.4).
+    used: Option<Units>,
     reserved: bool,
     committed: bool,
     reserve_at: u64,
@@ -219,6 +221,31 @@ struct Work {
     desk: Option<String>,
 }
 
+/// The commits of one pool.
+#[derive(Default)]
+struct Books {
+    /// Calls that reserved and have not committed.
+    open: usize,
+    /// A commit took a claim, and one took a reservation that was not 0.
+    measured: bool,
+    estimated: bool,
+    spent: Units,
+}
+
+/// What an object of units to whole numbers claims against `cost`: each unit of
+/// the cost, a unit it leaves out at its reservation. `None` is no claim: not
+/// such an object, an empty one, or one that names a unit the cost has not.
+fn claim_of(said: &Value, cost: &Units) -> Option<Units> {
+    let Value::Obj(fields) = said else { return None };
+    let whole = |v: &Value| v.as_u64().filter(|n| *n < 1 << 53).map(|n| n as i64);
+    let ok = |(u, v): &(String, Value)| whole(v).is_some() && cost.iter().any(|(cu, _)| cu == u);
+    if fields.is_empty() || !fields.iter().all(ok) {
+        return None;
+    }
+    let amount = |u: &str| fields.iter().find(|(f, _)| f == u).and_then(|(_, v)| whole(v));
+    Some(cost.iter().map(|(u, held)| (u.clone(), amount(u).unwrap_or(*held))).collect())
+}
+
 impl Work {
     /// What a let-go record reads as: done, its trace forgotten, emptied.
     fn ghost() -> Work {
@@ -237,6 +264,7 @@ impl Work {
             stale_marked: false,
             reported: true,
             pool: None,
+            used: None,
             reserved: false,
             committed: true,
             reserve_at: 0,
@@ -623,6 +651,8 @@ struct INode {
     /// and given to it as one call.
     gather: bool,
     cost: Option<Units>,
+    /// Its program is believed about what a call used (10.4).
+    claims: bool,
     out: Vec<usize>,
     prog: String,
     /// The program of a `run` or `serve` neuron, and the working directory it
@@ -942,6 +972,8 @@ pub struct Engine {
     /// at the step's end, after the step's forwards are delivered.
     gather_due: Vec<u64>,
     pools: HashMap<u64, Units>, // trace -> the pool
+    /// What was spent of each pool inside a composed call, for its commit (10.5).
+    books: HashMap<u64, Books>,
     stale: BTreeMap<(ScopeKey, String, String), Vec<StaleEnt>>,
     /// The traces not yet finished, each with the order it began in (the
     /// order `finished` is announced in when several finish at once).
@@ -1135,6 +1167,7 @@ impl Engine {
             gather_closed: HashMap::new(),
             gather_due: Vec::new(),
             pools: HashMap::new(),
+            books: HashMap::new(),
             stale: BTreeMap::new(),
             traces: HashMap::new(),
             quiet: BTreeMap::new(),
@@ -1847,6 +1880,7 @@ impl Engine {
             retry: None,
             gather: false,
             cost: None,
+            claims: false,
             out: Vec::new(),
             prog: id,
             cmd: crate::confine::Held::default(),
@@ -1940,6 +1974,7 @@ impl Engine {
                 }
                 _ => crate::confine::Held::free(cmd),
             };
+            let cmd = cmd.claiming(n.opts.claims && matches!(n.kind, Kind::Run(_)));
             if inst != 0 && n.opts.effect {
                 self.inner_effects = true;
             }
@@ -1966,6 +2001,7 @@ impl Engine {
                 retry: n.opts.retry,
                 gather: n.opts.gather,
                 cost: n.opts.cost.clone(),
+                claims: n.opts.claims,
                 out: Vec::new(),
                 prog,
                 cmd,
@@ -2207,6 +2243,7 @@ impl Engine {
         let kept = self.sigs.len()
             + self.stale.len()
             + self.pools.len()
+            + self.books.len()
             + self.trace_sigs.len()
             + self.trace_works.len()
             + self.forget_later.len()
@@ -2558,7 +2595,7 @@ impl Engine {
         };
         self.now = self.now.max(m.t);
         match m.ev {
-            host::Ev::L0Done { l0, out, started } => self.host_l0_done(l0, out, started),
+            host::Ev::L0Done { l0, out, started, used } => self.host_l0_done(l0, out, started, used),
             host::Ev::L1Line { server, gen, line } => self.consume_line(server, gen, line),
             host::Ev::L1Down { server, gen, exited, lost } => self.host_l1_down(server, gen, exited, lost),
             host::Ev::ServeStartFailed { server, gen, why, away } => self.host_serve_start_failed(server, gen, why, away),
@@ -2770,6 +2807,9 @@ impl Engine {
                 } else {
                     self.harness_failure(format!("the reply of the level 0 call {} is not an outcome", work));
                 };
+                if !matches!(out, L0Out::Overlong) && get("crash").is_none() {
+                    self.claim(work, get("used"));
+                }
                 self.l0_finished(work, out);
                 self.finish_check(None);
             }
@@ -3314,6 +3354,7 @@ impl Engine {
         self.gather_of.retain(|sig, _| !sigs.contains(sig));
         self.gather_closed.retain(|_, (_, t)| *t != trace);
         self.pools.remove(&trace);
+        self.books.remove(&trace);
     }
 
     fn disp(&self, node: usize) -> String {
@@ -3879,6 +3920,7 @@ impl Engine {
             stale_marked: false,
             reported: false,
             pool,
+            used: None,
             reserved: false,
             committed: false,
             reserve_at: 0,
@@ -4077,7 +4119,7 @@ impl Engine {
         };
         let Some(pool) = self.pools.get(&trace) else { return Ok(()) };
         for (u, amt) in &cost {
-            let left = pool.iter().find(|(bu, _)| bu == u).map(|(_, v)| *v).unwrap_or(0);
+            let left = pool.iter().find(|(bu, _)| bu == u).map(|(_, v)| *v).unwrap_or(0).max(0);
             if left < *amt {
                 return Err(format!("budget: needs {} {}, {} left", amt, u, left));
             }
@@ -4102,6 +4144,7 @@ impl Engine {
                     }
                 }
                 self.works[work].reserved = true;
+                self.books.entry(trace).or_default().open += 1;
                 self.works[work].reserve_at = self.now;
                 let inst = self.nodes[node].inst;
                 let mut o = Obj::new()
@@ -4124,6 +4167,32 @@ impl Engine {
         }
         let node = self.works[work].node;
         if let Some(cost) = self.nodes[node].cost.clone() {
+            let used = self.works[work].used.take().or_else(|| self.used_inside(work, &cost));
+            let measured = used.is_some();
+            let spent = used.unwrap_or_else(|| cost.clone());
+            if let Some(trace) = self.works[work].pool {
+                // What was reserved and not used goes back; what was used
+                // beyond it comes out too. A pool below 0 is one that owes:
+                // everybody reads it as 0, and what comes back pays first (10.4).
+                if let Some(pool) = self.pools.get_mut(&trace) {
+                    for ((u, held), (_, amt)) in cost.iter().zip(&spent) {
+                        if let Some(entry) = pool.iter_mut().find(|(bu, _)| bu == u) {
+                            entry.1 = (entry.1 + held).saturating_sub(*amt);
+                        }
+                    }
+                }
+                if let Some(books) = self.books.get_mut(&trace) {
+                    books.open = books.open.saturating_sub(1);
+                    books.measured |= measured;
+                    books.estimated |= !measured && cost.iter().any(|(_, held)| *held > 0);
+                    for (u, amt) in &spent {
+                        match books.spent.iter_mut().find(|(bu, _)| bu == u) {
+                            Some(entry) => entry.1 = entry.1.saturating_add(*amt),
+                            None => books.spent.push((u.clone(), *amt)),
+                        }
+                    }
+                }
+            }
             let ms = self.now.saturating_sub(self.works[work].reserve_at) as i64;
             let inst = self.nodes[node].inst;
             let o = Obj::new()
@@ -4131,13 +4200,39 @@ impl Engine {
                 .int("t", self.now_t())
                 .str("neuron", self.nodes[node].display.clone())
                 .str("what", "commit")
-                .set("units", units_value(&cost))
+                .set("units", units_value(&spent))
                 .int("ms", ms)
-                .str("basis", "estimated")
+                .str("basis", if measured { "measured" } else { "estimated" })
                 .build();
             self.emit(inst, o);
         }
         self.works[work].committed = true;
+    }
+
+    /// What a composed call used, when its inside's own books say (10.5): every
+    /// call in it is over, one at least said what it used, and none that cost
+    /// anything did not. A unit the inner budget lacks stands as reserved.
+    fn used_inside(&self, work: usize, cost: &Units) -> Option<Units> {
+        let books = self.books.get(&self.works[work].inner_root?)?;
+        if books.open > 0 || !books.measured || books.estimated {
+            return None;
+        }
+        let inner = self.insts[self.inner_inst_of[&self.works[work].node] as usize].budget.as_ref()?;
+        let of = |units: &Units, u: &str| units.iter().find(|(bu, _)| bu == u).map(|(_, v)| *v);
+        let amount = |u: &str, held: i64| match of(inner, u) {
+            Some(_) => of(&books.spent, u).unwrap_or(0),
+            None => held,
+        };
+        Some(cost.iter().map(|(u, held)| (u.clone(), amount(u, *held))).collect())
+    }
+
+    /// What a program says a call used. Believed only of a neuron whose entry
+    /// says `claims`, and only when it is an object 10.4 allows.
+    fn claim(&mut self, work: usize, said: Option<&Value>) {
+        let node = &self.nodes[self.works[work].node];
+        if let (true, Some(said), Some(cost)) = (node.claims, said, &node.cost) {
+            self.works[work].used = claim_of(said, cost);
+        }
     }
 
     // -- Level 0 (SPEC 3.1) -------------------------------------------------
@@ -4196,6 +4291,7 @@ impl Engine {
                         input: input.clone(),
                         timeout: self.nodes[node].timeout,
                         graph: false,
+                        claims: self.nodes[node].claims,
                         may: self.nodes[node].may.clone(),
                         confined: self.confine.is_some(),
                     };
@@ -4441,8 +4537,8 @@ impl Engine {
     /// never started: `emit_fail_unstarted` keeps it an error even for an
     /// effect neuron, and the ambiguity of started work stays `unknown`
     /// (finding 8, 0014).
-    fn host_l0_done(&mut self, l0: usize, out: host::L0Out, started: bool) {
-        self.host_l0_over(l0, out, started);
+    fn host_l0_done(&mut self, l0: usize, out: host::L0Out, started: bool, used: Option<Value>) {
+        self.host_l0_over(l0, out, started, used);
         // The program's exit arrived and its call is over: nothing of it is
         // left on the machine. A cut call whose group outlives its leader
         // keeps its place until the grace's kill.
@@ -4451,7 +4547,7 @@ impl Engine {
         }
     }
 
-    fn host_l0_over(&mut self, l0: usize, out: host::L0Out, started: bool) {
+    fn host_l0_over(&mut self, l0: usize, out: host::L0Out, started: bool, used: Option<Value>) {
         let Some(p) = self.l0s.get(l0) else { return };
         let work = p.work;
         let kind = self.works[work].kind;
@@ -4484,6 +4580,7 @@ impl Engine {
             }
         }
         if still_running && !self.works[work].done {
+            let killed = matches!(out, host::L0Out::Signal { .. });
             let out = l0_out_of(out);
             // The peer was never reached, the handshake was refused, or the
             // peer refused the program's own start: nothing ran there, and
@@ -4495,6 +4592,11 @@ impl Engine {
                 self.set_done(work);
                 self.finish_check(None);
                 return;
+            }
+            // A program that was killed or wrote too much claims nothing, here
+            // or on a peer (10.4).
+            if started && !matches!(out, L0Out::Overlong) && !killed {
+                self.claim(work, used.as_ref());
             }
             self.l0_finished(work, out);
             // The call ended by itself, and what its program left in the group
@@ -5156,6 +5258,10 @@ fn script_lines(reply: &Value, re: u64) -> (Vec<Line>, bool, bool) {
                 .build(),
         ));
     }
+    // Written as given on the reply's own line, so a bad shape is no claim (10.4).
+    if let (Some(used), Some(Line::Obj(Value::Obj(line)))) = (get("used"), lines.last_mut()) {
+        line.push(("used".to_string(), used.clone()));
+    }
     if get("crash").is_some() {
         crash = true;
     }
@@ -5246,7 +5352,7 @@ fn units_value(units: &Units) -> Value {
 fn remaining_value(ceiling: &Units, pool: &Units) -> Value {
     let mut entries = Vec::new();
     for (u, _) in ceiling {
-        let amt = pool.iter().find(|(bu, _)| bu == u).map(|(_, v)| *v).unwrap_or(0);
+        let amt = pool.iter().find(|(bu, _)| bu == u).map(|(_, v)| *v).unwrap_or(0).max(0);
         entries.push((u.clone(), Value::Int(amt)));
     }
     Value::Obj(entries)
@@ -5690,6 +5796,15 @@ impl Engine {
         }
     }
 
+    /// Would this line be a reply, and no protocol error, if the call still ran?
+    fn is_reply(&self, work: usize, value: &Value) -> bool {
+        match value.get("type").and_then(Value::as_str) {
+            Some("answer") => self.validate_reply(value, self.works[work].node).is_ok(),
+            Some("error") => value.get("message").and_then(Value::as_str).is_some(),
+            _ => true,
+        }
+    }
+
     /// An `answer`, `quiet` or `error` line: the reply for its `re`, a
     /// protocol error (6.1), or a crash when an `error` has no `re`.
     fn reply_line(&mut self, node: usize, value: Value) {
@@ -5714,7 +5829,11 @@ impl Engine {
         let work = slot.work;
         if slot.cancelled {
             // A reply for an re that was cancelled: discarded, but the slot
-            // frees (3.2), which commits the cut call.
+            // frees (3.2), which commits the cut call, at what it says it used
+            // if it is a reply at all.
+            if self.is_reply(work, &value) {
+                self.claim(work, value.get("used"));
+            }
             self.commit_call(work);
             self.finish_check(None);
             self.set_done(work);
@@ -5723,6 +5842,7 @@ impl Engine {
             self.finish_check(None);
             return;
         }
+        self.claim(work, value.get("used"));
         match value.get("type").and_then(|v| v.as_str()).unwrap_or_default() {
             "answer" => match self.validate_reply(&value, self.works[work].node) {
                 Ok((to, replaces, items_to)) => {
@@ -5764,6 +5884,8 @@ impl Engine {
 
     fn protocol_error(&mut self, work: usize, cause: &str) {
         let node = self.works[work].node;
+        // Not a reply, and what it says of its cost is no better.
+        self.works[work].used = None;
         self.commit_call(work);
         self.emit_fail(work, "protocol", &format!("protocol: {}", cause));
         self.set_done(work);
@@ -6701,6 +6823,7 @@ impl Engine {
                     input: json::write(&payload),
                     timeout: self.nodes[node].timeout,
                     graph: true,
+                    claims: false,
                     may: None,
                     confined: self.confine.is_some(),
                 };
@@ -6839,6 +6962,7 @@ impl Engine {
             // A later reply of exit is discarded; the slot frees like any
             // other (3.2).
             let node = self.works[work].node;
+            self.commit_call(work);
             self.set_done(work);
             self.free_slot(work);
             self.drain_serve(node);
@@ -6846,6 +6970,10 @@ impl Engine {
             return;
         }
         self.works[cw].exit_replied = true;
+        // Its own cost is committed as any call's, before the composed one's.
+        if work != cw {
+            self.commit_call(work);
+        }
         // The work that replied is over, not cut: it is done before the rest
         // of the call's inside is cancelled.
         self.set_done(work);
@@ -7474,11 +7602,15 @@ mod ties {
         fn answer_at(&self, work: usize, t: u64) {
             let l0 = self.eng.works[work].l0.expect("the call runs");
             let out = host::L0Out::Answer(Value::Int(work as i64));
-            self.eng
-                .real
-                .as_ref()
-                .expect("the real host")
-                .push_at(t, host::Ev::L0Done { l0, out, started: true });
+            self.eng.real.as_ref().expect("the real host").push_at(
+                t,
+                host::Ev::L0Done {
+                    l0,
+                    out,
+                    started: true,
+                    used: None,
+                },
+            );
         }
 
         /// The events of the next step that has any, the notes left out: each

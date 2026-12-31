@@ -116,7 +116,7 @@ version 0.1 leaves out. Where another document disagrees with them, they are rig
 | Many-to-many links, signals to every link or to named neurons, each signal tracing its chain; trail strength as engine state: `ground` — deposits kept per place, evaporation, a seeded one-link routing for replies that name no `to` ([decision 0012](docs/decisions/0012-the-ground.md)) | Ignore conditions, passive and active channels |
 | Per-neuron `threshold` (N distinct senders must agree), `within`, `replaces` (a newer input cuts stale work) and `maxHops` (loops stop) | A limit on how long a call may wait, by trace or by caller |
 | Network files: a JSON format, a closed schema, a validator and an engine that runs them (`neuron-engine check`, `neuron-engine run`) | A `human` wait that survives a restart |
-| Per-trace budgets, effects that are never cut, a live event stream | A neuron reporting its own spend |
+| Per-trace budgets, effects that are never cut, a live event stream, a neuron that reports its own spend | A limit in a peer's own file on what its programs may touch |
 | The engine, in Rust (`rust-engine/`): real processes, `http` neurons (`https` through the system's `curl`), `human` neurons on the desk, peers on other machines, the MCP server `neuron-engine mcp` | Packaging of the engine binary for npm |
 | Composed neurons: a whole network behind one wrapper, sealed from outside | Anything that learns by itself: with `--journal` the ground (the trail) is kept between runs and ages by the wall clock, but nothing in the engine changes a network's wiring from it |
 | 506 conformance fixtures any other engine must pass (decisions 0012, 0016's `may`, 0019's neuron file, 0021's `maxInflight` and 0022's `args`, `each`, effects inside a composed file and `retry` included); recorded traces | A real model: no model is called anywhere, every "model" in the demos is a timed stand-in |
@@ -355,7 +355,8 @@ Appendix C.
 A network file may declare a `budget` (named units, whole numbers) and give a neuron a
 `cost`. Each trace gets its own pool: a call reserves its cost when it starts, a call that the
 pool cannot cover is refused with an `error` of code `budget`, and every call that started consumes
-what it reserved, whether it answered, was cut or crashed. A composed neuron's cost caps its inside.
+what it reserved, whether it answered, was cut or crashed. With `"claims": true` on the neuron its program may say what it really used
+(`echo '{"cents":127}' >&3`, or `used` in a `serve` reply), and the rest goes back. A composed neuron's cost caps its inside.
 Under a budget every neuron but a source declares a cost (0 is allowed), so nothing spends unseen. The trace shows it all (`reserve` and `commit` notes with the time the engine measured, and one
 `finished` event per trace with what is left), and a producer may lower a trace's budget when it
 injects, never raise it. A network with no budget works as before, bar the `finished` events. See

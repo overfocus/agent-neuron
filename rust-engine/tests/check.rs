@@ -1508,6 +1508,23 @@ fn check_refusals_of_silence_each_on_its_own_rule() {
     }
 }
 
+/// `claims` (2.4, decision 0047): each refusal fires on its own rule alone.
+#[test]
+fn check_refusals_of_claims_each_on_its_own_rule() {
+    for (fixture, message) in [
+        ("refuses-a-claims-of-false", "claims is true or left out"),
+        ("refuses-claims-without-a-cost", "claims needs a cost"),
+        ("refuses-claims-on-an-http-neuron", "option 'claims' is not allowed here"),
+        ("refuses-claims-in-a-file-of-0-16", "claims needs version \"0.17\" or later"),
+        ("refuses-claims-in-a-neurons-own-file", "'claims' is not the neuron's own"),
+    ] {
+        let path = fixture_network(&format!("claims/{fixture}"));
+        let errs = err_lines(&check::tree(path.to_string_lossy().as_ref()));
+        assert_eq!(errs.len(), 1, "{fixture}: {}", errs.join("\n"));
+        assert!(errs[0].contains(message), "{fixture}: {}", errs[0]);
+    }
+}
+
 /// An entry may give a longer call the time its file's `silence` allows, and a
 /// composed neuron may take a week.
 #[test]
@@ -1600,7 +1617,7 @@ fn check_refuses_a_version_or_a_field_beyond_it_where_it_is() {
         ),
         (
             "version/refuses-a-minor-the-engine-does-not-read",
-            "this engine reads up to version \"0.16\"; the file says \"0.17\"",
+            "this engine reads up to version \"0.17\"; the file says \"0.18\"",
             2,
             3,
         ),

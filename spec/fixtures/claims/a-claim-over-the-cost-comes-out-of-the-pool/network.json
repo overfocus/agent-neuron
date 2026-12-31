@@ -1,0 +1,43 @@
+{
+  "version": "0.17",
+  "name": "a-claim-over-the-cost-comes-out-of-the-pool",
+  "description": "A program that reserved 2 and says it used 7 commits 7: the 5 beyond its reservation come out of the pool too, and the next call, of 4, is refused (10.4).",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "a",
+      "run": [
+        "neuron-a"
+      ],
+      "cost": {
+        "credits": 2
+      },
+      "claims": true
+    },
+    {
+      "id": "b",
+      "run": [
+        "neuron-b"
+      ],
+      "cost": {
+        "credits": 4
+      }
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "a"
+    },
+    {
+      "from": "a",
+      "to": "b"
+    }
+  ],
+  "budget": {
+    "credits": 10
+  }
+}

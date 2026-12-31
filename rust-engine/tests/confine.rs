@@ -1178,3 +1178,23 @@ fn a_placed_grant_does_not_follow_a_link_put_in_its_place() {
         assert!(!r.stdout().contains("read"), "{tag}: {} {}", r.stdout(), r.stderr());
     }
 }
+
+/// Descriptor 3, where a program says what it used (SPEC 3.1), works for a
+/// program that is held, here and on a peer that holds it.
+#[test]
+fn a_held_program_can_say_what_it_used() {
+    let peer = Peer::start(Temp::new("peerclaims"), true, &[]);
+    let script = "echo '{\"cents\":27}' >&3; echo 1";
+    for far in [false, true] {
+        let temp = Temp::new("claims");
+        let net = network(&[("a", "run", script, "\"cost\": {\"cents\": 100}, \"claims\": true")]);
+        let net = net.replacen("\"name\"", "\"budget\": {\"cents\": 1000}, \"name\"", 1);
+        let r = match far {
+            true => run_on(&temp, peer.port, &net, FAR, true),
+            false => run(&temp, &net, Some(&[]), &["--trace", "trace.json"]),
+        };
+        let trace = std::fs::read_to_string(temp.path("trace.json")).expect("the trace");
+        assert!(trace.contains("\"units\":{\"cents\":27}"), "far: {far}: {trace}\n{}", r.stderr());
+        assert!(trace.contains("\"basis\":\"measured\""), "far: {far}: {trace}");
+    }
+}

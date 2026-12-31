@@ -151,8 +151,9 @@ a `cost`; under a budget every non-source neuron must declare one, or `check` re
 10.1; decision 0006 A). Each trace has its own pool, which a producer may lower but never raise (SPEC
 10.2). A call reserves its cost when it starts, or is refused with an `error` of code `budget` if the pool
 cannot cover every unit (SPEC 10.3). A started call commits its reservation on every outcome, a cut or a
-crash included, so failing never runs for free (SPEC 10.4; decision 0006 decision 1). In 0.1 every commit is the reservation, labelled
-`"basis": "estimated"` (SPEC 10.4).
+crash included, so failing never runs for free (SPEC 10.4; decision 0006 decision 1). A commit is the reservation, labelled
+`"basis": "estimated"`, unless the network file says the neuron's program is believed about what it used (`claims`): then it is that, `measured`, and the rest
+goes back to the pool (SPEC 10.4; decision 0047).
 
 ```json
 "budget": { "credits": 12 },

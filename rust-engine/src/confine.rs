@@ -24,6 +24,8 @@ const SANDBOX_EXEC: &str = "/usr/bin/sandbox-exec";
 #[derive(Debug, Clone, Default)]
 pub struct Held {
     pub cmd: Vec<String>,
+    /// A level 0 program that may say what it used, on descriptor 3 (SPEC 3.1).
+    pub claims: bool,
     /// A program to be held that was not there to be: this does not start it,
     /// not even if it is there by now, for nothing would hold it.
     absent: bool,
@@ -37,6 +39,12 @@ impl Held {
     /// A program that is held to nothing.
     pub fn free(cmd: Vec<String>) -> Held {
         Held { cmd, ..Default::default() }
+    }
+
+    /// The same, and whether it may say what it used.
+    pub fn claiming(mut self, claims: bool) -> Held {
+        self.claims = claims;
+        self
     }
 
     /// Put the hold on the process `c` will start. Its environment is set by
@@ -241,6 +249,7 @@ impl Confine {
         cmd[0] = program.to_string_lossy().to_string();
         Ok(Held {
             cmd,
+            claims: false,
             absent: false,
             _proxy: open,
             hold: Some(std::sync::Arc::new(hold)),

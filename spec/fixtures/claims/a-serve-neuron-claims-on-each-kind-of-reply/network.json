@@ -1,0 +1,58 @@
+{
+  "version": "0.17",
+  "name": "a-serve-neuron-claims-on-each-kind-of-reply",
+  "description": "A level 1 neuron puts `used` on its answer, its quiet and its error: all three are measured (3.2, 10.4).",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "a",
+      "serve": [
+        "neuron-a"
+      ],
+      "cost": {
+        "credits": 3
+      },
+      "claims": true
+    },
+    {
+      "id": "b",
+      "serve": [
+        "neuron-b"
+      ],
+      "cost": {
+        "credits": 3
+      },
+      "claims": true
+    },
+    {
+      "id": "c",
+      "serve": [
+        "neuron-c"
+      ],
+      "cost": {
+        "credits": 3
+      },
+      "claims": true
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "a"
+    },
+    {
+      "from": "s",
+      "to": "b"
+    },
+    {
+      "from": "s",
+      "to": "c"
+    }
+  ],
+  "budget": {
+    "credits": 10
+  }
+}

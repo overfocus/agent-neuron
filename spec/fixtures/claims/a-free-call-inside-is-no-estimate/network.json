@@ -1,0 +1,27 @@
+{
+  "version": "0.17",
+  "name": "a-free-call-inside-is-no-estimate",
+  "description": "A call inside that reserved 0 and says nothing leaves the rest measured (10.5).",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "d",
+      "network": "inner.network.json",
+      "cost": {
+        "credits": 8
+      }
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "d"
+    }
+  ],
+  "budget": {
+    "credits": 10
+  }
+}

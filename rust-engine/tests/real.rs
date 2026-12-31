@@ -2316,3 +2316,162 @@ fn share_runs_the_copies_of_a_counted_entry_in_one_process() {
     assert_eq!(pids.len(), 1, "one process id: {said}");
     assert_eq!(std::fs::read_to_string(&log).unwrap_or_default(), "hello\n");
 }
+
+// -- What a program says it used (SPEC 3.1, 10.4) ----------------------------
+
+fn json_str(s: &str) -> String {
+    format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
+}
+
+/// The commit's units and basis, and what is left, for one call of a neuron
+/// that reserves 100 of 1000: `kind`, its command, its other options.
+fn spent(tag: &str, kind: &str, cmd: &[&str], opts: &str) -> (String, String) {
+    let temp = Temp::new(tag);
+    let cmd: Vec<String> = cmd.iter().map(|c| json_str(c)).collect();
+    let net = temp.write(
+        "net.json",
+        &format!(
+            r#"{{"version": 0, "name": "spent", "budget": {{"cents": 1000}},
+  "neurons": [{{"id": "src", "source": true}},
+    {{"id": "a", "{kind}": [{}], "cost": {{"cents": 100}}{opts}}}],
+  "links": [{{"from": "src", "to": "a"}}]}}"#,
+            cmd.join(", ")
+        ),
+    );
+    let inputs = inputs_file(&temp, &[("0", "src", "1")]);
+    let out = run_cli(&temp, &net, &inputs, &["--trace", "trace.json"]);
+    let trace = std::fs::read_to_string(temp.path("trace.json")).unwrap_or_default();
+    let line = |what: &str| trace.lines().find(|l| l.contains(what)).unwrap_or_default().to_string();
+    let between = |l: &str, a: &str, b: &str| l.split(a).nth(1).and_then(|r| r.split(b).next()).unwrap_or_default().to_string();
+    let commit = line("\"what\":\"commit\"");
+    assert!(!commit.is_empty(), "{tag}: {trace}\n{}", stderr(&out));
+    let basis = between(&commit, "\"basis\":\"", "\"");
+    (
+        format!("{} {basis}", between(&commit, "\"cents\":", "}")),
+        between(&line("\"type\":\"finished\""), "\"cents\":", "}"),
+    )
+}
+
+const CLAIMS: &str = r#", "claims": true"#;
+
+fn spent_is(got: (String, String), commit: &str, left: &str) {
+    assert_eq!((got.0.as_str(), got.1.as_str()), (commit, left));
+}
+
+#[test]
+fn a_run_program_says_what_it_used_on_descriptor_3() {
+    let sh = "echo '{\"cents\":27}' >&3; echo 1";
+    spent_is(spent("fd3-sh", "run", &["/bin/sh", "-c", sh], CLAIMS), "27 measured", "973");
+    // An error says it too, and so does a quiet.
+    let fails = "echo '{\"cents\":27}' >&3; exit 4";
+    spent_is(spent("fd3-exit", "run", &["/bin/sh", "-c", fails], CLAIMS), "27 measured", "973");
+}
+
+#[test]
+fn python_and_node_can_say_it_too() {
+    let py = "import os; os.write(3, b'{\"cents\": 27}'); print(1)";
+    spent_is(spent("fd3-py", "run", &["python3", "-c", py], CLAIMS), "27 measured", "973");
+    let js = "require('fs').writeSync(3, '{\"cents\":27}'); console.log(1)";
+    spent_is(spent("fd3-js", "run", &["node", "-e", js], CLAIMS), "27 measured", "973");
+}
+
+/// Without `claims` the program has no descriptor 3, and with it silence, junk
+/// and more than 4096 bytes are no claim. None of it harms the answer.
+#[test]
+fn what_is_no_claim_costs_the_reservation() {
+    let not_asked = "if ( : >&3 ) 2>/dev/null; then echo '{\"cents\":27}' >&3; echo '\"open\"'; else echo '\"closed\"'; fi";
+    spent_is(spent("fd3-off", "run", &["/bin/sh", "-c", not_asked], ""), "100 estimated", "900");
+    let long = format!("printf '%5000s' '{}' >&3; echo 1", "{\\\"cents\\\":27}").replace("\\\"", "\"");
+    for (tag, script) in [
+        ("fd3-silent", "echo 1"),
+        ("fd3-junk", "echo hello >&3; echo 1"),
+        ("fd3-two", "echo '{\"cents\":1} {\"cents\":2}' >&3; echo 1"),
+        ("fd3-long", long.as_str()),
+        ("fd3-killed", "echo '{\"cents\":27}' >&3; kill -9 $$"),
+    ] {
+        spent_is(spent(tag, "run", &["/bin/sh", "-c", script], CLAIMS), "100 estimated", "900");
+    }
+}
+
+/// More than a pipe holds does not stop the program: its answer comes.
+#[test]
+fn a_long_write_to_descriptor_3_does_not_block_the_program() {
+    let temp = Temp::new("fd3-flood");
+    let net = temp.write(
+        "net.json",
+        r#"{"version": 0, "name": "flood", "budget": {"cents": 1000}, "neurons": [{"id": "src", "source": true},
+  {"id": "a", "run": ["/bin/sh", "-c", "head -c 1000000 /dev/zero >&3; echo 1"], "timeout": 10000, "cost": {"cents": 100}, "claims": true}],
+  "links": [{"from": "src", "to": "a"}]}"#,
+    );
+    let inputs = inputs_file(&temp, &[("0", "src", "1")]);
+    let out = run_cli(&temp, &net, &inputs, &["--trace", "trace.json"]);
+    let trace = std::fs::read_to_string(temp.path("trace.json")).expect("the trace");
+    assert!(trace.contains("\"type\":\"answer\""), "{trace}\n{}", stderr(&out));
+    assert!(trace.contains("\"basis\":\"estimated\""), "{trace}");
+}
+
+/// What the program left running holds the other end: the engine does not wait
+/// for it, and has the claim all the same.
+#[test]
+fn a_child_left_behind_does_not_hold_the_claim_up() {
+    let script = "echo '{\"cents\":27}' >&3; sleep 20 >/dev/null 2>&1 </dev/null & echo 1";
+    let began = std::time::Instant::now();
+    let script = script
+        .replacen("; sleep", "; ( trap '' TERM; exec sleep", 1)
+        .replacen(" & echo", " ) & echo", 1);
+    spent_is(spent("fd3-child", "run", &["/bin/sh", "-c", &script], CLAIMS), "27 measured", "973");
+    assert!(
+        began.elapsed() < std::time::Duration::from_secs(15),
+        "it waited: {:?}",
+        began.elapsed()
+    );
+}
+
+#[test]
+fn a_serve_program_says_what_it_used_in_its_reply() {
+    let script = "read h; echo '{\"type\":\"ready\",\"v\":1}'; while read l; do case $l in *signal*) echo '{\"type\":\"quiet\",\"re\":1,\"used\":{\"cents\":27}}';; esac; done";
+    spent_is(
+        spent("used-serve", "serve", &["/bin/sh", "-c", script], CLAIMS),
+        "27 measured",
+        "973",
+    );
+    spent_is(
+        spent("used-serve-off", "serve", &["/bin/sh", "-c", script], ""),
+        "100 estimated",
+        "900",
+    );
+}
+
+/// A start that fails is still reported as one when the engine was started with
+/// its descriptor 3 closed, or open on something of its caller's.
+#[test]
+fn a_missing_program_that_may_claim_fails_to_start() {
+    for redirect in ["3>&-", "3</dev/null"] {
+        let temp = Temp::new("fd3-missing");
+        let net = temp.write(
+            "net.json",
+            r#"{"version": 0, "name": "missing", "budget": {"cents": 1000}, "neurons": [{"id": "src", "source": true},
+  {"id": "a", "run": ["/no/such/program"], "cost": {"cents": 100}, "claims": true}], "links": [{"from": "src", "to": "a"}]}"#,
+        );
+        let inputs = inputs_file(&temp, &[("0", "src", "1")]);
+        let out = Command::new("/bin/sh")
+            .args(["-c", &format!("exec \"$@\" {redirect}"), "sh", engine(), "run"])
+            .arg(&net)
+            .arg("--inputs")
+            .arg(&inputs)
+            .args(["--trace", "trace.json"])
+            .current_dir(&temp.dir)
+            .output()
+            .expect("the engine runs");
+        let trace = std::fs::read_to_string(temp.path("trace.json")).expect("the trace");
+        assert!(
+            trace.contains("\"code\":\"exit\"") || trace.contains("\"code\":\"start\""),
+            "{redirect}: {trace}\n{}",
+            stderr(&out)
+        );
+        assert!(
+            trace.contains("\"what\":\"finished\"") || trace.contains("\"type\":\"finished\""),
+            "{trace}"
+        );
+    }
+}

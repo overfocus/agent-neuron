@@ -1,0 +1,27 @@
+{
+  "version": "0.17",
+  "name": "a-composed-call-with-one-estimate-inside-is-an-estimate",
+  "description": "One call inside says what it used and one does not: the composed neuron commits its whole cost, estimated (10.5).",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "d",
+      "network": "inner.network.json",
+      "cost": {
+        "credits": 8
+      }
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "d"
+    }
+  ],
+  "budget": {
+    "credits": 10
+  }
+}

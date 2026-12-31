@@ -1,0 +1,43 @@
+{
+  "version": "0.17",
+  "name": "the-rest-of-a-claim-goes-back",
+  "description": "A program that says it used 1 of its 6 commits 1, measured, and 5 go back: the next call, of 8, runs, and at 4 left it could not have (10.4).",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "a",
+      "run": [
+        "neuron-a"
+      ],
+      "cost": {
+        "credits": 6
+      },
+      "claims": true
+    },
+    {
+      "id": "b",
+      "run": [
+        "neuron-b"
+      ],
+      "cost": {
+        "credits": 8
+      }
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "a"
+    },
+    {
+      "from": "a",
+      "to": "b"
+    }
+  ],
+  "budget": {
+    "credits": 10
+  }
+}

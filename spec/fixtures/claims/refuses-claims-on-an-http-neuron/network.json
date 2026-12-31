@@ -1,0 +1,28 @@
+{
+  "version": "0.17",
+  "name": "refuses-claims-on-an-http-neuron",
+  "description": "`claims` is on a `run` or a `serve` neuron only (2.4).",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "a",
+      "http": "https://example.com/a",
+      "cost": {
+        "credits": 1
+      },
+      "claims": true
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "a"
+    }
+  ],
+  "budget": {
+    "credits": 10
+  }
+}

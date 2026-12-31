@@ -1,0 +1,31 @@
+{
+  "version": "0.17",
+  "name": "a-late-line-that-is-no-reply-says-nothing",
+  "description": "The line that comes for a timed-out call has no payload, so it is no answer: the slot frees, and the commit is the reservation (3.2, 10.4).",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "a",
+      "serve": [
+        "neuron-a"
+      ],
+      "cost": {
+        "credits": 6
+      },
+      "claims": true,
+      "timeout": 100
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "a"
+    }
+  ],
+  "budget": {
+    "credits": 10
+  }
+}

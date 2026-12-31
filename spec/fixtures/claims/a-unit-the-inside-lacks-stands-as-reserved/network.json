@@ -1,0 +1,29 @@
+{
+  "version": "0.17",
+  "name": "a-unit-the-inside-lacks-stands-as-reserved",
+  "description": "The inner budget has no `calls`, so nothing inside can say how many were used: that unit is committed as reserved, and `credits` as measured (10.5).",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "d",
+      "network": "inner.network.json",
+      "cost": {
+        "credits": 8,
+        "calls": 1
+      }
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "d"
+    }
+  ],
+  "budget": {
+    "credits": 10,
+    "calls": 2
+  }
+}

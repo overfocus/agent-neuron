@@ -1,0 +1,30 @@
+{
+  "version": "0.17",
+  "name": "a-claim-beyond-the-pool-leaves-nothing",
+  "description": "A claim of more than the pool holds empties it and takes it no lower than 0; the note carries the whole claim (10.4).",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "a",
+      "run": [
+        "neuron-a"
+      ],
+      "cost": {
+        "credits": 2
+      },
+      "claims": true
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "a"
+    }
+  ],
+  "budget": {
+    "credits": 10
+  }
+}

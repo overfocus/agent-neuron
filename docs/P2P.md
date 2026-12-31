@@ -131,10 +131,10 @@ the next call opens another.
 
 | Message | Direction | Carries |
 |---|---|---|
-| `hello` | both | peer name, `v`, the network tree's digest (FNV-1a over the file text: agreement, not authentication), the neurons it hosts; the worker's answer says `longest`, the longest call it runs in ms (decision 0042), and `confines: true` when it holds what it runs to its `may` (`peer --confine`, decision 0047) |
-| `call` | driver to host | signal id, trace id, node id, hops, payload, replaces key, timeout, cost, `effect` (as built: `id`, `node`, `argv`, `cwd`, `env`, `input`, `timeout`, `may`) |
+| `hello` | both | peer name, `v`, the network tree's digest (FNV-1a over the file text: agreement, not authentication), the neurons it hosts; the worker's answer says `longest`, the longest call it runs in ms (decision 0042), and `confines: true` when it holds what it runs to its `may` (`peer --confine`, decision 0047); `claims` says that a program it runs may say what it used (SPEC 10.4), and a call that may is not sent to a worker without it; a `done` then carries `used` |
+| `call` | driver to host | signal id, trace id, node id, hops, payload, replaces key, timeout, cost, `effect` (as built: `id`, `node`, `argv`, `cwd`, `env`, `input`, `timeout`, `may`, `claims`) |
 | `holds` *(v2)* | driver to host, and back | before a confined run starts anything: the programs meant for this peer, each `node`, `program`, `cwd` and `may`; the answer is `ok`, or `error` with the first it cannot hold (decision 0047) |
-| `calls` *(v2)* | driver to host | one `input` and a list of targets (`id`, `node`, `argv`, `cwd`, `env`, `timeout`, `may`): the calls of one forward to many neurons on this peer; each is answered by its own `done` |
+| `calls` *(v2)* | driver to host | one `input` and a list of targets (`id`, `node`, `argv`, `cwd`, `env`, `timeout`, `may`, `claims`): the calls of one forward to many neurons on this peer; each is answered by its own `done` |
 | `signals` *(v2)* | driver to a serve host | one `common` (the signal's fields but `re`, `as`, `args`) and a list of `{re, as, args}`: the signals of one forward to the entries of a shared process |
 | `answer` / `quiet` / `error` | host to driver | payload, `to` resolved by the driver, replaces key; or the 6.1 code and message prefix |
 | `cancel` | driver to host | signal id, the reason (stale, timeout) |

@@ -57,6 +57,7 @@ fn parse_flags(args: &[String]) -> Flags {
 }
 
 fn main() {
+    host::keep_third();
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.is_empty() {
         usage();

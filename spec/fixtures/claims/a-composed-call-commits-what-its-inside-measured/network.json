@@ -1,0 +1,40 @@
+{
+  "version": "0.17",
+  "name": "a-composed-call-commits-what-its-inside-measured",
+  "description": "Every call inside says what it used, 1 and 2: the composed neuron, which reserved 8, commits 3, measured (10.5).",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "d",
+      "network": "inner.network.json",
+      "cost": {
+        "credits": 8
+      }
+    },
+    {
+      "id": "b",
+      "run": [
+        "neuron-b"
+      ],
+      "cost": {
+        "credits": 6
+      }
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "d"
+    },
+    {
+      "from": "d",
+      "to": "b"
+    }
+  ],
+  "budget": {
+    "credits": 10
+  }
+}
