@@ -727,7 +727,11 @@ fn check_refusal_an_at_that_is_not_three_numbers() {
 /// each refusal's own message.
 #[test]
 fn check_takes_may_and_refuses_a_bad_one() {
-    for fixture in ["may/may-changes-nothing", "may/a-composed-neuron-declares-what-its-inside-may"] {
+    for fixture in [
+        "may/may-changes-nothing",
+        "may/a-composed-neuron-declares-what-its-inside-may",
+        "may/a-port-may-be-any-of-this-computer",
+    ] {
         let path = fixture_network(fixture);
         let diags = check::tree(path.to_string_lossy().as_ref());
         assert!(err_lines(&diags).is_empty(), "{}: {}", fixture, err_lines(&diags).join("\n"));
@@ -737,6 +741,15 @@ fn check_takes_may_and_refuses_a_bad_one() {
         (
             "may/refuses-a-may-connect-that-is-not-host-and-port",
             "may.connect: 'api.example.test' is not host:port",
+        ),
+        (
+            "may/refuses-any-port-of-another-host",
+            "may.connect: 'api.example.test:*' is not host:port",
+        ),
+        ("may/refuses-any-port-on-every-address", "may.listen: '0.0.0.0:*' is not host:port"),
+        (
+            "may/refuses-any-port-over-an-inside-that-names-one",
+            "the may of 'diag' does not cover its inside: 'x' may connect 'localhost:5432' (2.7)",
         ),
         ("may/refuses-a-may-on-a-source", "option 'may' is not allowed on a source"),
         (

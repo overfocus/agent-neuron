@@ -1,0 +1,44 @@
+{
+  "version": 0,
+  "name": "a-port-may-be-any-of-this-computer",
+  "description": "The port of a `listen` or `connect` entry may be `*` when its host is `localhost` or `127.0.0.1` (2.4, decision 0050): any port of this computer. Like every `may` it changes nothing an engine reports, so the events are those of may-changes-nothing.",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "a",
+      "run": [
+        "neuron-a"
+      ],
+      "may": {
+        "connect": [
+          "localhost:*",
+          "127.0.0.1:*"
+        ],
+        "listen": [
+          "localhost:*",
+          "127.0.0.1:*"
+        ]
+      }
+    },
+    {
+      "id": "b",
+      "run": [
+        "neuron-b"
+      ],
+      "may": {}
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "a"
+    },
+    {
+      "from": "a",
+      "to": "b"
+    }
+  ]
+}

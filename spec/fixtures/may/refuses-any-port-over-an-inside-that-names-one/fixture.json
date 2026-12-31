@@ -1,0 +1,11 @@
+{
+  "fixture": 0,
+  "description": "A `may` covers its inside entry by entry, as written (2.4, decision 0050): `localhost:*` on the composed neuron does not cover `localhost:5432` inside, so check refuses and the engine refuses to start.",
+  "refuses": true,
+  "inputs": [
+    {"at":0,"source":"s","payload":{"n":1},"replaces":"k"}
+  ],
+  "expect": [
+
+  ]
+}

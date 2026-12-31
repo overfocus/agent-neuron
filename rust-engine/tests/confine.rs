@@ -308,6 +308,141 @@ fn listen_grants_the_loopback_port_it_names_and_no_other() {
     assert_eq!(named.stdout().trim(), "listening", "{}", named.stderr());
 }
 
+/// `tests/progs/ports.pl` with these arguments and this `may`; `None` is free.
+fn ports(args: &str, may: Option<&str>) -> String {
+    let temp = Temp::new("ports");
+    temp.write("in/ports.pl", include_str!("progs/ports.pl"));
+    let script = format!("/usr/bin/perl in/ports.pl {args} 2>&1");
+    let opts = format!("\"timeout\": 20000, \"may\": {{\"read\": [\"in\"]{}}}", may.unwrap_or(""));
+    let held: Option<&[&Path]> = may.map(|_| &[] as &[&Path]);
+    let r = run(&temp, &network(&[("a", "run", &script, &opts)]), held, &[]);
+    format!(
+        "{}{}",
+        r.stdout().trim(),
+        r.stderr().lines().filter(|l| l.contains("error")).collect::<String>()
+    )
+}
+
+/// `localhost:*` (decision 0050): any port of this machine, over TCP. To listen
+/// and to connect are two grants, and neither brings the other.
+#[test]
+fn any_port_of_this_machine_is_what_it_says_and_no_more() {
+    let mut l = listener();
+    if cfg!(target_os = "linux") {
+        // The same port on another address of the machine's loopback net.
+        let far = TcpListener::bind("127.0.0.2:0").expect("bind");
+        l = far.local_addr().expect("addr").port();
+        let near = TcpListener::bind(("127.0.0.1", l)).expect("bind");
+        for l in [far, near] {
+            std::thread::spawn(move || l.incoming().for_each(drop));
+        }
+    }
+    let end = |far: &str| {
+        if cfg!(target_os = "linux") {
+            format!(" far:{far}")
+        } else {
+            String::new()
+        }
+    };
+    let l = l.to_string();
+    let free = ports(&l, None);
+    assert_eq!(
+        free,
+        format!(
+            "own:yes no-address:yes no-address-6:yes unbound:yes another:yes name:yes udp:yes remote:tried{}",
+            end("yes")
+        )
+    );
+    for host in ["localhost", "127.0.0.1"] {
+        let both = ports(&l, Some(&format!(", \"listen\": [\"{host}:*\"], \"connect\": [\"{host}:*\"]")));
+        assert_eq!(
+            both,
+            format!(
+                "own:yes no-address:yes no-address-6:yes unbound:yes another:yes name:yes udp:no remote:denied{}",
+                end("no")
+            )
+        );
+    }
+    let connect = ports(&l, Some(", \"connect\": [\"localhost:*\"]"));
+    assert_eq!(
+        connect,
+        format!(
+            "own:no no-address:no no-address-6:no unbound:no another:yes name:yes udp:no remote:denied{}",
+            end("no")
+        )
+    );
+    for other in [", \"listen\": [\"localhost:*\"]", ""] {
+        let none = ports(&l, Some(other));
+        assert_eq!(
+            none,
+            format!(
+                "own:no no-address:no no-address-6:no unbound:no another:no name:yes udp:no remote:denied{}",
+                end("no")
+            )
+        );
+    }
+}
+
+/// macOS cannot hold a listener's address, and says so before it starts one.
+/// Nothing is said on Linux, nor of a program that does not listen.
+#[test]
+fn a_run_says_when_the_address_of_a_listener_is_not_held() {
+    let temp = Temp::new("says");
+    let words = "macOS holds the port and not the address";
+    for (may, says) in [
+        ("\"listen\": [\"localhost:*\"]", true),
+        ("\"listen\": [\"127.0.0.1:8080\"]", true),
+        ("\"listen\": [\"0.0.0.0:8080\"]", false),
+        ("\"connect\": [\"localhost:*\"]", false),
+    ] {
+        let one = |id| (id, "run", "echo 1", format!("\"may\": {{{may}}}"));
+        let (a, b) = (one("a"), one("b"));
+        let net = network(&[(a.0, a.1, a.2, &a.3), (b.0, b.1, b.2, &b.3)]);
+        let r = run(&temp, &net, Some(&[]), &[]);
+        // Once for each of the two neurons.
+        let want = if says && cfg!(target_os = "macos") { 2 } else { 0 };
+        assert_eq!(r.stderr().matches(words).count(), want, "{may}: {}", r.stderr());
+    }
+}
+
+/// A server that names no address listens on every one. Free, it is reached at
+/// the machine's own network address. Held to `localhost:*` on Linux, at
+/// 127.0.0.1 alone; on macOS still there, which this test keeps in sight: if it
+/// fails, the sandbox has learned to hold an address, and SPEC 2.9 can say so.
+#[test]
+fn a_server_that_names_no_address_is_reached_from_this_machine_only_on_linux() {
+    use std::io::Read as _;
+    use std::net::{SocketAddr, TcpStream, UdpSocket};
+    use std::time::Duration;
+    // No packet is sent: this only asks which address would be used.
+    let out = UdpSocket::bind("0.0.0.0:0").and_then(|s| s.connect("192.0.2.1:9").and_then(|_| s.local_addr()));
+    let Ok(lan) = out.map(|a| a.ip()) else {
+        eprintln!("no network address on this machine: not tried");
+        return;
+    };
+    let reached = |ip: std::net::IpAddr, port: u16| {
+        let Ok(mut c) = TcpStream::connect_timeout(&SocketAddr::new(ip, port), Duration::from_millis(400)) else {
+            return false;
+        };
+        let _ = c.set_read_timeout(Some(Duration::from_millis(400)));
+        let mut got = [0u8; 2];
+        c.read_exact(&mut got).is_ok() && &got == b"hi"
+    };
+    for on in ["0.0.0.0", "::"] {
+        for (may, outside) in [(None, true), (Some(", \"listen\": [\"localhost:*\"]"), cfg!(target_os = "macos"))] {
+            let port = TcpListener::bind("127.0.0.1:0").expect("bind").local_addr().expect("addr").port();
+            let server = std::thread::spawn(move || ports(&format!("{port} {on}"), may));
+            let here = (0..100).any(|_| {
+                std::thread::sleep(Duration::from_millis(20));
+                reached("127.0.0.1".parse().unwrap(), port)
+            });
+            let there = reached(lan, port);
+            assert_eq!(server.join().unwrap(), "over", "on {on}");
+            assert_eq!((here, there), (true, outside), "on {on}, held: {}", may.is_some());
+        }
+    }
+}
+
 /// A level 1 neuron in sh: ready, then one reply per signal saying whether it
 /// could read the secret, and a pong per ping.
 const SERVE: &str = "read hello; echo '{\"v\":1,\"type\":\"ready\"}'; while read line; do re=$(echo \"$line\" | /usr/bin/sed -n 's/.*\"re\":\\([0-9]*\\).*/\\1/p'); n=$(echo \"$line\" | /usr/bin/sed -n 's/.*\"n\":\\([0-9]*\\).*/\\1/p'); case \"$line\" in *'\"type\":\"signal\"'*) if /bin/cat secret.txt >/dev/null 2>&1; then echo \"{\\\"type\\\":\\\"answer\\\",\\\"re\\\":$re,\\\"payload\\\":\\\"read\\\"}\"; else echo \"{\\\"type\\\":\\\"answer\\\",\\\"re\\\":$re,\\\"payload\\\":\\\"denied\\\"}\"; fi;; *'\"type\":\"ping\"'*) echo \"{\\\"type\\\":\\\"pong\\\",\\\"n\\\":$n}\";; esac; done";

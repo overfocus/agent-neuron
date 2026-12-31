@@ -119,7 +119,7 @@ version 1.0 leaves out. Where another document disagrees with them, they are rig
 | Per-trace budgets, effects that are never cut, a live event stream, a neuron that reports its own spend | A limit in a peer's own file on what its programs may touch |
 | The engine, in Rust (`rust-engine/`): real processes, `http` neurons (`https` through the system's `curl`), `human` neurons on the desk, peers on other machines, the MCP server `neuron-engine mcp` | Packaging of the engine binary for npm |
 | Composed neurons: a whole network behind one wrapper, sealed from outside | Anything that learns by itself: with `--journal` the ground (the trail) is kept between runs and ages by the wall clock, but nothing in the engine changes a network's wiring from it |
-| 549 conformance fixtures any other engine must pass (decisions 0012, 0016's `may`, 0019's neuron file, 0021's `maxInflight` and 0022's `args`, `each`, effects inside a composed file and `retry` included); recorded traces | A real model: no model is called anywhere, every "model" in the demos is a timed stand-in |
+| 553 conformance fixtures any other engine must pass (decisions 0012, 0016's `may`, 0019's neuron file, 0021's `maxInflight` and 0022's `args`, `each`, effects inside a composed file and `retry` included); recorded traces | A real model: no model is called anywhere, every "model" in the demos is a timed stand-in |
 
 ## Try it
 
@@ -541,7 +541,7 @@ All of these are up for debate; experiments should inform them.
 
 ## Status
 
-The specification is version 1.0 ([decision 0048](docs/decisions/0048-version-1-0.md)), with 549 conformance fixtures, and one engine runs it: the Rust engine in
+The specification is version 1.0 ([decision 0048](docs/decisions/0048-version-1-0.md)), with 553 conformance fixtures, and one engine runs it: the Rust engine in
 `rust-engine/` ([decision 0023](docs/decisions/0023-one-engine.md)). Built: network files with a closed schema; neurons
 of every kind (`run`, `serve`, `http`, `human`, composed, and a neuron named by its own file); a `threshold` of distinct
 senders on one trace, with a running call cut when any input it acted on is replaced; stale-work dropping by `replaces`;

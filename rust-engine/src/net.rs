@@ -2305,10 +2305,14 @@ fn judged(team: &Team, input: &Value) -> Result<Plan, String> {
 
 /// `host:port` (2.4): lower-case letters, digits, dots and hyphens, starting
 /// and ending with a letter or digit, at most 253; then a port from 1 to 65535
-/// with no leading zero.
+/// with no leading zero. For this computer, `localhost` or `127.0.0.1`, the
+/// port may be `*`, any (decision 0050).
 fn is_host_port(s: &str) -> bool {
     let Some((host, port)) = s.rsplit_once(':') else { return false };
     let edge = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit();
+    if port == "*" {
+        return matches!(host, "localhost" | "127.0.0.1");
+    }
     let host_ok = !host.is_empty()
         && host.len() <= 253
         && host.chars().all(|c| edge(c) || c == '.' || c == '-')
