@@ -811,17 +811,19 @@ fn reach(confined: bool) -> [Vec<(String, String)>; 2] {
 }
 
 /// Each thing it must not do is something it can do when nothing holds it: a
-/// refusal below is then the hold's, and not a mistake of the program's. Two
-/// depend on the machine and are only tried held: a system may have fast open
-/// or io_uring switched off.
+/// refusal below is then the hold's, and not a mistake of the program's. Three
+/// depend on the machine: a system may have fast open or io_uring switched off,
+/// and a file system may have no flags to set (it says "not supported").
 #[cfg(target_os = "linux")]
 #[test]
 fn a_free_program_can_do_all_that_a_held_one_must_not() {
     let [may, must_not] = reach(false);
+    let no_flags = |what: &str, came: &str| what.starts_with("set a flag on a file") && came.contains("Operation not supported");
     let failed: Vec<_> = may
         .iter()
         .chain(&must_not)
         .filter(|(what, came)| came != "did" && !what.contains("with send") && !what.contains("io_uring"))
+        .filter(|(what, came)| !no_flags(what, came))
         .collect();
     assert!(failed.is_empty(), "{failed:#?}");
 }
