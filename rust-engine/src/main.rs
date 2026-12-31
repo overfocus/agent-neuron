@@ -20,7 +20,7 @@ use std::path::{Path, PathBuf};
 
 fn usage() -> ! {
     eprintln!("usage: neuron-engine conform <dir> [--only <text>]");
-    eprintln!("       neuron-engine run <file> --inputs <jsonl | -> [--trace <out.json[.gz]>] [--stream <path[.gz]>] [--inspect <instance path>]... [--inspect-stream <path[.gz]>] [--tally <path>] [--tally-every <ms>] [--ping <ms>] [--grants <json>] [--asks <folder> [--run-file <file>]] [--peers <json>] [--confine <json>] [--at-once <n>] [--journal <file>] [--result <path | ->] [--mount <uri>]... [--mount-root <dir>] [--mcpfs <path>]");
+    eprintln!("       neuron-engine run <file> --inputs <jsonl | -> [--trace <out.json[.gz]>] [--stream <path[.gz]>] [--inspect <instance path>]... [--inspect-stream <path[.gz]>] [--tally <path>] [--tally-every <ms>] [--ping <ms>] [--grants <json>] [--asks <folder> [--run-file <file>]] [--peers <json>] [--confine <json>] [--at-once <n>] [--journal <file>] [--notify <neuron file> [--notify-text]] [--result <path | ->] [--mount <uri>]... [--mount-root <dir>] [--mcpfs <path>]");
     eprintln!("       neuron-engine check <file> [--peers <json>]");
     eprintln!("       neuron-engine desk --asks <folder> --as <person> --key <ssh key file>");
     eprintln!("       neuron-engine approval verify <ask> <answer> --grants <json>");
@@ -42,7 +42,10 @@ fn parse_flags(args: &[String]) -> Flags {
     let mut free = Vec::new();
     let mut i = 0;
     while i < args.len() {
-        if args[i].starts_with("--") {
+        if args[i] == "--notify-text" {
+            named.push(("notify-text".to_string(), String::new()));
+            i += 1;
+        } else if args[i].starts_with("--") {
             if i + 1 >= args.len() {
                 usage();
             }
@@ -167,6 +170,8 @@ fn run(args: &[String]) {
                 | "confine"
                 | "at-once"
                 | "journal"
+                | "notify"
+                | "notify-text"
                 | "result"
                 | "mount"
                 | "mount-root"
@@ -176,6 +181,9 @@ fn run(args: &[String]) {
         usage();
     }
     let Some(inputs) = get("inputs") else { usage() };
+    if get("notify-text").is_some() && get("notify").is_none() {
+        usage();
+    }
     let ping_every = match get("ping") {
         None => 10_000,
         Some(v) => match v.parse::<u64>() {
@@ -358,11 +366,15 @@ fn run(args: &[String]) {
         confine: get("confine"),
         at_once,
         journal: get("journal"),
+        notify: get("notify"),
+        notify_text: get("notify-text").is_some(),
     };
     let result_out = get("result");
     opts.result = result_out.is_some();
+    let mut notifier = None;
     let code = match run::run_inspected(&file, &opts, sink, inspect) {
-        Ok(result) => {
+        Ok(mut result) => {
+            notifier = result.notifier.take();
             // The stream's record rides only when a stream opened: one that is
             // off (9.1) holds nothing to check the trace against.
             let record = stream.as_ref().map(|_| &written);
@@ -390,6 +402,11 @@ fn run(args: &[String]) {
     teardown_mounts(std::mem::take(&mut mounts.0));
     for line in [unsaid, untallied, uninspected].into_iter().flatten() {
         host::say(&line);
+    }
+    if let Some((notifier, ok)) = notifier {
+        notifier.end(ok && code == 0);
+        // One that outlasted its time does not outlive the run.
+        host::kill_live_groups();
     }
     if code != 0 {
         std::process::exit(code);

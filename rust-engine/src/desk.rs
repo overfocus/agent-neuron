@@ -22,10 +22,12 @@ use crate::approver::Signer;
 use crate::asks::{Ask, Asks, Pair, Refusal};
 use crate::contract::sha256;
 use crate::json::{self, Value};
+use crate::notify::{Asked, News};
 use std::collections::BTreeMap;
 use std::collections::{HashMap, HashSet};
 use std::io::{Read, Write};
 use std::net::{IpAddr, TcpListener, TcpStream};
+use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -392,6 +394,8 @@ struct Book {
     /// On an approver's page, who signs (decision 0040): it answers the items
     /// that need a signature, and has no others.
     signs: Option<String>,
+    /// Who is told of the questions (decision 0051).
+    news: Option<Sender<News>>,
 }
 
 impl Book {
@@ -417,6 +421,14 @@ impl Book {
 
     fn set_status(&mut self, id: &str, status: Status) {
         if let Some(item) = self.items.iter_mut().find(|i| i.id == id) {
+            if let (Some(news), true) = (&self.news, item.status == Status::Waiting && status != Status::Waiting) {
+                let answered = self.record.iter().rfind(|r| r.item == id);
+                let _ = news.send(News::Closed {
+                    item: id.to_string(),
+                    status: status.name(),
+                    by: answered.and_then(|r| r.by.clone()),
+                });
+            }
             item.status = status;
             if let Some(ask) = &mut item.ask {
                 ask.told = false;
@@ -614,14 +626,19 @@ pub struct Desk {
 impl Desk {
     /// Bind the listener on 127.0.0.1 and start its accept loop. `wake` runs
     /// when an answer is accepted, so the engine's pump wakes at once.
-    pub fn open(wake: Arc<dyn Fn() + Send + Sync>, grants: Option<Grants>, asks: Option<Asks>) -> Result<Desk, String> {
-        Desk::serving(wake, grants, asks, None)
+    pub fn open(
+        wake: Arc<dyn Fn() + Send + Sync>,
+        grants: Option<Grants>,
+        asks: Option<Asks>,
+        news: Option<Sender<News>>,
+    ) -> Result<Desk, String> {
+        Desk::serving(wake, grants, asks, None, news)
     }
 
     /// An approver's page (decision 0040): its questions come from a folder,
     /// and `signer` signs what is answered.
     pub fn for_approver(signer: Signer) -> Result<Desk, String> {
-        Desk::serving(Arc::new(|| {}), None, None, Some(signer))
+        Desk::serving(Arc::new(|| {}), None, None, Some(signer), None)
     }
 
     fn serving(
@@ -629,6 +646,7 @@ impl Desk {
         grants: Option<Grants>,
         asks: Option<Asks>,
         signer: Option<Signer>,
+        news: Option<Sender<News>>,
     ) -> Result<Desk, String> {
         let listener = TcpListener::bind((IpAddr::from([127, 0, 0, 1]), 0)).map_err(|e| e.to_string())?;
         let port = listener.local_addr().map_err(|e| e.to_string())?.port();
@@ -644,6 +662,7 @@ impl Desk {
             port,
             book: Mutex::new(Book {
                 signs: signer.as_ref().map(|s| s.me.clone()),
+                news,
                 ..Book::default()
             }),
             people,
@@ -718,7 +737,25 @@ impl Desk {
             Some(_) => item.timeout, // its answer is here already
             None => item.timeout,
         };
-        (book.new_item(item, ask), waits)
+        // One whose answer is here already waits for nobody.
+        let news = book.news.clone().filter(|_| ask.as_ref().is_none_or(|a| a.taken.is_none()));
+        let asked = news.as_ref().map(|_| {
+            let people = &self.shared.people;
+            let may = people.iter().filter(|p| p.may_answer(&item.neuron, &item.payload));
+            Asked {
+                item: String::new(),
+                neuron: item.neuron.clone(),
+                to: (!people.is_empty()).then(|| may.map(|p| p.id.clone()).collect()),
+                waits,
+                title: item.title.clone(),
+                text: approve_text_of(&item.payload),
+            }
+        });
+        let id = book.new_item(item, ask);
+        if let (Some(news), Some(asked)) = (news, asked) {
+            let _ = news.send(News::Asked(Asked { item: id.clone(), ..asked }));
+        }
+        (id, waits)
     }
 
     /// A settled or withdrawn call's item takes its status (the page says it

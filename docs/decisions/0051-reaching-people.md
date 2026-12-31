@@ -130,6 +130,16 @@ Each step is useful alone and stops for a yes.
 - **The steps are in the order they can start**, not the order the lead wrote them, and the whole JSON is one click away.
 - **The network format does not change**: no field is new. An engine of v0.24.0 refuses at the team what this one runs.
 
+## Step 3, as built
+
+- **The notifier is a second engine**, live, with the one neuron in it. So `timeout`, `retry`, `env` and `may` are the ones it has anywhere, and Ctrl-C ends it with the run.
+- **One notice at a time, its retries too.** The first version let a retried `asked` arrive after its `closed`. A notifier that is down therefore holds up later notices, never the run.
+- **A reply need not be JSON**, from a program either: exit 0 is delivered.
+- **`ended` leaves after the answers and the trace are written**, and the 10 seconds count from there. `ok` is false when a call ended in an error or an unknown, as for `--result`.
+- **`run`** is the name in a run file or a signed question, and otherwise a random one.
+- **`text`** is what Approve would send, at most 2000 characters.
+- `serve`, `human`, `each` and a file that is not there refuse the run before the desk opens. A run refused at its start tells nobody.
+
 ## Questions for Kevin
 
 | # | Question | Proposed | Decision |
