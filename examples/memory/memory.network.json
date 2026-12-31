@@ -1,0 +1,43 @@
+{
+  "$schema": "../../spec/network.schema.json",
+  "version": "1.0",
+  "name": "memory",
+  "description": "What one run is told, the next one knows, once a person has said yes to it.",
+  "neurons": [
+    { "id": "asks", "source": true, "description": "Something to do, and perhaps something that was said about the last time." },
+    {
+      "id": "recall",
+      "run": ["node", "recall.mjs"],
+      "may": { "read": ["recall.mjs", "memory"] },
+      "description": "Reads the memory and gives what it holds to every step that follows."
+    },
+    {
+      "id": "work",
+      "run": ["node", "work.mjs"],
+      "may": { "read": ["work.mjs"] },
+      "description": "Does the work with what is remembered. A stand-in for an agent. It cannot open the memory."
+    },
+    {
+      "id": "suggest",
+      "run": ["node", "suggest.mjs"],
+      "may": { "read": ["suggest.mjs"] },
+      "description": "Proposes what is worth remembering. A stand-in for an agent. It cannot open the memory either."
+    },
+    { "id": "keeper", "human": true, "timeout": 600000, "description": "May this be remembered? Approve it, say it better, or say no." },
+    {
+      "id": "remember",
+      "run": ["node", "remember.mjs"],
+      "effect": true,
+      "maxInflight": 1,
+      "may": { "read": ["remember.mjs", "memory"], "write": ["memory"] },
+      "description": "The only step that writes the memory, and only what the keeper let through."
+    }
+  ],
+  "links": [
+    { "from": "asks", "to": "recall" },
+    { "from": "recall", "to": "work" },
+    { "from": "recall", "to": "suggest" },
+    { "from": "suggest", "to": "keeper" },
+    { "from": "keeper", "to": "remember" }
+  ]
+}

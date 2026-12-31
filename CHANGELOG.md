@@ -3,6 +3,11 @@
 One section per release (a tag `v0.N.P` on `main`, [decision 0029](docs/decisions/0029-release-identity.md)).
 What each release speaks is in [docs/VERSIONS.md](docs/VERSIONS.md).
 
+## Not released yet
+
+- **An example of a memory** ([examples/memory](examples/memory/README.md), `npm run demo:memory`): what one run is told, the next one knows, once a person has said yes. One step may write it, and
+  `--confine` holds the others away from it. The engine is unchanged.
+
 ## v0.25.0 (2026-12-31)
 
 Specification 1.0; network format 1.1; trace 1; level 1 protocol 1; peer wire 2. 549 fixtures.
