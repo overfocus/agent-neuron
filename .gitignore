@@ -13,3 +13,6 @@ scripts/kit.mjs
 docs/agents/
 __pycache__/
 *.pyc
+
+# What the memory example remembers when it is run in place
+examples/memory/memory/
