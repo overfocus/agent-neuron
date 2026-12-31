@@ -1,0 +1,30 @@
+{
+  "version": "1.1",
+  "name": "refuses-a-serve-helper",
+  "description": "A helper is a run, http or human neuron (2.12).",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "team",
+      "network": {
+        "helpers": "helpers.json",
+        "most": 3
+      },
+      "cost": {
+        "credits": 5
+      }
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "team"
+    }
+  ],
+  "budget": {
+    "credits": 10
+  }
+}

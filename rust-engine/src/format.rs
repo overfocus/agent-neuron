@@ -12,7 +12,7 @@ use crate::json::Value;
 /// The last minor before 1.0, and the minor that 1.0 is.
 const ONE: u32 = 17;
 /// The highest minor this engine reads.
-pub const HIGHEST: u32 = 17;
+pub const HIGHEST: u32 = 18;
 
 /// A field's minor as a file names it.
 fn name(minor: u32) -> String {
@@ -105,6 +105,15 @@ pub fn neuron_member(key: &str, composed: bool) -> u32 {
     }
 }
 
+/// The minor of a neuron's member by its value: a `network` that is an object
+/// is a team (2.12), which arrived at 1.1.
+pub fn neuron_value(key: &str, v: &Value) -> u32 {
+    match (key, v) {
+        ("network", Value::Obj(_)) => 18,
+        _ => 0,
+    }
+}
+
 /// The minor of a link's member.
 pub fn link_member(key: &str) -> u32 {
     match key {
@@ -117,6 +126,9 @@ pub fn link_member(key: &str) -> u32 {
 /// The neuron file (2.10) arrived at 0.6: a file naming an older minor
 /// cannot exist.
 pub const NEURON_FILE: u32 = 6;
+
+/// The helpers file (2.12) arrived at 1.1.
+pub const HELPERS_FILE: u32 = 18;
 
 /// The minor of a member of a neuron file; the file itself is `NEURON_FILE`.
 pub fn neuron_file_member(key: &str) -> u32 {
@@ -146,12 +158,12 @@ mod tests {
         assert_eq!(declared(&Value::Str("0.17".into())), Ok(Declared::Minor(17)));
         // 1.0 is 0.17 under its lasting name, and nothing comes between them.
         assert_eq!(declared(&Value::Str("1.0".into())), Ok(Declared::Minor(17)));
-        assert_eq!((name(17), name(18), highest()), ("0.17".into(), "1.1".into(), "1.0".into()));
+        assert_eq!((name(17), name(18), highest()), ("0.17".into(), "1.1".into(), "1.1".into()));
         for bad in ["0", "0.", "0.01", "1", "1.", "1.00", "1.0.0", "2.0", "0.1.0", "0.x", " 0.1", "0.+1"] {
             assert!(declared(&Value::Str(bad.into())).is_err(), "{bad}");
         }
         let why = |v: &str| declared(&Value::Str(v.into())).unwrap_err();
-        assert!(why("1.1").contains("reads up to version \"1.0\""));
+        assert!(why("1.2").contains("reads up to version \"1.1\""));
         assert!(why("0.18").contains("the last before 1.0 is \"0.17\""));
         assert!(declared(&Value::Str("0.99999999999".into())).is_err());
         assert!(declared(&Value::Int(1)).is_err());

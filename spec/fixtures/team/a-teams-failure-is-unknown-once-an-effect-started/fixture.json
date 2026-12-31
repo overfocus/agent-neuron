@@ -1,0 +1,26 @@
+{
+  "fixture": 0,
+  "description": "A team states `effect` when a helper has it. A failure is `unknown` only of a call whose plan started that helper (11.5, 2.12).",
+  "notes": true,
+  "finished": true,
+  "inputs": [
+    {"at":0,"source":"s","payload":{"network":{"neurons":[{"id":"a","helper":"send"}],"links":[],"entry":"a","exit":"a"},"input":1}},
+    {"at":10,"source":"s","payload":{"network":{"neurons":[{"id":"a","helper":"search"}],"links":[],"entry":"a","exit":"a"},"input":1}}
+  ],
+  "script": {
+    "team/send": {"calls":[{"after":5,"reply":{"error":"lost"}}]},
+    "team/search": {"calls":[{"after":5,"reply":{"error":"lost"}}]}
+  },
+  "expect": [
+    {"type":"signal","t":0,"id":"#1","from":"s","to":["team"],"trace":"#1","hops":0,"payload":{"type":"json","data":{"network":{"neurons":[{"id":"a","helper":"send"}],"links":[],"entry":"a","exit":"a"},"input":1}}},
+    {"type":"note","t":0,"neuron":"team","what":"reserve","units":{"credits":5}},
+    {"type":"note","t":5,"neuron":"team","what":"commit","units":{"credits":5},"ms":5,"basis":"estimated"},
+    {"type":"unknown","t":5,"id":"#1","from":"s","to":["team"],"trace":"#1","hops":0,"neuron":"team","message":"no answer: an inner neuron failed","code":"inner","payload":{"type":"json","data":{"network":{"neurons":[{"id":"a","helper":"send"}],"links":[],"entry":"a","exit":"a"},"input":1}}},
+    {"type":"finished","t":5,"trace":"#1","status":"done","remaining":{"credits":5}},
+    {"type":"signal","t":10,"id":"#2","from":"s","to":["team"],"trace":"#2","hops":0,"payload":{"type":"json","data":{"network":{"neurons":[{"id":"a","helper":"search"}],"links":[],"entry":"a","exit":"a"},"input":1}}},
+    {"type":"note","t":10,"neuron":"team","what":"reserve","units":{"credits":5}},
+    {"type":"note","t":15,"neuron":"team","what":"commit","units":{"credits":5},"ms":5,"basis":"estimated"},
+    {"type":"error","t":15,"id":"#2","from":"s","to":["team"],"trace":"#2","hops":0,"neuron":"team","message":"no answer: an inner neuron failed","code":"inner","payload":{"type":"json","data":{"network":{"neurons":[{"id":"a","helper":"search"}],"links":[],"entry":"a","exit":"a"},"input":1}}},
+    {"type":"finished","t":15,"trace":"#2","status":"done","remaining":{"credits":5}}
+  ]
+}

@@ -1,0 +1,30 @@
+{
+  "version": "1.1",
+  "name": "a-helper-the-pool-cannot-pay-is-refused",
+  "description": "Two calls of 2 empty a team's cost of 4, so the third helper is refused inside and the team fails, sealed (10.5, 2.12).",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "team",
+      "network": {
+        "helpers": "helpers.json",
+        "most": 3
+      },
+      "cost": {
+        "credits": 4
+      }
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "team"
+    }
+  ],
+  "budget": {
+    "credits": 10
+  }
+}

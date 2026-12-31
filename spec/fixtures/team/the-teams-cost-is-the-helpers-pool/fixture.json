@@ -1,0 +1,19 @@
+{
+  "fixture": 0,
+  "description": "The helpers spend from the team's cost: the third call fits because the first two gave back what they did not use, and the team commits what they used (10.5, 2.12).",
+  "notes": true,
+  "finished": true,
+  "inputs": [
+    {"at":0,"source":"s","payload":{"network":{"neurons":[{"id":"a","helper":"search"},{"id":"b","helper":"search"},{"id":"d","helper":"search"}],"links":[{"from":"a","to":"b"},{"from":"b","to":"d"}],"entry":"a","exit":"d"},"input":1}}
+  ],
+  "script": {
+    "team/search": {"calls":[{"after":5,"reply":{"answer":1,"used":{"credits":1}}},{"after":5,"reply":{"answer":1,"used":{"credits":1}}},{"after":5,"reply":{"answer":1,"used":{"credits":1}}}]}
+  },
+  "expect": [
+    {"type":"signal","t":0,"id":"#1","from":"s","to":["team"],"trace":"#1","hops":0,"payload":{"type":"json","data":{"network":{"neurons":[{"id":"a","helper":"search"},{"id":"b","helper":"search"},{"id":"d","helper":"search"}],"links":[{"from":"a","to":"b"},{"from":"b","to":"d"}],"entry":"a","exit":"d"},"input":1}}},
+    {"type":"note","t":0,"neuron":"team","what":"reserve","units":{"credits":4}},
+    {"type":"note","t":15,"neuron":"team","what":"commit","units":{"credits":3},"ms":15,"basis":"measured"},
+    {"type":"answer","t":15,"id":"#2","from":"team","to":["s"],"trace":"#1","replyTo":"#1","hops":1,"payload":{"type":"json","data":1}},
+    {"type":"finished","t":15,"trace":"#1","status":"done","remaining":{"credits":7}}
+  ]
+}

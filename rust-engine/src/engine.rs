@@ -207,6 +207,9 @@ struct Work {
     /// Composed call: the inner root signal, its failure flag, whether `exit`
     /// has replied.
     inner_root: Option<u64>,
+    /// The instance a composed call runs in: the neuron's, or the call's own
+    /// for a team (2.12).
+    inner_inst: Option<u32>,
     fail_inner: bool,
     exit_replied: bool,
     /// Composed effect call (11.5): an effect inside it has started. From
@@ -270,6 +273,7 @@ impl Work {
             reserve_at: 0,
             queued_at: 0,
             inner_root: None,
+            inner_inst: None,
             fail_inner: false,
             exit_replied: true,
             effect_started: false,
@@ -626,8 +630,12 @@ struct Inst {
     budget: Option<Units>,
 }
 
+#[derive(Clone)]
 struct INode {
     inst: u32,
+    /// The neuron whose places its calls take (SPEC 2.4): itself, or on a team
+    /// the helper on the list, whose limit all of its teams share.
+    places: usize,
     /// A copy of a counted entry (2.11): the entry's id.
     copy_of: Option<String>,
     kind: Kind,
@@ -944,7 +952,10 @@ pub struct Engine {
     insts: Vec<Inst>,
     nodes: Vec<INode>,
     inner_inst_of: HashMap<usize, u32>, // composed node -> inner instance
-    serves: HashMap<usize, Serve>,      // serve node -> the server state
+    /// The team neurons (2.12), each with its approved list as it was planted:
+    /// an instance nothing runs in, whose neurons are what a plan's are made of.
+    teams: HashMap<usize, u32>,
+    serves: HashMap<usize, Serve>, // serve node -> the server state
     /// One record per level 0 call (issue #101): let go, like the work
     /// records, once its work record is gone and nothing of its process is.
     l0s: Records<L0Proc>,
@@ -1150,6 +1161,7 @@ impl Engine {
             insts: Vec::new(),
             nodes: Vec::new(),
             inner_inst_of: HashMap::new(),
+            teams: HashMap::new(),
             serves: HashMap::new(),
             l0s: Records::new(L0Proc::ghost),
             now: 0,
@@ -1670,6 +1682,15 @@ impl Engine {
         // node's inside is not planted here, so a path into a placed one is a
         // mistake — that tree lives on the peer.
         if let Some(peers) = &self.peers {
+            for team in self.teams.keys() {
+                let below = format!("{}/", self.nodes[*team].prog);
+                if let Some(path) = peers.placement.keys().find(|p| p.starts_with(&below)) {
+                    self.refused = Some(format!(
+                        "the peers file places '{path}', and a team's helpers run where the team does (2.12)"
+                    ));
+                    return Ok(());
+                }
+            }
             // The copies of each counted entry (2.11), by the entry's path:
             // a key may name the entry, or a range of its copies.
             let mut copies: HashMap<&str, (u64, usize)> = HashMap::new();
@@ -1787,7 +1808,7 @@ impl Engine {
                     "the network has a human neuron ('{}'), which the page host does not run",
                     n.display
                 )),
-                Kind::Network(_) => Some(format!(
+                Kind::Network(_) | Kind::Team(_) => Some(format!(
                     "the network has a composed neuron ('{}'), which the page host does not run",
                     n.display
                 )),
@@ -1863,6 +1884,7 @@ impl Engine {
         let id = "__call".to_string();
         self.nodes.push(INode {
             inst,
+            places: node,
             copy_of: None,
             peer: None,
             serve: node,
@@ -1893,6 +1915,50 @@ impl Engine {
         self.caller = Some(node);
         self.hosting = true;
         Ok(())
+    }
+
+    /// Plants a judged plan as an instance of its own, for one call (2.12).
+    /// Each neuron is its helper as the list planted it (its command already
+    /// held, its settings already read), arranged as the plan says.
+    fn plant_plan(&mut self, team: usize, plan: &crate::net::Plan) -> u32 {
+        let list = self.teams[&team];
+        let inst = self.insts.len() as u32;
+        let first = self.nodes.len();
+        for (n, &helper) in plan.net.nodes.iter().zip(&plan.helpers) {
+            let from = self.insts[list as usize].nodes[helper];
+            let node = self.nodes.len();
+            self.nodes.push(INode {
+                inst,
+                places: from,
+                serve: node,
+                display: n.id.clone(),
+                threshold: n.opts.threshold.unwrap_or(1),
+                within: n.opts.within.unwrap_or(10_000),
+                max_hops: n.opts.max_hops,
+                gather: n.opts.gather,
+                out: Vec::new(),
+                ..self.nodes[from].clone()
+            });
+        }
+        let ids: HashMap<&str, usize> = plan.net.nodes.iter().enumerate().map(|(i, n)| (n.id.as_str(), first + i)).collect();
+        let at = |id: &str| ids.get(id).copied();
+        for l in &plan.net.links {
+            if let (Some(from), Some(to)) = (at(&l.from), at(&l.to)) {
+                self.nodes[from].out.push(to);
+            }
+        }
+        self.insts.push(Inst {
+            nodes: (first..self.nodes.len()).collect(),
+            entry: plan.net.entry.as_deref().and_then(at),
+            exit: plan.net.exit.as_deref().and_then(at),
+            budget: self.nodes[team].cost.clone(),
+        });
+        if let Some((_, of)) = self.inspect.as_mut() {
+            if let Some(path) = of.get(&list).cloned() {
+                of.insert(inst, path);
+            }
+        }
+        inst
     }
 
     fn plant_net(
@@ -1986,6 +2052,7 @@ impl Engine {
                 serve,
                 share: n.share.as_ref().map(|s| s.args.clone()),
                 inst,
+                places: node,
                 copy_of: n.copy_of.clone(),
                 peer,
                 kind: n.kind.clone(),
@@ -2012,6 +2079,23 @@ impl Engine {
             });
         }
         for n in net.nodes.iter() {
+            if let Kind::Team(team) = &n.kind {
+                let node = local[&n.id];
+                let list = self.insts.len() as u32;
+                self.teams.insert(node, list);
+                self.inst_paths.push((list, format!("{}{}", prefix, n.id)));
+                let helpers = Network {
+                    name: String::new(),
+                    description: String::new(),
+                    budget: None,
+                    ground: None,
+                    entry: None,
+                    exit: None,
+                    nodes: team.helpers.to_vec(),
+                    links: Vec::new(),
+                };
+                self.plant_net(&helpers, files, list, Some(node), &format!("{}{}/", prefix, n.id), team.dir.clone())?;
+            }
             if let Kind::Network(p) = &n.kind {
                 let node = local[&n.id];
                 if self.nodes[node].peer.is_some() {
@@ -3043,7 +3127,7 @@ impl Engine {
         // For an effect neuron every failure of a started call but the
         // neuron's own is `unknown` (11.3); `budget`, `start` and `neuron`
         // mean the call never ran or the neuron says its own word.
-        let unknown = !matches!(code, "budget" | "start" | "neuron");
+        let unknown = !matches!(code, "budget" | "plan" | "start" | "neuron");
         self.emit_failure(work, code, msg, unknown);
     }
 
@@ -3103,7 +3187,7 @@ impl Engine {
             return false;
         };
         let w = &self.works[work];
-        if matches!(code, "budget" | "start") || w.stale_marked || w.cut || w.attempt > times {
+        if matches!(code, "budget" | "plan" | "start") || w.stale_marked || w.cut || w.attempt > times {
             return false;
         }
         let (sig, inputs, attempt) = (w.sig, w.inputs.clone(), w.attempt + 1);
@@ -3926,6 +4010,7 @@ impl Engine {
             reserve_at: 0,
             queued_at: 0,
             inner_root: None,
+            inner_inst: None,
             fail_inner: false,
             exit_replied: false,
             effect_started: false,
@@ -3969,7 +4054,7 @@ impl Engine {
     fn start_new_call(&mut self, work: usize) {
         let node = self.works[work].node;
         if let Some(limit) = self.nodes[node].max_inflight {
-            let held = self.places.entry(node).or_default();
+            let held = self.places.entry(self.nodes[node].places).or_default();
             if held.len() as u64 >= limit {
                 self.works[work].st = WSt::Queued;
                 self.waiting.push_back(work);
@@ -4000,13 +4085,13 @@ impl Engine {
             let next = self.waiting.iter().position(|&w| {
                 let node = works[w].node;
                 let limit = self.nodes[node].max_inflight.unwrap_or(u64::MAX);
-                (self.places.get(&node).map(|held| held.len()).unwrap_or(0) as u64) < limit
+                (self.places.get(&self.nodes[node].places).map(|held| held.len()).unwrap_or(0) as u64) < limit
             });
             let Some(work) = next.and_then(|ix| self.waiting.remove(ix)) else {
                 break;
             };
             let node = self.works[work].node;
-            self.places.entry(node).or_default().push(work);
+            self.places.entry(self.nodes[node].places).or_default().push(work);
             self.works[work].st = WSt::Running;
             self.start_placed(work);
             self.finish_check(None);
@@ -4019,6 +4104,19 @@ impl Engine {
     fn start_placed(&mut self, work: usize) {
         let node = self.works[work].node;
         let kind = self.works[work].kind;
+        // A team's plan is judged before anything is reserved, used up or
+        // started (2.12).
+        let mut plan = None;
+        if let Kind::Team(team) = &self.nodes[node].kind {
+            match crate::net::plan(team, &self.sigs[&self.works[work].sig].payload.as_json_raw()) {
+                Ok(p) => plan = Some(p),
+                Err(why) => {
+                    self.emit_fail_unstarted(work, "plan", &why);
+                    self.set_done(work);
+                    return;
+                }
+            }
+        }
         // The approvals that led here are used up before anything happens
         // (decision 0046), so a run started again does not do it on them twice.
         if self.nodes[node].effect && !self.spend_approvals(work) {
@@ -4057,7 +4155,7 @@ impl Engine {
             }
             WKind::Human => self.start_human(work),
             WKind::Http => self.start_http(work),
-            WKind::Composed => self.start_composed(work),
+            WKind::Composed => self.start_composed(work, plan),
         }
     }
 
@@ -4217,7 +4315,7 @@ impl Engine {
         if books.open > 0 || !books.measured || books.estimated {
             return None;
         }
-        let inner = self.insts[self.inner_inst_of[&self.works[work].node] as usize].budget.as_ref()?;
+        let inner = self.insts[self.works[work].inner_inst? as usize].budget.as_ref()?;
         let of = |units: &Units, u: &str| units.iter().find(|(bu, _)| bu == u).map(|(_, v)| *v);
         let amount = |u: &str, held: i64| match of(inner, u) {
             Some(_) => of(&books.spent, u).unwrap_or(0),
@@ -6786,7 +6884,7 @@ impl Engine {
 
     // -- Composed neurons (SPEC 2.6, 10.5) -----------------------------------
 
-    fn start_composed(&mut self, work: usize) {
+    fn start_composed(&mut self, work: usize, plan: Option<crate::net::Plan>) {
         let node = self.works[work].node;
         if let Err(why) = self.check_cost(work) {
             self.emit_fail(work, "budget", &why);
@@ -6856,13 +6954,22 @@ impl Engine {
         // The input is delivered to `entry` as a new inner root signal: new
         // inner trace, hops 0, the same payload, the outer input's key.
         let sig = self.works[work].sig;
-        let inner_inst = self.inner_inst_of[&node];
+        let mut given = None;
+        let inner_inst = match plan {
+            Some(plan) => {
+                let inst = self.plant_plan(node, &plan);
+                given = Some(payload_of(plan.input));
+                inst
+            }
+            None => self.inner_inst_of[&node],
+        };
+        self.works[work].inner_inst = Some(inner_inst);
         let entry = self.insts[inner_inst as usize].entry.expect("entry");
         let rec = self.sigs[&sig].clone();
         let root = self.new_signal(
             node,
             vec![entry],
-            rec.payload.clone(),
+            given.unwrap_or_else(|| rec.payload.clone()),
             0,
             None,
             None,

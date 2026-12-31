@@ -1,0 +1,11 @@
+{
+  "version": "1.1",
+  "helpers": {
+    "legal": {
+      "neuron": "legal.neuron.json",
+      "cost": {
+        "credits": 0
+      }
+    }
+  }
+}

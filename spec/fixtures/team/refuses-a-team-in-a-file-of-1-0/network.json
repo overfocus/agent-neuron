@@ -1,0 +1,30 @@
+{
+  "version": "1.0",
+  "name": "refuses-a-team-in-a-file-of-1-0",
+  "description": "A `network` that is an object is a field of 1.1 (2.1.1).",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "team",
+      "network": {
+        "helpers": "helpers.json",
+        "most": 3
+      },
+      "cost": {
+        "credits": 5
+      }
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "team"
+    }
+  ],
+  "budget": {
+    "credits": 10
+  }
+}

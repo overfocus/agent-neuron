@@ -1,0 +1,20 @@
+{
+  "fixture": 0,
+  "description": "The input is a plan and the plan's own input: the helpers it names run as the inside of a composed neuron does, and the exit's reply is the team's (2.12).",
+  "notes": true,
+  "finished": true,
+  "inputs": [
+    {"at":0,"source":"s","payload":{"network":{"neurons":[{"id":"a","helper":"search"},{"id":"b","helper":"write"}],"links":[{"from":"a","to":"b"}],"entry":"a","exit":"b"},"input":1}}
+  ],
+  "script": {
+    "team/search": {"calls":[{"when":1,"after":10,"reply":{"answer":2}}]},
+    "team/write": {"calls":[{"when":2,"after":5,"reply":{"answer":3}}]}
+  },
+  "expect": [
+    {"type":"signal","t":0,"id":"#1","from":"s","to":["team"],"trace":"#1","hops":0,"payload":{"type":"json","data":{"network":{"neurons":[{"id":"a","helper":"search"},{"id":"b","helper":"write"}],"links":[{"from":"a","to":"b"}],"entry":"a","exit":"b"},"input":1}}},
+    {"type":"note","t":0,"neuron":"team","what":"reserve","units":{"credits":5}},
+    {"type":"note","t":15,"neuron":"team","what":"commit","units":{"credits":5},"ms":15,"basis":"estimated"},
+    {"type":"answer","t":15,"id":"#2","from":"team","to":["s"],"trace":"#1","replyTo":"#1","hops":1,"payload":{"type":"json","data":3}},
+    {"type":"finished","t":15,"trace":"#1","status":"done","remaining":{"credits":5}}
+  ]
+}

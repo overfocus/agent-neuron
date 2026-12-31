@@ -1,0 +1,30 @@
+{
+  "version": "1.1",
+  "name": "refuses-a-helper-without-a-cost",
+  "description": "A team with a `cost` has helpers that all cost something it names (10.1, 2.12).",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "team",
+      "network": {
+        "helpers": "helpers.json",
+        "most": 3
+      },
+      "cost": {
+        "credits": 5
+      }
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "team"
+    }
+  ],
+  "budget": {
+    "credits": 10
+  }
+}

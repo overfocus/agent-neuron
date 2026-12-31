@@ -31,10 +31,36 @@ pub enum Kind {
     Http(String),
     Human,
     Network(String),
+    /// A `network` neuron whose file comes with each input, made of helpers
+    /// from an approved list (SPEC 2.12, decision 0049).
+    Team(Team),
+}
+
+/// A team neuron's approved list, read with the network file and never again.
+#[derive(Debug, Clone)]
+pub struct Team {
+    /// The list, as the network file names it.
+    pub file: String,
+    /// The most neurons a plan may have.
+    pub most: u64,
+    /// The directory of the list, where its neuron files are named from.
+    pub dir: PathBuf,
+    /// The list and its neuron files, whole: what a signed answer vouches for.
+    pub files: Vec<PathBuf>,
+    /// The helpers, each with its name on the list as its id.
+    pub helpers: std::sync::Arc<Vec<Node>>,
+}
+
+impl PartialEq for Team {
+    fn eq(&self, other: &Team) -> bool {
+        self.file == other.file && self.most == other.most && self.dir == other.dir
+    }
 }
 
 /// The longest a `run`, `http` or `human` call may take (SPEC 2.4).
 const DAY_MS: u64 = 86_400_000;
+/// The most neurons a team's plan may ever have (SPEC 2.12).
+const MOST_HELPERS: u64 = 1000;
 /// The longest any call may take, and any input may be held (SPEC 2.4,
 /// decision 0042).
 pub const WEEK_MS: u64 = 604_800_000;
@@ -276,6 +302,13 @@ pub struct Network {
 }
 
 impl Network {
+    /// The files that say what the helpers of its teams are (2.12).
+    pub fn team_files(&self) -> impl Iterator<Item = &PathBuf> {
+        self.nodes.iter().flat_map(|n| match &n.kind {
+            Kind::Team(t) => t.files.as_slice(),
+            _ => &[],
+        })
+    }
     pub fn node(&self, id: &str) -> Option<&Node> {
         self.nodes.iter().find(|n| n.id == id)
     }
@@ -610,12 +643,16 @@ pub fn check_text(text: &str, dir: Option<&Path>, used_as_composed: bool, diags:
             return empty_network();
         }
     };
-    let scan = Scan::new(text);
-    let net = from_json(&v, dir, &scan, diags);
-    check_graph(&net, &scan, diags);
-    check_cycles(&net, &scan, diags);
-    check_budget(&net, &scan, diags);
-    composed_rules(&net, used_as_composed, &scan, diags);
+    check_value(&v, dir, used_as_composed, &Scan::new(text), diags)
+}
+
+/// `check_text` of a value that is parsed already; `scan` is of its text.
+fn check_value(v: &Value, dir: Option<&Path>, used_as_composed: bool, scan: &Scan, diags: &mut Vec<Diag>) -> Network {
+    let net = from_json(v, dir, scan, diags);
+    check_graph(&net, scan, diags);
+    check_cycles(&net, scan, diags);
+    check_budget(&net, scan, diags);
+    composed_rules(&net, used_as_composed, scan, diags);
     net
 }
 
@@ -696,7 +733,7 @@ pub fn expand(net: Network) -> Network {
     Network { nodes, links, ..net }
 }
 
-fn empty_network() -> Network {
+pub(crate) fn empty_network() -> Network {
     Network {
         name: String::new(),
         description: String::new(),
@@ -878,7 +915,8 @@ fn from_json(v: &Value, dir: Option<&Path>, scan: &Scan, out: &mut Vec<Diag>) ->
             for (i, nv) in items.iter().enumerate() {
                 let span = neuron_spans.get(i).copied().unwrap_or(NONE_SPAN);
                 for k in nv.keys() {
-                    let needs = crate::format::neuron_member(k, nv.get("network").is_some());
+                    let needs = crate::format::neuron_member(k, nv.get("network").is_some())
+                        .max(nv.get(k).map(|v| crate::format::neuron_value(k, v)).unwrap_or(0));
                     if let Some(why) = declared.refuses(k, needs) {
                         push(span, scan, k, &format!("neurons[{i}]: {why}"), out);
                     }
@@ -1676,7 +1714,10 @@ fn neuron(nv: &Value, i: usize, dir: Option<&Path>, scan: &Scan, span: Span, out
     if ids_of_kind(nv) != 1 {
         push(span, scan, "id", &format!("{}: a neuron has exactly one kind field", what), out);
     }
-    let kind = kind_value(nv, kind_key, scan, span, &what, out);
+    let kind = match nv.get("network") {
+        Some(v @ Value::Obj(_)) if kind_key == "network" => Kind::Team(team(v, &what, dir, scan, span, out)),
+        _ => kind_value(nv, kind_key, scan, span, &what, out),
+    };
     let is_source = matches!(kind, Kind::Source);
     if is_source {
         // Only a source: no options at all beyond id and description.
@@ -1697,7 +1738,7 @@ fn neuron(nv: &Value, i: usize, dir: Option<&Path>, scan: &Scan, span: Span, out
             share: None,
         };
     }
-    let is_network = matches!(kind, Kind::Network(_));
+    let is_network = matches!(kind, Kind::Network(_) | Kind::Team(_));
     let is_command = matches!(kind, Kind::Run(_) | Kind::Serve(_));
     for k in nv.keys() {
         if matches!(
@@ -1714,8 +1755,8 @@ fn neuron(nv: &Value, i: usize, dir: Option<&Path>, scan: &Scan, span: Span, out
             "effect" => true,
             "env" | "cwd" => is_command,
             "may" => is_command || is_network,
-            "maxInflight" => matches!(kind, Kind::Run(_) | Kind::Http(_) | Kind::Network(_)),
-            "each" | "retry" => matches!(kind, Kind::Run(_) | Kind::Serve(_) | Kind::Http(_) | Kind::Network(_)),
+            "maxInflight" => is_network || matches!(kind, Kind::Run(_) | Kind::Http(_)),
+            "each" | "retry" => is_network || matches!(kind, Kind::Run(_) | Kind::Serve(_) | Kind::Http(_)),
             "gather" | "count" => matches!(kind, Kind::Run(_) | Kind::Serve(_) | Kind::Http(_)),
             _ => false,
         };
@@ -1781,7 +1822,7 @@ fn neuron(nv: &Value, i: usize, dir: Option<&Path>, scan: &Scan, span: Span, out
                 3_600_000,
                 "at most 3600000 (an hour) on a serve neuron without silence, and 604800000 (a week) with it",
             ),
-            Kind::Network(_) => (WEEK_MS, "at most 604800000 (a week) on network"),
+            Kind::Network(_) | Kind::Team(_) => (WEEK_MS, "at most 604800000 (a week) on network"),
             Kind::Human => (DAY_MS, "at most 86400000 (a day) on human"),
             _ => (DAY_MS, "at most 86400000 (a day)"),
         };
@@ -1961,7 +2002,259 @@ fn neuron(nv: &Value, i: usize, dir: Option<&Path>, scan: &Scan, span: Span, out
     if let Some(d) = dir {
         settings_checked(d, &node, scan, span, out);
     }
+    if let Kind::Team(team) = &node.kind {
+        team_rules(&node, team, scan, span, out);
+    }
     node
+}
+
+/// A `network` that is an object (2.12): `helpers`, the approved list's file,
+/// and `most`. The list is read here, and each helper is the neuron its own
+/// file describes, as an entry of a network file that names it would be.
+fn team(v: &Value, what: &str, dir: Option<&Path>, scan: &Scan, span: Span, out: &mut Vec<Diag>) -> Team {
+    let mut say = |why: String| push(span, scan, "network", &format!("{what}: {why}"), out);
+    let mut team = Team {
+        file: String::new(),
+        most: 0,
+        dir: PathBuf::new(),
+        files: Vec::new(),
+        helpers: Default::default(),
+    };
+    for k in v.keys() {
+        if !matches!(k, "helpers" | "most") {
+            say(format!("network has no member '{k}'"));
+        }
+    }
+    match v.get("most").and_then(|x| x.as_u64()) {
+        Some(n) if (1..=MOST_HELPERS).contains(&n) => team.most = n,
+        _ => say(format!("network.most is an integer from 1 to {MOST_HELPERS}")),
+    }
+    let Some(rel) = v.get("helpers").and_then(|x| x.as_str()).filter(|s| is_literal(s) && !s.is_empty()) else {
+        say("network.helpers names a file".into());
+        return team;
+    };
+    team.file = rel.to_string();
+    let Some(dir) = dir else {
+        say(format!("the helpers file '{rel}' cannot be read from here"));
+        return team;
+    };
+    let path = normalized_path(&dir.join(rel));
+    team.dir = path.parent().map(Path::to_path_buf).unwrap_or_default();
+    team.files.push(path.clone());
+    let Ok(text) = std::fs::read_to_string(&path) else {
+        say(format!("the helpers file '{rel}' is missing"));
+        return team;
+    };
+    let list = match parse(&text) {
+        Ok(v) if v.is_obj() => v,
+        _ => {
+            say(format!("the helpers file '{rel}' is not a JSON object"));
+            return team;
+        }
+    };
+    for k in list.keys() {
+        if !matches!(k, "$schema" | "version" | "description" | "helpers") {
+            say(format!("the helpers file '{rel}': unknown field '{k}'"));
+        }
+    }
+    for k in ["$schema", "description"] {
+        if list.get(k).is_some_and(|v| v.as_str().is_none()) {
+            say(format!("the helpers file '{rel}': {k} must be a string"));
+        }
+    }
+    match list.get("version").map(crate::format::declared) {
+        None => say(format!("the helpers file '{rel}': version is required")),
+        Some(Err(why)) => say(format!("the helpers file '{rel}': {why}")),
+        Some(Ok(says)) => {
+            if let Some(why) = says.refuses("a helpers file", crate::format::HELPERS_FILE) {
+                say(format!("the helpers file '{rel}': {why}"));
+            }
+        }
+    }
+    let Some(Value::Obj(entries)) = list.get("helpers").filter(|h| !h.keys().is_empty()) else {
+        say(format!(
+            "the helpers file '{rel}': helpers is an object that names one helper at least"
+        ));
+        return team;
+    };
+    let mut helpers = Vec::new();
+    for (i, (name, entry)) in entries.iter().enumerate() {
+        let mut say = |why: String| push(span, scan, "network", &format!("{what}: the helper '{name}' {why}"), out);
+        if !is_id(name) {
+            say("has a name that is not an id".into());
+            continue;
+        }
+        let Value::Obj(members) = entry else {
+            say("is not an object".into());
+            continue;
+        };
+        if let Some((k, _)) = members.iter().find(|(k, _)| !matches!(k.as_str(), "neuron" | "cost" | "claims")) {
+            say(format!("may not say '{k}': only neuron, cost and claims"));
+            continue;
+        }
+        if !entry.has("neuron") {
+            say("names no neuron file".into());
+            continue;
+        }
+        if let Some(own) = entry.get("neuron").and_then(|v| v.as_str()) {
+            team.files.push(normalized_path(&team.dir.join(own)));
+        }
+        let mut inline = vec![("id".to_string(), Value::Str(name.clone()))];
+        inline.extend(members.iter().cloned());
+        let mut found = Vec::new();
+        let node = neuron(&Value::Obj(inline), i, Some(&team.dir), &Scan::new(""), NONE_SPAN, &mut found);
+        for d in found {
+            let bare = d.message.strip_prefix(&format!("neurons[{i}] ({name}): ")).unwrap_or(&d.message);
+            push(span, scan, "network", &format!("{what}: the helper '{name}': {bare}"), out);
+        }
+        if matches!(node.kind, Kind::Serve(_)) {
+            let why = "is a serve neuron: a helper is a run, http or human neuron (2.12)";
+            push(span, scan, "network", &format!("{what}: the helper '{name}' {why}"), out);
+        }
+        helpers.push(node);
+    }
+    team.helpers = std::sync::Arc::new(helpers);
+    team
+}
+
+/// What a team neuron owes its list, as a composed neuron owes its file: it
+/// covers the helpers' `may` and `effect` (2.7, 11.5), and with a `cost` every
+/// helper costs something it names (10.1).
+fn team_rules(node: &Node, team: &Team, scan: &Scan, span: Span, out: &mut Vec<Diag>) {
+    let list = Network {
+        budget: node.opts.cost.clone(),
+        nodes: team.helpers.to_vec(),
+        ..empty_network()
+    };
+    if let Some(why) = may_fold_error(node, &list).or_else(|| effect_fold_error(node, &list)) {
+        push(span, scan, "network", &why, out);
+    }
+    let mut found = Vec::new();
+    check_budget(&list, &Scan::new(""), &mut found);
+    for d in found {
+        push(span, scan, "network", &format!("the helpers of '{}': {}", node.id, d.message), out);
+    }
+}
+
+/// A plan that a team neuron was given and may run: which helper each neuron
+/// is, by its place on the list, with what the plan says of it.
+pub struct Plan {
+    pub net: Network,
+    pub helpers: Vec<usize>,
+    pub input: Value,
+}
+
+/// Judges a team neuron's input (2.12): `{"network": a plan, "input": any}`.
+/// The plan names helpers of the list and arranges them. Nothing in it can add
+/// a program, a permission or money, so any other field is refused by name.
+///
+/// The refusal quotes a text nobody vouches for, so it is kept short and plain.
+pub fn plan(team: &Team, input: &Value) -> Result<Plan, String> {
+    let plain = |c: char| if c.is_control() { ' ' } else { c };
+    judged(team, input).map_err(|why| why.chars().take(300).map(plain).collect())
+}
+
+fn judged(team: &Team, input: &Value) -> Result<Plan, String> {
+    let only = |v: &Value, keys: &[&str], who: &str| match v.keys().iter().find(|k| !keys.contains(k)) {
+        Some(k) => Err(format!("{who} may not say '{k}'")),
+        None => Ok(()),
+    };
+    let (Value::Obj(_), Some(said), Some(given)) = (input, input.get("network"), input.get("input")) else {
+        return Err("the input of a team is an object with network and input".into());
+    };
+    only(input, &["network", "input"], "the input of a team")?;
+    if !said.is_obj() {
+        return Err("the plan is not an object".into());
+    }
+    only(
+        said,
+        &["$schema", "version", "name", "description", "neurons", "links", "entry", "exit"],
+        "a plan",
+    )?;
+    let Some(neurons) = said.get("neurons").and_then(|v| v.as_arr()) else {
+        return Err("a plan has neurons".into());
+    };
+    if neurons.len() as u64 > team.most {
+        return Err(format!("the plan has {} neurons, and the most is {}", neurons.len(), team.most));
+    }
+    let mut helpers = Vec::new();
+    let mut inline = Vec::new();
+    for (i, n) in neurons.iter().enumerate() {
+        let who = match n.get("id").and_then(|v| v.as_str()) {
+            Some(id) => format!("'{}'", id.chars().take(64).collect::<String>()),
+            None => format!("neurons[{i}]"),
+        };
+        let Value::Obj(members) = n else {
+            return Err(format!("{who} is not an object"));
+        };
+        only(
+            n,
+            &["id", "description", "at", "helper", "threshold", "within", "gather", "maxHops"],
+            &format!("{who} of a plan"),
+        )?;
+        let Some(name) = n.get("helper").and_then(|v| v.as_str()) else {
+            return Err(format!("{who} names no helper"));
+        };
+        let Some(at) = team.helpers.iter().position(|h| h.id == name) else {
+            let name: String = name.chars().take(64).collect();
+            return Err(format!("{who} names '{name}', which is not on the approved list"));
+        };
+        // The rules on options by kind are those of any neuron of that kind.
+        let kind = match team.helpers[at].kind {
+            Kind::Http(_) => ("http", Value::Str("http://helper".into())),
+            Kind::Human => ("human", Value::Bool(true)),
+            _ => ("run", Value::Arr(vec![Value::Str("helper".into())])),
+        };
+        let mut one: Vec<(String, Value)> = members.iter().filter(|(k, _)| k != "helper").cloned().collect();
+        one.push((kind.0.to_string(), kind.1));
+        inline.push(Value::Obj(one));
+        helpers.push(at);
+    }
+    let mut file = vec![];
+    if let Value::Obj(members) = said {
+        file.extend(members.iter().filter(|(k, _)| k != "neurons").cloned());
+    }
+    if !said.has("version") {
+        file.push(("version".into(), Value::Str(crate::format::highest())));
+    }
+    file.push(("neurons".into(), Value::Arr(inline)));
+    // Whoever wrote the plan is not trusted with the engine's time, and it has
+    // one thread: links are judged one by one up to the first that is wrong, so
+    // the rules below, which find every error and where it is, see few.
+    let ids: HashSet<&str> = neurons.iter().filter_map(|n| n.get("id")?.as_str()).collect();
+    let mut pairs = HashSet::new();
+    for (i, l) in said.get("links").and_then(|v| v.as_arr()).into_iter().flatten().enumerate() {
+        let end = |k: &str| l.get(k).and_then(|v| v.as_str()).filter(|id| ids.contains(id));
+        let (Some(from), Some(to)) = (end("from"), end("to")) else {
+            return Err(format!("links[{i}] of the plan does not join two of its neurons"));
+        };
+        if !pairs.insert((from, to)) {
+            return Err(format!("links[{i}] of the plan is there twice"));
+        }
+        only(l, &["from", "to", "label"], &format!("links[{i}] of a plan"))?;
+    }
+    let mut found = Vec::new();
+    let mut net = check_value(&Value::Obj(file), None, true, &Scan::new(""), &mut found);
+    if let Some(d) = found.iter().find(|d| d.error) {
+        return Err(format!("the plan is not valid: {}", d.message));
+    }
+    for (n, &at) in net.nodes.iter_mut().zip(&helpers) {
+        let h = &team.helpers[at];
+        let mine = std::mem::take(&mut n.opts);
+        n.kind = h.kind.clone();
+        n.opts = Opts {
+            threshold: mine.threshold,
+            within: mine.within,
+            gather: mine.gather,
+            max_hops: mine.max_hops,
+            ..h.opts.clone()
+        };
+    }
+    Ok(Plan {
+        net,
+        helpers,
+        input: given.clone(),
+    })
 }
 
 /// `host:port` (2.4): lower-case letters, digits, dots and hyphens, starting

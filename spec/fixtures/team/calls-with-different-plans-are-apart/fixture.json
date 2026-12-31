@@ -1,0 +1,26 @@
+{
+  "fixture": 0,
+  "description": "Each call runs its own plan: the same id is another helper in the other call (2.12).",
+  "notes": true,
+  "finished": true,
+  "inputs": [
+    {"at":0,"source":"s","payload":{"network":{"neurons":[{"id":"a","helper":"search"},{"id":"b","helper":"write"}],"links":[{"from":"a","to":"b"}],"entry":"a","exit":"b"},"input":1}},
+    {"at":1,"source":"s","payload":{"network":{"neurons":[{"id":"a","helper":"write"}],"links":[],"entry":"a","exit":"a"},"input":2}}
+  ],
+  "script": {
+    "team/search": {"calls":[{"when":1,"after":10,"reply":{"answer":"found"}}]},
+    "team/write": {"calls":[{"when":2,"after":4,"reply":{"answer":"short"}},{"when":"found","after":10,"reply":{"answer":"long"}}]}
+  },
+  "expect": [
+    {"type":"signal","t":0,"id":"#1","from":"s","to":["team"],"trace":"#1","hops":0,"payload":{"type":"json","data":{"network":{"neurons":[{"id":"a","helper":"search"},{"id":"b","helper":"write"}],"links":[{"from":"a","to":"b"}],"entry":"a","exit":"b"},"input":1}}},
+    {"type":"note","t":0,"neuron":"team","what":"reserve","units":{"credits":5}},
+    {"type":"signal","t":1,"id":"#2","from":"s","to":["team"],"trace":"#2","hops":0,"payload":{"type":"json","data":{"network":{"neurons":[{"id":"a","helper":"write"}],"links":[],"entry":"a","exit":"a"},"input":2}}},
+    {"type":"note","t":1,"neuron":"team","what":"reserve","units":{"credits":5}},
+    {"type":"note","t":5,"neuron":"team","what":"commit","units":{"credits":5},"ms":4,"basis":"estimated"},
+    {"type":"answer","t":5,"id":"#3","from":"team","to":["s"],"trace":"#2","replyTo":"#2","hops":1,"payload":{"type":"text","text":"short"}},
+    {"type":"finished","t":5,"trace":"#2","status":"done","remaining":{"credits":5}},
+    {"type":"note","t":20,"neuron":"team","what":"commit","units":{"credits":5},"ms":20,"basis":"estimated"},
+    {"type":"answer","t":20,"id":"#4","from":"team","to":["s"],"trace":"#1","replyTo":"#1","hops":1,"payload":{"type":"text","text":"long"}},
+    {"type":"finished","t":20,"trace":"#1","status":"done","remaining":{"credits":5}}
+  ]
+}

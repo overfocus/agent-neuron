@@ -1,0 +1,9 @@
+{
+  "fixture": 0,
+  "description": "A `network` that is an object is a field of 1.1 (2.1.1).",
+  "refuses": true,
+  "inputs": [
+    {"at":0,"source":"s","payload":{"network":{"neurons":[{"id":"a","helper":"search"},{"id":"b","helper":"write"}],"links":[{"from":"a","to":"b"}],"entry":"a","exit":"b"},"input":1}}
+  ],
+  "expect": []
+}

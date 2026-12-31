@@ -316,6 +316,18 @@ another engine and be one neuron to this one (`npm run demo:p2p`). It does
 not show learning: it runs without `--journal`, so nothing is kept between runs,
 and "each use learns on its own" holds only because nothing is kept.
 
+### A team made during a run
+
+A composed neuron can also take its network from its input. An agent that leads writes a plan (which helpers, in what order) and a team runs it:
+
+```json
+{ "id": "team", "network": { "helpers": "helpers.json", "most": 5 }, "cost": { "cents": 200 } }
+```
+
+`helpers.json` is your approved list: for each helper its neuron file and its cost. A plan can only arrange those helpers. One that names anything else, or
+says a command, a permission, a cost or a budget, is refused before anything starts. The lead is a neuron of its own, so a check or a person can stand between it and
+its team ([SPEC 2.12](docs/SPEC.md#212-a-team-made-during-a-run-normative), [decision 0049](docs/decisions/0049-a-team-made-during-a-run.md)).
+
 ## Run a network file
 
 A network is a file: neurons, one-way links, thresholds,
@@ -529,7 +541,7 @@ All of these are up for debate; experiments should inform them.
 
 ## Status
 
-The specification is version 1.0 ([decision 0048](docs/decisions/0048-version-1-0.md)), with 532 conformance fixtures, and one engine runs it: the Rust engine in
+The specification is version 1.0 ([decision 0048](docs/decisions/0048-version-1-0.md)), with 548 conformance fixtures, and one engine runs it: the Rust engine in
 `rust-engine/` ([decision 0023](docs/decisions/0023-one-engine.md)). Built: network files with a closed schema; neurons
 of every kind (`run`, `serve`, `http`, `human`, composed, and a neuron named by its own file); a `threshold` of distinct
 senders on one trace, with a running call cut when any input it acted on is replaced; stale-work dropping by `replaces`;

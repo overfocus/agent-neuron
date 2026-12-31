@@ -10,15 +10,17 @@ pub const SPEC_MD: &str = include_str!("../../docs/SPEC.md");
 pub const CONFORMANCE_MD: &str = include_str!("../../docs/CONFORMANCE.md");
 pub const TRACE_MD: &str = include_str!("../../docs/TRACE.md");
 pub const NETWORK_SCHEMA: &str = include_str!("../../spec/network.schema.json");
+pub const HELPERS_SCHEMA: &str = include_str!("../../spec/helpers.schema.json");
 pub const NEURON_SCHEMA: &str = include_str!("../../spec/neuron.schema.json");
 
 /// The embedded texts, by their path in the repository, in a fixed order.
-pub const FILES: [(&str, &str); 5] = [
+pub const FILES: [(&str, &str); 6] = [
     ("docs/SPEC.md", SPEC_MD),
     ("docs/CONFORMANCE.md", CONFORMANCE_MD),
     ("docs/TRACE.md", TRACE_MD),
     ("spec/network.schema.json", NETWORK_SCHEMA),
     ("spec/neuron.schema.json", NEURON_SCHEMA),
+    ("spec/helpers.schema.json", HELPERS_SCHEMA),
 ];
 
 /// The trace format's version (TRACE.md), the level 1 protocol's (SPEC 3.2)
