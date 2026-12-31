@@ -176,7 +176,7 @@ by them.
   to agree with each hand-written `expect`. That cross-check is gone, so a
   fixture and the engine can be wrong together and nothing here notices: write
   an `expect` by hand from the SPEC text, and review it as such.
-- **The mutation check** (`npm run mutants`, a CI job of its own) measures
+- **The mutation check** (`npm run mutants`; in CI three jobs with a third of the list each, `--part 1/3`, and `mutants`, which passes when all three do) measures
   whether the fixtures pin the rules: each entry of
   `rust-engine/mutants/mutants.json` is the engine with one deliberate bug, and
   each must fail a fixture or a probe. A mutant that lives is a rule no fixture

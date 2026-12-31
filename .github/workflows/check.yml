@@ -69,10 +69,15 @@ jobs:
 
   # The mutation check (#56): every deliberately broken engine in
   # rust-engine/mutants/mutants.json must fail a fixture or probe. One
-  # machine is enough: it measures the fixtures, not the platform.
-  mutants:
+  # platform is enough: it measures the fixtures, not the machine. Three
+  # machines share the list, a third of it each.
+  mutants-part:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
     steps:
       - uses: actions/checkout@v4
       - name: Rust ${{ env.RUST_VERSION }}
@@ -84,4 +89,17 @@ jobs:
         # override does not reach: name the toolchain.
         env:
           RUSTUP_TOOLCHAIN: ${{ env.RUST_VERSION }}
-        run: node rust-engine/mutants/run.mjs
+        run: node rust-engine/mutants/run.mjs --part ${{ matrix.part }}/3
+
+  # The check the branch rules ask for. `always()`: a job that is skipped
+  # because a part failed would count as passed.
+  mutants:
+    needs: mutants-part
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every part caught all of its mutants
+        env:
+          RESULT: ${{ needs.mutants-part.result }}
+        run: test "$RESULT" = success
