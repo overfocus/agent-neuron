@@ -547,6 +547,17 @@ pub fn utc(secs: u64) -> String {
     format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z", s / 3600, s / 60 % 60, s % 60)
 }
 
+/// The ms since the epoch of a UTC time written as `utc` writes it.
+pub fn utc_ms(text: &str) -> Option<u64> {
+    let n = |r: std::ops::Range<usize>| text.get(r)?.parse::<i64>().ok();
+    let (y, m, d) = (n(0..4)?, n(5..7)?, n(8..10)?);
+    let (y, m) = if m <= 2 { (y - 1, m + 9) } else { (y, m - 3) };
+    let (era, yoe) = (y.div_euclid(400), y.rem_euclid(400));
+    let days = era * 146_097 + yoe * 365 + yoe / 4 - yoe / 100 + (153 * m + 2) / 5 + d - 1 - 719_468;
+    let secs = days * 86_400 + n(11..13)? * 3600 + n(14..16)? * 60 + n(17..19)?;
+    u64::try_from(secs).ok()?.checked_mul(1000)
+}
+
 #[cfg(test)]
 mod tests {
     use super::utc;
@@ -561,6 +572,7 @@ mod tests {
             (4_102_444_799, "2099-12-31T23:59:59Z"),
         ] {
             assert_eq!(utc(secs), is);
+            assert_eq!(super::utc_ms(is), Some(secs * 1000));
         }
     }
 }

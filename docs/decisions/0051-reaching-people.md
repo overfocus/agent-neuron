@@ -140,6 +140,15 @@ Each step is useful alone and stops for a yes.
 - **`text`** is what Approve would send, at most 2000 characters.
 - `serve`, `human`, `each` and a file that is not there refuse the run before the desk opens. A run refused at its start tells nobody.
 
+## Step 4, as built (the desk; the Workshop is later)
+
+- `desk ... --notify <neuron file> [--notify-text]` is told of `asked`, `reminder` and `closed`. There is no `ended`: a folder can hold questions of many runs, and does not say that one is over.
+- **`network` and `description` are left out.** The signed question has a digest of its network and no name. `item` is the question's id in the folder, the same when the desk is opened again.
+- **A question whose answer the run refused is told again**, for it waits for that person again. An answer counts as given once it is signed and in the folder.
+- **Opened again, the desk tells what still waits**, and nothing of what is over or already answered there.
+- `--confine` is not on `desk`: the notifier is a program of the person whose machine it is.
+- Whoever can write to the folder can have its approver told, as they can already put a question on the page.
+
 ## Questions for Kevin
 
 | # | Question | Proposed | Decision |

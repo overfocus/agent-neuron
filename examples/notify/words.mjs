@@ -9,5 +9,5 @@ export function words(n) {
     closed: () => `No longer waiting: ${what} (${n.status}${n.by ? ` by ${n.by}` : ''}).`,
     ended: () => (n.ok ? 'The run is over.' : 'The run is over, and something in it failed.'),
   };
-  return { title: n.network, text: said[n.what]?.() ?? n.what };
+  return { title: n.network ?? 'A run needs you', text: said[n.what]?.() ?? n.what };
 }

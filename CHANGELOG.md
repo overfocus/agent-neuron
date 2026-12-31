@@ -3,16 +3,20 @@
 One section per release (a tag `v0.N.P` on `main`, [decision 0029](docs/decisions/0029-release-identity.md)).
 What each release speaks is in [docs/VERSIONS.md](docs/VERSIONS.md).
 
-## Not released yet
+## v0.25.0 (2026-12-31)
 
-- **Grants reach inside** ([decision 0051](docs/decisions/0051-reaching-people.md), step 1). `answers` may name a person in a composed file or on a team's list by the path the page shows
-  (`box/who`, `team/legal`). A run with grants says on stderr whom nobody was granted (`desk owner:`). A key on such a person does not go with `--run-file` yet.
+Specification 1.0; network format 1.1; trace 1; level 1 protocol 1; peer wire 2. 549 fixtures.
 
-- **A person can approve a plan** ([decision 0051](docs/decisions/0051-reaching-people.md), step 2). A `human` neuron may stand right before a team: the team takes the text that a yes sends on.
-  The desk's page shows the plan as steps, with the helper of each. 549 fixtures.
+A run can tell somebody that it needs them, through any program or web address; a person can approve a team's plan; and you can say who answers inside a team
+([decision 0051](docs/decisions/0051-reaching-people.md)). Nothing changes for a run that uses none of it, but for a `desk owner:` line in a run with grants.
 
-- **`run --notify <neuron file>`** ([decision 0051](docs/decisions/0051-reaching-people.md), step 3) tells a program or a web address of your choice that a question opened, still waits or closed, and that the
-  run ended. It leaves out what the question says, unless `--notify-text` is given. Two examples are in [examples/notify](examples/notify/README.md).
+- **Notices: `run --notify <neuron file>`.** The program or web address the file names is told that a question opened, still waits or closed, and that the run ended. The engine knows no app.
+  A notice leaves out what the question says, unless `--notify-text` is given, and never has the page's address. A notifier that fails or hangs does not hold up the run.
+  Two examples are in [examples/notify](examples/notify/README.md).
+- **Notices for an approver: `desk --notify <neuron file>`** does the same on their own computer, for each question in the folder that waits for them.
+- **A person can approve a plan.** A `human` neuron may stand right before a team: the team takes the text that a yes sends on. The desk's page shows the plan as steps, with the helper of each.
+- **Grants reach inside.** `answers` may name a person in a composed file or on a team's list by the path the page shows (`box/who`, `team/legal`). A run with grants says on stderr whom
+  nobody was granted (`desk owner:`). A key on such a person does not go with `--run-file` yet.
 
 ## v0.24.0 (2026-12-31)
 

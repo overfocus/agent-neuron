@@ -2273,7 +2273,7 @@ interface to the engine.
 - **Notices ([decision 0051](decisions/0051-reaching-people.md)).** A run may be given a neuron file (2.10) of kind `run` or `http`, outside the network, that is called once for
   each notice: a question opened (`asked`), waits still (`reminder`) or closed (`closed`), and the run ended (`ended`). A notice names the run, the neuron by its path, who may answer
   and until when. It has the question's text only when the run was told so, and never the page's address. What the notifier replies is dropped, its failures change nothing in the
-  run, and none of it is in the trace.
+  run, and none of it is in the trace. An approver's own page (Appendix F) may be given one too, for the questions that wait for that person.
 - **Nothing is fetched from elsewhere.** The page uses the system's fonts and runs one inline script under
   a nonce; every value from an input is shown as text, never parsed as HTML.
 
