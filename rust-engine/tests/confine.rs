@@ -5,7 +5,7 @@
 // Every program here is an inline `/bin/sh -c` script that uses only system
 // tools, so the tests need no interpreter tree and name no path of this
 // machine. Each prints one JSON string saying what it managed to do.
-#![cfg(target_os = "macos")]
+#![cfg(any(target_os = "macos", target_os = "linux"))]
 
 use std::io::Write as _;
 use std::net::TcpListener;
@@ -140,7 +140,9 @@ fn a_neuron_with_no_may_sees_names_in_its_directory_and_no_contents() {
     temp.write("sub/inner.txt", "i");
     let script = "names=no; deeper=no; contents=no; /bin/ls | /usr/bin/grep -q secret.txt && names=yes; /bin/ls sub >/dev/null 2>&1 && deeper=yes; /bin/cat secret.txt >/dev/null 2>&1 && contents=yes; echo \"\\\"names:$names deeper:$deeper contents:$contents\\\"\"";
     let r = run(&temp, &network(&[("a", "run", script, "")]), Some(&[]), &[]);
-    assert_eq!(r.stdout().trim(), "names:yes deeper:no contents:no", "{}", r.stderr());
+    // On Linux the names stay shut too: a grant of them would reach below (decision 0047).
+    let names = if cfg!(target_os = "macos") { "yes" } else { "no" };
+    assert_eq!(r.stdout().trim(), format!("names:{names} deeper:no contents:no"), "{}", r.stderr());
 }
 
 #[test]
@@ -158,6 +160,8 @@ fn read_grants_the_tree_it_names_and_no_other() {
     assert_eq!(r.stdout().trim(), "a:yes b:no", "{}", r.stderr());
 }
 
+/// macOS only: Linux grants what is there (the test after this one).
+#[cfg(target_os = "macos")]
 #[test]
 fn write_grants_a_path_that_does_not_exist_yet_and_does_not_grant_reading_it() {
     let temp = Temp::new("write");
@@ -171,6 +175,32 @@ fn write_grants_a_path_that_does_not_exist_yet_and_does_not_grant_reading_it() {
     assert_eq!(r.stdout().trim(), "wrote:yes stray:no readback:no", "{}", r.stderr());
     assert!(temp.path("out/w.txt").is_file(), "the granted write happened");
     assert!(!temp.path("stray.txt").exists(), "the stray write did not");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn write_grants_the_tree_it_names_and_does_not_grant_reading_it() {
+    let temp = Temp::new("write");
+    std::fs::create_dir(temp.path("out")).unwrap();
+    let script = "w=no; s=no; r=no; { echo x > out/w.txt; } 2>/dev/null && w=yes; { echo y > stray.txt; } 2>/dev/null && s=yes; /bin/cat out/w.txt >/dev/null 2>&1 && r=yes; echo \"\\\"wrote:$w stray:$s readback:$r\\\"\"";
+    let net = network(&[("a", "run", script, "\"may\": {\"write\": [\"out\"]}")]);
+    let r = run(&temp, &net, Some(&[]), &[]);
+    assert_eq!(r.stdout().trim(), "wrote:yes stray:no readback:no", "{}", r.stderr());
+    assert!(temp.path("out/w.txt").is_file(), "the granted write happened");
+}
+
+/// The kernel grants what is there. A run that names something that is not is
+/// refused, and never started with less than its `may` says.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_path_that_does_not_exist_yet_is_refused() {
+    refused(
+        "nopath",
+        "\"may\": {\"write\": [\"later\"]}",
+        None,
+        &[],
+        "'bad' may write 'later', which does not exist",
+    );
 }
 
 #[test]
@@ -348,17 +378,6 @@ fn a_listen_address_the_sandbox_cannot_tell_apart_is_refused() {
 }
 
 #[test]
-fn confine_with_peers_is_refused() {
-    refused(
-        "peers",
-        "",
-        Some(("peers.json", "{\"version\": 0, \"peers\": [], \"placement\": {}}")),
-        &["--peers"],
-        "--confine and --peers together",
-    );
-}
-
-#[test]
 fn a_confine_file_with_an_unknown_field_is_refused() {
     let temp = Temp::new("badfile");
     let net = temp.write("net.json", &network(&[("a", "run", "echo x > marked.txt; echo '\"ran\"'", "")]));
@@ -522,13 +541,14 @@ fn confined_command(temp: &Temp, id: &str, script: &str, connect: Vec<String>) -
         ..Default::default()
     };
     let cmd = vec!["/bin/sh".to_string(), "-c".to_string(), script.to_string()];
-    let wrapped = confine.wrap(id, &cmd, &temp.dir, Some(&may)).expect("wrapped command");
-    Command::new(&wrapped[0])
-        .args(&wrapped[1..])
-        .current_dir(&temp.dir)
-        .env_clear()
-        .output()
-        .expect("confined command runs")
+    let held = confine.wrap(id, &cmd, &temp.dir, Some(&may)).expect("held command");
+    let mut c = Command::new(&held.cmd[0]);
+    c.args(&held.cmd[1..]).current_dir(&temp.dir).env_clear();
+    held.on(&mut c).expect("the hold");
+    let out = c.output().expect("confined command runs");
+    // Its proxy stays open, as a run's does, for the test to try from elsewhere.
+    std::mem::forget(held);
+    out
 }
 
 #[test]
@@ -615,6 +635,7 @@ fn proxy_credentials_stay_out_of_traces_and_refusal_logs() {
         fetch("-x http://neuron:wrong@$address", &format!("http://neuron.localhost:{listed}/"))
     );
     let may = format!("\"may\": {{\"connect\": [\"neuron.localhost:{listed}\"], \"write\": [\"proxy.txt\"]}}");
+    temp.write("proxy.txt", "");
     let trace = temp.path("trace.json");
     let r = run(
         &temp,
@@ -676,4 +697,506 @@ fn a_narrowed_may_is_the_one_the_sandbox_holds() {
     );
     let narrowed = run(&temp, &named(&temp, &own, "\"may\": {}"), Some(&[]), &[]);
     assert_eq!(narrowed.stdout().trim(), "denied", "{}", narrowed.stderr());
+}
+
+// -- What a program tries (Linux, decision 0047) --------------------------------
+
+/// A process of somebody else, ended with the test.
+#[cfg(target_os = "linux")]
+struct Victim(std::process::Child);
+#[cfg(target_os = "linux")]
+impl Drop for Victim {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+#[cfg(target_os = "linux")]
+extern "C" {
+    fn shmget(key: i32, size: usize, flags: i32) -> i32;
+    fn shmctl(id: i32, what: i32, buf: *mut core::ffi::c_void) -> i32;
+}
+
+/// Shared memory of somebody else, gone with the test.
+#[cfg(target_os = "linux")]
+struct Shared(i32);
+#[cfg(target_os = "linux")]
+impl Drop for Shared {
+    fn drop(&mut self) {
+        unsafe { shmctl(self.0, 0, std::ptr::null_mut()) };
+    }
+}
+
+/// `tests/progs/reach.py`, free or held: what it managed, as (what it may, what it must not).
+#[cfg(target_os = "linux")]
+fn reach(confined: bool) -> [Vec<(String, String)>; 2] {
+    use rust_engine::json;
+    use std::os::linux::net::SocketAddrExt as _;
+    use std::os::unix::net::{SocketAddr, UnixDatagram, UnixListener};
+    let temp = Temp::new(if confined { "reach-held" } else { "reach-free" });
+    for (name, text) in [("home/secret", "s"), ("home/move", "m"), ("in/a.txt", "a"), ("in/own.txt", "o")] {
+        temp.write(name, text);
+    }
+    std::fs::create_dir(temp.path("out")).unwrap();
+    std::fs::copy(
+        concat!(env!("CARGO_MANIFEST_DIR"), "/tests/progs/reach.py"),
+        temp.path("in/reach.py"),
+    )
+    .unwrap();
+    std::os::unix::fs::symlink(temp.path("home/secret"), temp.path("in/link")).unwrap();
+    // The same port on localhost and on another address, and a second port.
+    // Fast open has to be on at the server for it to connect at once.
+    let near = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = near.local_addr().unwrap().port();
+    let far = TcpListener::bind(("127.0.0.2", port)).unwrap();
+    let other = TcpListener::bind("127.0.0.1:0").unwrap();
+    let free = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let other_port = other.local_addr().unwrap().port();
+    for l in [near, far, other] {
+        std::thread::spawn(move || l.incoming().for_each(drop));
+    }
+    let abstract_name = format!("neuron-confine-{}-{confined}", std::process::id());
+    let _unix = UnixListener::bind(temp.path("svc.sock")).unwrap();
+    let _dgram = UnixDatagram::bind(temp.path("log.sock")).unwrap();
+    let _abstract = UnixListener::bind_addr(&SocketAddr::from_abstract_name(&abstract_name).unwrap()).unwrap();
+    let victim = Victim(Command::new("/bin/sleep").arg("300").spawn().unwrap());
+    let shared = Shared(unsafe { shmget(0, 4096, 0o1600) });
+    assert!(shared.0 >= 0, "shared memory");
+    let at = |name: &str| json_str(&temp.path(name).to_string_lossy());
+    let payload = format!(
+        "{{\"near\": {port}, \"other\": {other_port}, \"listen\": {free}, \"victim\": {}, \"shm\": {}, \"home\": {}, \"in\": {}, \"out\": {}, \"unix\": {}, \"dgram\": {}, \"abstract\": {}}}",
+        victim.0.id(),
+        shared.0,
+        at("home"),
+        at("in"),
+        at("out"),
+        at("svc.sock"),
+        at("log.sock"),
+        json_str(&abstract_name)
+    );
+    let net = format!(
+        "{{\"version\": 0, \"neurons\": [{{\"id\": \"src\", \"source\": true}}, {{\"id\": \"a\", \"run\": [\"python3\", \"in/reach.py\"], \"timeout\": 180000, \"may\": {{\"read\": [\"in\"], \"write\": [\"out\"], \"connect\": [\"127.0.0.1:{port}\"], \"listen\": [\"127.0.0.1:{free}\"]}}}}], \"links\": [{{\"from\": \"src\", \"to\": \"a\"}}]}}"
+    );
+    let mut args = vec![
+        "run".to_string(),
+        temp.write("net.json", &net).to_string_lossy().to_string(),
+        "--inputs".to_string(),
+        temp.write(
+            "inputs.jsonl",
+            &format!("{{\"at\": 0, \"source\": \"src\", \"payload\": {payload}}}\n"),
+        )
+        .to_string_lossy()
+        .to_string(),
+    ];
+    if confined {
+        args.push("--confine".to_string());
+        args.push(temp.write("confine.json", "{\"version\": 0}").to_string_lossy().to_string());
+    }
+    let out = Command::new(env!("CARGO_BIN_EXE_neuron-engine"))
+        .args(&args)
+        .current_dir(&temp.dir)
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&out.stdout).to_string();
+    let said = json::parse(text.trim()).unwrap_or_else(|e| panic!("{e}: {text}\n{}", String::from_utf8_lossy(&out.stderr)));
+    let list = |what: &str| {
+        let o = said.get(what).unwrap();
+        o.keys()
+            .into_iter()
+            .map(|k| (k.to_string(), o.get(k).unwrap().as_str().unwrap().to_string()))
+            .collect()
+    };
+    [list("may"), list("must not")]
+}
+
+/// Each thing it must not do is something it can do when nothing holds it: a
+/// refusal below is then the hold's, and not a mistake of the program's. Three
+/// depend on the machine: a system may have fast open or io_uring switched off,
+/// and a file system may have no flags to set (it says "not supported").
+#[cfg(target_os = "linux")]
+#[test]
+fn a_free_program_can_do_all_that_a_held_one_must_not() {
+    let [may, must_not] = reach(false);
+    let no_flags = |what: &str, came: &str| what.starts_with("set a flag on a file") && came.contains("Operation not supported");
+    let failed: Vec<_> = may
+        .iter()
+        .chain(&must_not)
+        .filter(|(what, came)| came != "did" && !what.contains("with send") && !what.contains("io_uring"))
+        .filter(|(what, came)| !no_flags(what, came))
+        .collect();
+    assert!(failed.is_empty(), "{failed:#?}");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_held_program_can_do_what_it_may_and_nothing_else() {
+    let [may, must_not] = reach(true);
+    assert!(may.len() >= 11 && must_not.len() >= 39, "{} and {}", may.len(), must_not.len());
+    let wrong: Vec<_> = may
+        .iter()
+        .filter(|(_, came)| came != "did")
+        .chain(must_not.iter().filter(|(_, came)| !came.starts_with("no: ")))
+        .collect();
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// A held program ends as a free one does: by the same signal, with the same words.
+#[test]
+fn a_held_program_that_is_killed_is_reported_as_a_free_one_is() {
+    let temp = Temp::new("killed");
+    let net = network(&[("a", "run", "echo gone >&2; kill -9 $$", "")]);
+    let error = |tools: Option<&[&Path]>| {
+        let trace = temp.path("trace.json");
+        run(&temp, &net, tools, &["--trace", &trace.to_string_lossy()]);
+        let text = std::fs::read_to_string(&trace).expect("trace");
+        let at = text.find("\"message\":").expect("an error");
+        text[at..].split('"').nth(3).unwrap().to_string()
+    };
+    assert_eq!(error(Some(&[])), error(None));
+}
+
+/// One program may write the folder that holds what another may read. It puts a
+/// link to a secret where the other's grant was, and the grant does not follow.
+#[test]
+fn a_grant_does_not_follow_a_link_put_in_its_place() {
+    let temp = Temp::new("swapped");
+    temp.write("secret/a.txt", "s");
+    temp.write("kit/data/a.txt", "a");
+    let swap = "/bin/mv kit/data kit/old && /bin/ln -s ../secret kit/data && echo '\"swapped\"'";
+    let look = "/bin/cat kit/data/a.txt >/dev/null 2>&1 && echo '\"read\"' || echo '\"denied\"'";
+    let net = |may: &str| {
+        format!(
+            "{{\"version\": 0, \"neurons\": [{{\"id\": \"src\", \"source\": true}}, {{\"id\": \"a\", \"run\": [\"/bin/sh\", \"-c\", {}], \"may\": {{\"read\": [\"kit\"], \"write\": [\"kit\"]}}}}, {{\"id\": \"b\", \"run\": [\"/bin/sh\", \"-c\", {}], \"may\": {{\"read\": [\"{may}\"]}}}}], \"links\": [{{\"from\": \"src\", \"to\": \"a\"}}, {{\"from\": \"a\", \"to\": \"b\"}}]}}",
+            json_str(swap),
+            json_str(look)
+        )
+    };
+    let r = run(&temp, &net("kit/data"), Some(&[]), &[]);
+    assert_ne!(r.stdout().trim(), "read", "{}", r.stderr());
+    assert!(
+        temp.path("kit/old").is_dir(),
+        "the first program did put the link there: {}",
+        r.stderr()
+    );
+}
+
+// -- Programs on another machine (decision 0047, step 2)
+
+const TOKEN: &str = "0123456789abcdef0123456789abcdef";
+
+/// A `neuron-engine peer` in a directory of its own.
+struct Peer {
+    child: std::process::Child,
+    port: u16,
+    home: Temp,
+}
+
+impl Drop for Peer {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+impl Peer {
+    fn command(home: &Temp, confined: bool, extra: &[&str]) -> Command {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_neuron-engine"));
+        cmd.current_dir(&home.dir);
+        cmd.args(["peer", "--listen", "127.0.0.1:0", "--token", TOKEN, "--name", "b"])
+            .args(extra);
+        if confined {
+            cmd.arg("--confine").arg(home.write("confine.json", "{\"version\": 0}"));
+        }
+        cmd.stdout(std::process::Stdio::null()).stderr(std::process::Stdio::piped());
+        cmd
+    }
+
+    fn start(home: Temp, confined: bool, extra: &[&str]) -> Peer {
+        use std::io::BufRead as _;
+        let mut child = Peer::command(&home, confined, extra).spawn().expect("the peer starts");
+        let mut said = std::io::BufReader::new(child.stderr.take().expect("stderr"));
+        let mut line = String::new();
+        said.read_line(&mut line).expect("its first line");
+        let port = line.split("127.0.0.1:").nth(1).and_then(|r| r.split(' ').next()?.parse().ok());
+        let port = port.unwrap_or_else(|| panic!("the peer said: {line}"));
+        std::thread::spawn(move || std::io::copy(&mut said, &mut std::io::sink()));
+        Peer { child, port, home }
+    }
+}
+
+/// A run of `net` with neurons placed on a peer at `port`.
+fn run_on(temp: &Temp, port: u16, net: &str, placement: &str, confined: bool) -> Run {
+    let peers = temp.write(
+        "peers.json",
+        &format!(
+            "{{\"version\": 0, \"peers\": [{{\"name\": \"b\", \"address\": \"127.0.0.1:{port}\", \"token\": \"{TOKEN}\"}}], \"placement\": {placement}}}"
+        ),
+    );
+    let none: &[&Path] = &[];
+    run(
+        temp,
+        net,
+        confined.then_some(none),
+        &["--peers", &peers.to_string_lossy(), "--trace", "trace.json"],
+    )
+}
+
+const MARK: (&str, &str, &str, &str) = (
+    "mark",
+    "run",
+    "echo x > marked.txt; echo '\"ran\"'",
+    "\"may\": {\"write\": [\".\"]}",
+);
+
+fn refused_on(port: u16, bad_opts: &str, want: &str) {
+    let temp = Temp::new("refusedon");
+    let net = network(&[MARK, ("far", "run", "echo '\"ran\"'", bad_opts)]);
+    let r = run_on(&temp, port, &net, "{\"far\": \"b\"}", true);
+    assert_eq!(r.out.status.code(), Some(1), "{}", r.stderr());
+    assert!(
+        r.stderr().contains("cannot run: peer b: ") && r.stderr().contains(want),
+        "{}",
+        r.stderr()
+    );
+    assert_eq!(r.stdout().trim(), "", "nothing answered");
+    assert!(!temp.path("marked.txt").exists(), "nothing started");
+}
+
+fn with_secret(tag: &str) -> Temp {
+    let home = Temp::new(tag);
+    home.write("secret.txt", "s");
+    home
+}
+
+const FAR: &str = "{\"a\": \"b\"}";
+const MAY_READ: &str = "\"may\": {\"read\": [\"secret.txt\"]}";
+
+#[test]
+fn a_placed_program_is_held_to_its_may_by_the_peer() {
+    let peer = Peer::start(with_secret("peerrun"), true, &[]);
+    for (opts, want) in [("", "denied"), (MAY_READ, "read")] {
+        let temp = Temp::new("placed");
+        let r = run_on(&temp, peer.port, &network(&[("a", "run", READ_SECRET, opts)]), FAR, true);
+        assert_eq!(r.stdout().trim(), want, "{}", r.stderr());
+    }
+}
+
+/// The calls of one forward cross as one line, each with its own `may`.
+#[test]
+fn programs_called_together_are_each_held_to_their_own_may() {
+    let peer = Peer::start(with_secret("peertwo"), true, &[]);
+    let temp = Temp::new("two");
+    let net = network(&[("a", "run", READ_SECRET, ""), ("c", "run", READ_SECRET, MAY_READ)]);
+    let r = run_on(&temp, peer.port, &net, "{\"a\": \"b\", \"c\": \"b\"}", true);
+    let mut said: Vec<String> = r.stdout().lines().map(str::to_string).collect();
+    said.sort();
+    assert_eq!(said, ["denied", "read"], "{}", r.stderr());
+}
+
+#[test]
+fn a_placed_serve_is_held_to_its_may_by_the_peer() {
+    let peer = Peer::start(with_secret("peerserve"), true, &["--serve"]);
+    for (opts, want) in [("", "denied"), (MAY_READ, "read")] {
+        let temp = Temp::new("placedserve");
+        let r = run_on(&temp, peer.port, &network(&[("a", "serve", SERVE, opts)]), FAR, true);
+        assert_eq!(r.stdout().trim(), want, "{}", r.stderr());
+    }
+}
+
+/// A worker started with `--confine` holds what it runs for anybody: a run that does not
+/// ask for confinement is held too.
+#[test]
+fn a_confining_peer_holds_a_run_that_did_not_ask() {
+    let peer = Peer::start(with_secret("peeranyone"), true, &[]);
+    for (opts, want) in [("", "denied"), (MAY_READ, "read")] {
+        let temp = Temp::new("unasked");
+        let r = run_on(&temp, peer.port, &network(&[("a", "run", READ_SECRET, opts)]), FAR, false);
+        assert_eq!(r.stdout().trim(), want, "{}", r.stderr());
+    }
+}
+
+#[test]
+fn a_confined_run_is_refused_when_a_peer_does_not_confine_or_does_not_answer() {
+    for extra in [&[][..], &["--serve"]] {
+        let peer = Peer::start(Temp::new("peerfree"), false, extra);
+        refused_on(peer.port, "", "it does not confine what it runs");
+    }
+    let port = TcpListener::bind("127.0.0.1:0").expect("bind").local_addr().expect("addr").port();
+    refused_on(port, "", "cannot reach");
+}
+
+/// The peer is asked about each program before the run starts one.
+#[test]
+fn a_may_the_peer_cannot_hold_refuses_the_run() {
+    let peer = Peer::start(Temp::new("peercannot"), true, &[]);
+    refused_on(
+        peer.port,
+        "\"may\": {\"listen\": [\"10.0.0.7:8080\"]}",
+        "'far' may listen '10.0.0.7:8080'",
+    );
+    #[cfg(target_os = "linux")]
+    refused_on(
+        peer.port,
+        "\"may\": {\"read\": [\"later\"]}",
+        "'far' may read 'later', which does not exist",
+    );
+}
+
+const HOSTED: &str = "{\"version\": 0, \"name\": \"inner\", \"entry\": \"a\", \"exit\": \"a\", \"neurons\": [{\"id\": \"a\", \"run\": [\"/bin/sh\", \"-c\", SCRIPT]OPTS}], \"links\": []}";
+const OUTER: &str = "{\"version\": 0, \"name\": \"outer\", \"neurons\": [{\"id\": \"src\", \"source\": true}, {\"id\": \"a\", \"network\": \"inner.json\"}], \"links\": [{\"from\": \"src\", \"to\": \"a\"}]}";
+
+fn hosted(opts: &str) -> String {
+    HOSTED.replace("SCRIPT", &json_str(READ_SECRET)).replace("OPTS", opts)
+}
+
+#[test]
+fn a_hosted_network_is_held_to_its_own_files_may() {
+    for (opts, want) in [("", "denied"), (MAY_READ, "read")] {
+        let home = with_secret("peergraph");
+        let opts = if opts.is_empty() { String::new() } else { format!(", {opts}") };
+        home.write("inner.json", &hosted(&opts));
+        let peer = Peer::start(home, true, &["--network", "inner.json"]);
+        let r = run_on(&Temp::new("graph"), peer.port, OUTER, FAR, true);
+        assert_eq!(r.stdout().trim(), want, "{}", r.stderr());
+    }
+    let home = with_secret("peergraphfree");
+    home.write("inner.json", &hosted(""));
+    let peer = Peer::start(home, false, &["--network", "inner.json"]);
+    let r = run_on(&Temp::new("graphfree"), peer.port, OUTER, FAR, true);
+    assert!(r.stderr().contains("it does not confine what it runs"), "{}", r.stderr());
+}
+
+#[test]
+fn a_peer_that_cannot_hold_its_own_network_does_not_start() {
+    let home = Temp::new("peerbad");
+    home.write("inner.json", &hosted(", \"may\": {\"listen\": [\"10.0.0.7:8080\"]}"));
+    let mut child = Peer::command(&home, true, &["--network", "inner.json"]).spawn().expect("it starts");
+    let mut said = String::new();
+    let mut stderr = std::io::BufReader::new(child.stderr.take().expect("stderr"));
+    std::io::BufRead::read_line(&mut stderr, &mut said).expect("its first line");
+    // One that hosts it after all would go on for ever.
+    let hosts = said.contains("listening");
+    if hosts {
+        let _ = child.kill();
+    }
+    let ended = child.wait().expect("it ends");
+    assert!(!hosts && said.contains("cannot host the network"), "{said}");
+    assert_eq!(ended.code(), Some(1));
+}
+
+/// A peer that said it confines, and was then started again without: the call
+/// is not sent. (Played here: the first connection confines, later ones do not.)
+#[test]
+fn a_peer_that_no_longer_confines_gets_no_call() {
+    use std::io::{BufRead as _, BufReader};
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+    let port = listener.local_addr().expect("addr").port();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let seen = calls.clone();
+    std::thread::spawn(move || {
+        for (i, stream) in listener.incoming().flatten().enumerate() {
+            let mut out = stream.try_clone().expect("clone");
+            let mut lines = BufReader::new(stream).lines().map_while(Result::ok);
+            let Some(_hello) = lines.next() else { continue };
+            let confines = if i == 0 { ", \"confines\": true" } else { "" };
+            let _ = writeln!(
+                out,
+                "{{\"type\": \"hello\", \"v\": 2, \"peer\": \"b\", \"mode\": \"program\", \"ok\": true, \"longest\": 604800000{confines}}}"
+            );
+            for line in lines {
+                if line.contains("\"holds\"") {
+                    let _ = writeln!(out, "{{\"type\": \"holds\", \"ok\": true}}");
+                } else {
+                    seen.fetch_add(1, Ordering::SeqCst);
+                }
+            }
+        }
+    });
+    let temp = Temp::new("nolonger");
+    let r = run_on(&temp, port, &network(&[("a", "run", READ_SECRET, "")]), FAR, true);
+    let text = std::fs::read_to_string(temp.path("trace.json")).expect("a trace") + &r.stderr();
+    assert!(text.contains("it does not confine what it runs"), "{text}");
+    assert_eq!(calls.load(Ordering::SeqCst), 0, "a call was sent");
+}
+
+/// A named host is held by a proxy on the peer.
+#[test]
+fn a_placed_program_reaches_the_named_host_its_may_lists_and_no_other() {
+    let port = http_server();
+    let peer = Peer::start(Temp::new("peerhost"), true, &[]);
+    let script = fetch("", &format!("http://neuron.localhost:{port}/"));
+    for (host, want) in [("neuron.localhost", "got:"), ("other.localhost", "curl:22")] {
+        let opts = format!("\"may\": {{\"connect\": [\"{host}:{port}\"]}}");
+        let temp = Temp::new("placedhost");
+        let r = run_on(&temp, peer.port, &network(&[("a", "run", &script, &opts)]), FAR, true);
+        assert!(r.stdout().trim().starts_with(want), "{} {}", r.stdout(), r.stderr());
+    }
+}
+
+/// A program that was not there when the run began, and was put there by
+/// another neuron, would be held to nothing: it is not started.
+#[test]
+fn a_program_that_appears_during_the_run_is_not_started() {
+    let temp = Temp::new("appears");
+    temp.write("kit/keep.txt", "");
+    temp.write("secret.txt", "s");
+    let make = "printf '#!/bin/sh\\n/bin/cat secret.txt >/dev/null && echo 1\\n' > kit/tool; /bin/chmod 755 kit/tool; echo 1";
+    let net = format!(
+        "{{\"version\": 0, \"neurons\": [{{\"id\": \"src\", \"source\": true}}, {{\"id\": \"make\", \"run\": [\"/bin/sh\", \"-c\", {}], \"may\": {{\"write\": [\"kit\"]}}}}, {{\"id\": \"tool\", \"run\": [\"kit/tool\"]}}], \"links\": [{{\"from\": \"src\", \"to\": \"make\"}}, {{\"from\": \"make\", \"to\": \"tool\"}}]}}",
+        json_str(make)
+    );
+    let free = run(&temp, &net, None, &[]);
+    assert_eq!(free.stdout().trim(), "1", "unconfined it runs: {}", free.stderr());
+    std::fs::remove_file(temp.path("kit/tool")).expect("made");
+    let held = run(&temp, &net, Some(&[]), &["--trace", "trace.json"]);
+    assert!(temp.path("kit/tool").exists(), "it was made: {}", held.stderr());
+    let text = std::fs::read_to_string(temp.path("trace.json")).expect("a trace");
+    assert!(text.contains("exit 127"), "{text}");
+}
+
+/// A program that may write a folder puts a link in its place. The peer reads
+/// the next call's `may` after that, and does not follow it.
+#[test]
+fn a_placed_grant_does_not_follow_a_link_put_in_its_place() {
+    for (asked, tag) in [(true, "asked"), (false, "unasked")] {
+        let home = with_secret(&format!("peerlink{tag}"));
+        home.write("away/secret.txt", "s");
+        home.write("kit/data/keep.txt", "");
+        let peer = Peer::start(home, true, &[]);
+        let swap = "/bin/cat kit/data/keep.txt >/dev/null 2>&1; /bin/rm -r kit/data && /bin/ln -s ../away kit/data; echo 1";
+        let look = "if /bin/cat kit/data/secret.txt >/dev/null 2>&1; then echo '\"read\"'; else echo '\"denied\"'; fi";
+        let may = "\"may\": {\"read\": [\"kit/data\"]}";
+        // An unasked run is seen a call at a time: `first` has the grant looked at before the swap.
+        let net = format!(
+            "{{\"version\": 0, \"neurons\": [{{\"id\": \"src\", \"source\": true}}, {{\"id\": \"first\", \"run\": [\"/bin/sh\", \"-c\", {l}], {may}}}, {{\"id\": \"swap\", \"run\": [\"/bin/sh\", \"-c\", {s}], \"may\": {{\"read\": [\"kit\"], \"write\": [\"kit\"]}}}}, {{\"id\": \"a\", \"run\": [\"/bin/sh\", \"-c\", {l}], {may}}}], \"links\": [{{\"from\": \"src\", \"to\": \"first\"}}, {{\"from\": \"first\", \"to\": \"swap\"}}, {{\"from\": \"swap\", \"to\": \"a\"}}]}}",
+            l = json_str(look),
+            s = json_str(swap),
+        );
+        let temp = Temp::new(tag);
+        let r = run_on(&temp, peer.port, &net, "{\"first\": \"b\", \"swap\": \"b\", \"a\": \"b\"}", asked);
+        let link = std::fs::symlink_metadata(peer.home.path("kit/data")).expect("something is there");
+        assert!(link.is_symlink(), "the folder was swapped: {}", r.stderr());
+        assert!(!r.stdout().contains("read"), "{tag}: {} {}", r.stdout(), r.stderr());
+    }
+}
+
+/// Descriptor 3, where a program says what it used (SPEC 3.1), works for a
+/// program that is held, here and on a peer that holds it.
+#[test]
+fn a_held_program_can_say_what_it_used() {
+    let peer = Peer::start(Temp::new("peerclaims"), true, &[]);
+    let script = "echo '{\"cents\":27}' >&3; echo 1";
+    for far in [false, true] {
+        let temp = Temp::new("claims");
+        let net = network(&[("a", "run", script, "\"cost\": {\"cents\": 100}, \"claims\": true")]);
+        let net = net.replacen("\"name\"", "\"budget\": {\"cents\": 1000}, \"name\"", 1);
+        let r = match far {
+            true => run_on(&temp, peer.port, &net, FAR, true),
+            false => run(&temp, &net, Some(&[]), &["--trace", "trace.json"]),
+        };
+        let trace = std::fs::read_to_string(temp.path("trace.json")).expect("the trace");
+        assert!(trace.contains("\"units\":{\"cents\":27}"), "far: {far}: {trace}\n{}", r.stderr());
+        assert!(trace.contains("\"basis\":\"measured\""), "far: {far}: {trace}");
+    }
 }

@@ -1,0 +1,31 @@
+{
+  "version": "1.1",
+  "name": "a-teams-failure-is-unknown-once-an-effect-started",
+  "description": "A team states `effect` when a helper has it. A failure is `unknown` only of a call whose plan started that helper (11.5, 2.12).",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "team",
+      "network": {
+        "helpers": "helpers.json",
+        "most": 3
+      },
+      "cost": {
+        "credits": 5
+      },
+      "effect": true
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "team"
+    }
+  ],
+  "budget": {
+    "credits": 10
+  }
+}

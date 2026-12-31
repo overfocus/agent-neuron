@@ -1,0 +1,20 @@
+{
+  "fixture": 0,
+  "description": "The inner budget has no `calls`, so nothing inside can say how many were used: that unit is committed as reserved, and `credits` as measured (10.5).",
+  "notes": true,
+  "finished": true,
+  "inputs": [
+    {"at":0,"source":"s","payload":1}
+  ],
+  "script": {
+    "d/e": {"calls":[{"after":10,"reply":{"answer":2,"used":{"credits":1}}}]},
+    "d/x": {"calls":[{"after":10,"reply":{"answer":3,"used":{"credits":2}}}]}
+  },
+  "expect": [
+    {"type":"signal","t":0,"id":"#1","from":"s","to":["d"],"trace":"#1","hops":0,"payload":{"type":"json","data":1}},
+    {"type":"note","t":0,"neuron":"d","what":"reserve","units":{"credits":8,"calls":1}},
+    {"type":"note","t":20,"neuron":"d","what":"commit","units":{"credits":3,"calls":1},"ms":20,"basis":"measured"},
+    {"type":"answer","t":20,"id":"#2","from":"d","to":["s"],"trace":"#1","replyTo":"#1","hops":1,"payload":{"type":"json","data":3}},
+    {"type":"finished","t":20,"trace":"#1","status":"done","remaining":{"credits":7,"calls":1}}
+  ]
+}

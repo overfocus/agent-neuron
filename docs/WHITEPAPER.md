@@ -12,7 +12,7 @@
 
 # agent-neuron: firing rules on the wrapper, not in a controller
 
-Kevin Ferron. Specification version 0.1 (draft). Repository: [github.com/overfocus/agent-neuron](https://github.com/overfocus/agent-neuron), MIT licence.
+Kevin Ferron. Specification version 1.0. Repository: [github.com/overfocus/agent-neuron](https://github.com/overfocus/agent-neuron), MIT licence.
 
 ## 1. Abstract
 
@@ -21,7 +21,7 @@ its work is stale, how much it may spend, and what to record when an effect's ou
 code, where it is tied to that code's language and can only be tested through it. agent-neuron moves it onto each
 component's wrapper: a network file declares per neuron how many distinct senders must agree, how long an
 input may wait, what makes work stale, what a call may cost and whether it has an effect, and an engine
-enforces that around any program that reads and writes JSON on stdin and stdout. The specification is a draft at version 0.1, with conformance fixtures (383 on 2026-12-15) that
+enforces that around any program that reads and writes JSON on stdin and stdout. The specification is at version 1.0, with conformance fixtures (383 on 2026-12-15) that
 compare exact event lists on a virtual clock, and one engine, in Rust (`rust-engine/`), that passes them and the ten
 probes. Three engines were written from that text and passed the same fixtures — a TypeScript
 reference, a Python protocol test that found where the text says less than the fixtures
@@ -89,7 +89,7 @@ test a second implementation must pass.
 
 ## 4. The protocol
 
-The specification ([SPEC.md](SPEC.md), version 0.1, draft, RFC 2119 words) has four parts: a network
+The specification ([SPEC.md](SPEC.md), version 1.0, RFC 2119 words) has four parts: a network
 file format (SPEC 2), a neuron contract (SPEC 3), engine semantics (SPEC 4 to 6, 10, 11) and a trace
 format (SPEC 7, [TRACE.md](TRACE.md)). The reasons for each rule are in [decisions/](decisions/).
 
@@ -151,8 +151,9 @@ a `cost`; under a budget every non-source neuron must declare one, or `check` re
 10.1; decision 0006 A). Each trace has its own pool, which a producer may lower but never raise (SPEC
 10.2). A call reserves its cost when it starts, or is refused with an `error` of code `budget` if the pool
 cannot cover every unit (SPEC 10.3). A started call commits its reservation on every outcome, a cut or a
-crash included, so failing never runs for free (SPEC 10.4; decision 0006 decision 1). In 0.1 every commit is the reservation, labelled
-`"basis": "estimated"` (SPEC 10.4).
+crash included, so failing never runs for free (SPEC 10.4; decision 0006 decision 1). A commit is the reservation, labelled
+`"basis": "estimated"`, unless the network file says the neuron's program is believed about what it used (`claims`): then it is that, `measured`, and the rest
+goes back to the pool (SPEC 10.4; decision 0047).
 
 ```json
 "budget": { "credits": 12 },
@@ -252,7 +253,7 @@ link order), and required each to fail at least one fixture. That test went with
 
 ### 5.3 What "an agent-neuron engine" means
 
-An engine is an agent-neuron engine for version 0.1 if it passes every active fixture through the
+An engine is an agent-neuron engine for version 1.0 if it passes every active fixture through the
 command-line contract `<engine> conform <dir>` (SPEC 8; CONFORMANCE.md 8), not by sharing code or by a
 claim in a README. The fixtures test what an engine does with an outcome, not how it parses bytes; real
 process behaviour is each engine's own tests' business (CONFORMANCE.md introduction, 9).
@@ -512,22 +513,21 @@ has no OpenTelemetry equivalent; I would export it as status Error plus an attri
 - **No model is called in any demo**; every "model" is a timed stand-in (README). A neuron can hold one,
   with its API key named in `env` (SPEC section 0): a design property, not a demo.
 - **POSIX only.** The engine runs on macOS and Linux (README "Development"; CONTRIBUTING.md). Windows is
-  out of version 0.1 (SPEC Appendix B).
+  out of version 1.0 (SPEC Appendix B).
 - **One engine.** The Rust engine (section 5.5) is on `main`; the TypeScript reference and the
   Python engine (section 5.4) were until decision 0023. The npm
   package is private and unpublished (`package.json`), and holds no library.
-- **Not in version 0.1:** usage reported by a neuron, spend per source or time window, a retry with a
+- **Not in version 1.0:** spend per source or time window, a retry with a
   growing wait, an engine-held `unknown`, passive and active channels, `http` authentication (SPEC 10.8,
   Appendix B).
 - **Not a wire protocol between parties** (section 7).
 
 ## 9. Status, versioning and how to take part
 
-**Status.** Specification version 0.1, draft; it "may change in any way until it is called 1" (SPEC,
-status line). A change is one commit to SPEC.md, the schema and the fixtures together (CONTRIBUTING.md).
+**Status.** Specification version 1.0: a valid file stays valid and means the same in every 1.N (SPEC,
+status; decision 0048). A change is one commit to SPEC.md, the schema and the fixtures together (CONTRIBUTING.md).
 
-**Versions.** The network file's `version` is `0`, since every 0.1 field is an addition (decision 0006,
-builder's choice 5). The level 1 protocol's `v` is `1`, bumped only by a change an old peer would misread
+**Versions.** A network file's `version` is `"1.0"`; `0` and `"0.N"` from before it stay readable (SPEC 2.1.1). The level 1 protocol's `v` is `1`, bumped only by a change an old peer would misread
 (SPEC 3.2). The trace format is `agent-neuron-trace` version 1 (TRACE.md).
 
 **How to take part.**

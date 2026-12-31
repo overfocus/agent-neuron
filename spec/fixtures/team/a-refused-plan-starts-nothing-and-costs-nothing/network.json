@@ -1,0 +1,33 @@
+{
+  "version": "1.1",
+  "name": "a-refused-plan-starts-nothing-and-costs-nothing",
+  "description": "A plan arranges helpers and adds nothing: what it may not say is refused by name, code `plan`, before a reserve or a start, and is not tried again (2.12).",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "team",
+      "network": {
+        "helpers": "helpers.json",
+        "most": 3
+      },
+      "cost": {
+        "credits": 5
+      },
+      "retry": {
+        "times": 2
+      }
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "team"
+    }
+  ],
+  "budget": {
+    "credits": 10
+  }
+}

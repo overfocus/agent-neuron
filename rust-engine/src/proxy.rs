@@ -12,17 +12,78 @@
 // none of it) and a request with an absolute `http://` target, which is sent
 // on as an ordinary request for the path, one request per connection. Anything
 // else, and anything not listed, is refused. Standard library only.
+use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream, ToSocketAddrs};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 const HEAD_CAP: usize = 16 * 1024;
 const PATIENCE: Duration = Duration::from_secs(10);
 
+/// Ends its proxy when dropped: the listener, and the connections it made. A
+/// worker holds each call it runs to the call's own `may`, so a proxy lives as
+/// long as the call and no longer.
+#[derive(Debug)]
+pub struct Open {
+    port: u16,
+    ways: Arc<Ways>,
+}
+
+/// The connections out that a proxy has open, by a number of their own.
+#[derive(Debug, Default)]
+struct Ways {
+    over: AtomicBool,
+    out: Mutex<(u64, HashMap<u64, TcpStream>)>,
+}
+
+/// One of them, taken off the list when it is done.
+struct Way<'a>(&'a Ways, u64);
+
+impl Drop for Way<'_> {
+    fn drop(&mut self) {
+        self.0.out.lock().unwrap_or_else(|p| p.into_inner()).1.remove(&self.1);
+    }
+}
+
+impl Ways {
+    /// `None` when the proxy is over, or the connection cannot be kept.
+    fn add(&self, upstream: &TcpStream) -> Option<Way<'_>> {
+        let kept = upstream.try_clone().ok()?;
+        let mut out = self.out.lock().unwrap_or_else(|p| p.into_inner());
+        if self.over.load(Ordering::SeqCst) {
+            return None;
+        }
+        out.0 += 1;
+        let n = out.0;
+        out.1.insert(n, kept);
+        Some(Way(self, n))
+    }
+}
+
+impl Drop for Open {
+    fn drop(&mut self) {
+        self.ways.over.store(true, Ordering::SeqCst);
+        // An upstream that never closes would keep its connection for good.
+        for upstream in self.ways.out.lock().unwrap_or_else(|p| p.into_inner()).1.values() {
+            let _ = upstream.shutdown(Shutdown::Both);
+        }
+        // Wakes the listener, which waits in `accept`. Tried again on a machine
+        // that has no descriptor to spare just now.
+        for _ in 0..10 {
+            if TcpStream::connect_timeout(&([127, 0, 0, 1], self.port).into(), Duration::from_secs(1)).is_ok() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+}
+
 /// Start the proxy of one neuron: a loopback listener that lives as long as
-/// the engine, enforcing `allow` (entries `host:port`, as the `may` wrote
-/// them). Returns its port and a fresh credential.
-pub fn start(neuron: &str, allow: Vec<String>) -> Result<(u16, String), String> {
+/// the `Open` it returns, enforcing `allow` (entries `host:port`, as the `may`
+/// wrote them). Returns its port and a fresh credential too.
+pub fn start(neuron: &str, allow: Vec<String>) -> Result<(u16, String, Open), String> {
     let credential = fresh_credential()?;
     let authorization = base64(format!("neuron:{credential}").as_bytes());
     let listener = TcpListener::bind("127.0.0.1:0").map_err(|e| format!("the proxy of '{}' cannot listen ({})", neuron, e))?;
@@ -31,22 +92,32 @@ pub fn start(neuron: &str, allow: Vec<String>) -> Result<(u16, String), String> 
         .map_err(|e| format!("the proxy of '{}' has no address ({})", neuron, e))?
         .port();
     let neuron = neuron.to_string();
+    let ways = Arc::new(Ways::default());
+    let theirs = ways.clone();
     std::thread::Builder::new()
         .name(format!("proxy-{}", neuron))
         .spawn(move || {
-            for client in listener.incoming().flatten() {
+            for client in listener.incoming() {
+                if theirs.over.load(Ordering::SeqCst) {
+                    return;
+                }
+                let Ok(client) = client else {
+                    std::thread::sleep(Duration::from_millis(10));
+                    continue;
+                };
+                let ways = theirs.clone();
                 let (neuron, allow, authorization) = (neuron.clone(), allow.clone(), authorization.clone());
                 // Refused, the closure and its client go: the connection closes
                 // at once, and the program's request fails, never waits.
-                let _ = crate::host::spawn_thread("proxy-conn", move || serve(client, &neuron, &allow, &authorization));
+                let _ = crate::host::spawn_thread("proxy-conn", move || serve(client, &neuron, &allow, &authorization, &ways));
             }
         })
         .map_err(|e| format!("a proxy cannot start ({})", e))?;
-    Ok((port, credential))
+    Ok((port, credential, Open { port, ways }))
 }
 
 /// One connection from the confined program.
-fn serve(mut client: TcpStream, neuron: &str, allow: &[String], authorization: &str) {
+fn serve(mut client: TcpStream, neuron: &str, allow: &[String], authorization: &str, ways: &Ways) {
     let _ = client.set_read_timeout(Some(PATIENCE));
     let Some(head) = read_head(&mut client) else {
         return refuse(&mut client, "400 Bad Request");
@@ -83,6 +154,7 @@ fn serve(mut client: TcpStream, neuron: &str, allow: &[String], authorization: &
     let Some(mut upstream) = dial(&wanted) else {
         return refuse(&mut client, "502 Bad Gateway");
     };
+    let Some(_way) = ways.add(&upstream) else { return };
     let started = if tunnel {
         client.write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n")
     } else {
@@ -275,7 +347,7 @@ mod tests {
                 let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
             }
         });
-        let (proxy_port, credential) = start("a", vec![format!("127.0.0.1:{upstream_port}")]).expect("proxy");
+        let (proxy_port, credential, _open) = start("a", vec![format!("127.0.0.1:{upstream_port}")]).expect("proxy");
         let body = format!(
             "Proxy-Authorization: Basic {}\r\n",
             base64(format!("neuron:{credential}").as_bytes())
@@ -301,5 +373,33 @@ mod tests {
             out,
             "POST /path HTTP/1.1\r\nHost: example.local\r\nContent-Length: 4\r\nConnection: close\r\n\r\nbody"
         );
+    }
+
+    #[test]
+    fn a_proxy_ends_with_what_it_was_for() {
+        // An upstream that takes a connection and never closes its end.
+        let upstream = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let to = format!("127.0.0.1:{}", upstream.local_addr().expect("addr").port());
+        let (port, credential, open) = start("a", vec![to.clone()]).expect("proxy");
+        let mut client = TcpStream::connect(("127.0.0.1", port)).expect("it listens");
+        let secret = base64(format!("neuron:{credential}").as_bytes());
+        write!(client, "CONNECT {to} HTTP/1.1\r\nProxy-Authorization: Basic {secret}\r\n\r\n").expect("asked");
+        let (mut far, _) = upstream.accept().expect("the way out");
+        drop(client);
+        far.set_read_timeout(Some(Duration::from_secs(5))).expect("a limit");
+        assert_eq!(far.read(&mut [0; 8]).expect("half closed"), 0);
+        assert_eq!(open.ways.out.lock().unwrap().1.len(), 1, "the way out is open");
+        let ways = open.ways.clone();
+        drop(open);
+        let closed = (0..100).any(|_| {
+            std::thread::sleep(Duration::from_millis(20));
+            ways.out.lock().unwrap().1.is_empty()
+        });
+        assert!(closed, "the way out outlived the proxy");
+        let gone = (0..100).any(|_| {
+            std::thread::sleep(Duration::from_millis(20));
+            TcpStream::connect(("127.0.0.1", port)).is_err()
+        });
+        assert!(gone, "it still listens");
     }
 }

@@ -1,0 +1,35 @@
+{
+  "version": "1.1",
+  "name": "refuses-a-team-that-does-not-cover-its-helpers",
+  "description": "A team's `may` covers what every helper on its list may touch (2.7, 2.12).",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "team",
+      "network": {
+        "helpers": "helpers.json",
+        "most": 3
+      },
+      "cost": {
+        "credits": 5
+      },
+      "may": {
+        "read": [
+          "a"
+        ]
+      }
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "team"
+    }
+  ],
+  "budget": {
+    "credits": 10
+  }
+}

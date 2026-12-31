@@ -1,0 +1,30 @@
+{
+  "version": "0.17",
+  "name": "a-protocol-error-commits-the-reservation",
+  "description": "A reply that breaks the protocol is no reply, and its claim is no claim (6.1, 10.4).",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "a",
+      "serve": [
+        "neuron-a"
+      ],
+      "cost": {
+        "credits": 6
+      },
+      "claims": true
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "a"
+    }
+  ],
+  "budget": {
+    "credits": 10
+  }
+}

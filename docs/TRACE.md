@@ -126,13 +126,13 @@ Optional fields from docs/SPEC.md, which readers may ignore: `forwarded` (`false
 input went stale was recorded and not forwarded; `replaces` on `signal` (the stale-work key);
 `phase` on `drop` (`waiting` or `running`: whether the work had started; a running drop of a threshold call
 may name the crossing input even when a different, earlier input was the one replaced); `code` on `error` and `unknown`
-(`exit`, `output`, `junk`, `http`, `protocol`, `timeout`, `crash`, `start`, `inner`, `neuron`, `budget`).
+(`exit`, `output`, `junk`, `http`, `protocol`, `timeout`, `crash`, `start`, `inner`, `neuron`, `budget`, `plan`).
 
 Budget accounting (docs/SPEC.md section 10) is written only for a network with a `budget`. All its
 amounts are JSON integers (0 to 2^53 - 1): `reserve` notes carry `units`, the cost reserved when a call
 starts; `commit` notes carry `units` (the amount consumed), `ms` (the call's wall time as the engine
 measured it, whole milliseconds) and `basis` (`estimated`: the engine took the reservation because the
-real figure is unknown; a later version adds `measured`). An `error` with `code` `budget` is a call refused
+real figure is unknown; `measured`: what the program said it used, which may be less or more than was reserved). An `error` with `code` `budget` is a call refused
 because its cost could not be covered. Every trace of an engine run ends with one `finished` event,
 with a budget or without: `status` `exhausted` when a call was refused, else `done`, and `remaining`, what
 is left of the trace's pool. A reader that does not know these ignores them, as it ignores all of the above.

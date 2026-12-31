@@ -1168,6 +1168,11 @@ fn describe(path: &Path, file: &str, composed: bool, open: &mut Vec<PathBuf>) ->
         // `at` (decision 0025) is part of the trace's neuron shape now
         // (trace::neuron_value writes it), so a client drawing the network
         // reads it from the one place both surfaces share.
+        if let (crate::net::Kind::Team(team), Value::Obj(ref mut entries)) = (&n.kind, &mut o) {
+            let names = team.helpers.iter().map(|h| Value::Str(h.id.clone())).collect();
+            let said = Obj::new().str("file", team.file.clone()).int("most", team.most as i64);
+            entries.push(("team".to_string(), said.set("helpers", Value::Arr(names)).build()));
+        }
         if let crate::net::Kind::Network(rel) = &n.kind {
             let inner_path = dir.join(rel);
             let inner_real = std::fs::canonicalize(&inner_path).unwrap_or_else(|_| inner_path.clone());

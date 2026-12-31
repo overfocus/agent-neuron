@@ -66,8 +66,8 @@ npm run check   # fmt, clippy, the engine's tests, a release build, the fixtures
 ```
 
 `npm run check` is the whole gate. CI runs it on Linux for every pull request and every push to `main`
-(`.github/workflows/check.yml`), with the mutation check. It has no Mac for now, and confinement (`tests/confine.rs`) is tested only on one:
-run that test on a Mac after a change to `confine.rs`, `host.rs` or `proxy.rs`. Before you open a pull request, formatting, lint and the tests
+(`.github/workflows/check.yml`), with the mutation check. It has no Mac for now, so confinement (`tests/confine.rs`) is tested there on Linux alone:
+run that test on a Mac after a change to `confine.rs`, `host.rs` or `proxy.rs`. On Linux it needs kernel 6.12. Before you open a pull request, formatting, lint and the tests
 of what you changed are enough; there is no need to run on your machine what CI is about to.
 After changing a line `rust-engine/mutants/mutants.json` names, or adding a rule, run `npm run mutants` too.
 
@@ -110,7 +110,7 @@ Every flag is in [rust-engine/README.md](rust-engine/README.md).
 
 | Area | Where | Tests |
 |---|---|---|
-| The specification, version 0.1 ([docs/SPEC.md](docs/SPEC.md)), its decisions (`docs/decisions/`) and the closed schemas (`spec/network.schema.json`, `spec/neuron.schema.json`) | `docs/`, `spec/` | the fixtures; `rust-engine/tests/check.rs` (`check` over the schema's rules and the examples) |
+| The specification, version 1.0 ([docs/SPEC.md](docs/SPEC.md)), its decisions (`docs/decisions/`) and the closed schemas (`spec/network.schema.json`, `spec/neuron.schema.json`, `spec/helpers.schema.json`) | `docs/`, `spec/` | the fixtures; `rust-engine/tests/check.rs` (`check` over the schema's rules and the examples) |
 | The conformance fixtures, SPEC section 8 ([docs/CONFORMANCE.md](docs/CONFORMANCE.md)): one directory each, network file, scripted inputs and replies, expected events | `spec/fixtures/` | `neuron-engine conform spec/fixtures` |
 | The probes: ten more fixtures, written while the Python engine was built from the text, kept apart from the contract | `spec/probes/` | `neuron-engine conform spec/probes` |
 | The engine: `engine.rs` (the simulation: routing, threshold, staleness, levels 0 and 1, composed neurons, budgets, effects), `runner.rs` and `fixture.rs` (the conformance runner), `host.rs` and `run.rs` (real processes, `run`), `net.rs` and `check.rs` (loading and validating), `settings.rs`, `trace.rs`, `result.rs`, `http.rs`, `desk.rs` (the page for `human` neurons), `mcp.rs` (the server), `mcp_neuron.rs` (the client, a neuron), `peers.rs`, `confine.rs` and `proxy.rs`, `json.rs`, `gzip.rs` (the `.gz` of `--trace` and `--stream`: its own writer and reader, no dependency), `journal.rs` (a carried ground, the journal file; its compaction is a function of the text, which the page host calls too, decision 0036), `main.rs` (the CLI) | `rust-engine/src/` | `rust-engine/tests/` (real processes, ports and pages; helper programs in `tests/progs/`) |
@@ -134,8 +134,8 @@ Every flag is in [rust-engine/README.md](rust-engine/README.md).
   ground's deposit rule names the payload fields it records — the engine's own
   bookkeeping, as `replaces` keys the producer's inputs.) **Field budget**: a network file has
   10 top-level fields (`budget` is the ninth, `ground` the tenth — decision 0012), a neuron has `id`, `description`, one kind field and at
-  most 16 options (`threshold`, `within`, `maxHops`, `timeout`, `env`, `cwd`, `cost`, `effect`, `may`, `maxInflight`, `each`, `retry`, `gather`, `count`, `share`, `silence`; `effect` was
-  the eighth and the last planned, decision 0016 reopened the budget for `may`, the ninth, decision 0021 spent one more on `maxInflight`, the tenth, and decision 0022 extended it for `each`, the eleventh, and `retry`, the twelfth, and decision 0031 spent two, on `gather`, the thirteenth, and `count`, the fourteenth, and decision 0030 spent one on `share`, the fifteenth, written in a `serve` neuron's own file, and decision 0042 spent one on `silence`, the sixteenth), a link has `from`, `to`, `label` and `group` (the third spent by decision 0026, the fourth by decision 0031). A neuron has one kind field of seven: `neuron`, the seventh, names the neuron's own file (`spec/neuron.schema.json`, decision 0019), which holds what is true of the program wherever it runs, while the entry holds what is true only of this network. Test every proposed field with one question:
+  most 17 options (`threshold`, `within`, `maxHops`, `timeout`, `env`, `cwd`, `cost`, `effect`, `may`, `maxInflight`, `each`, `retry`, `gather`, `count`, `share`, `silence`, `claims`; `effect` was
+  the eighth and the last planned, decision 0016 reopened the budget for `may`, the ninth, decision 0021 spent one more on `maxInflight`, the tenth, and decision 0022 extended it for `each`, the eleventh, and `retry`, the twelfth, and decision 0031 spent two, on `gather`, the thirteenth, and `count`, the fourteenth, and decision 0030 spent one on `share`, the fifteenth, written in a `serve` neuron's own file, and decision 0042 spent one on `silence`, the sixteenth, and decision 0047 spent one on `claims`, the seventeenth), a link has `from`, `to`, `label` and `group` (the third spent by decision 0026, the fourth by decision 0031). A neuron has one kind field of seven: `neuron`, the seventh, names the neuron's own file (`spec/neuron.schema.json`, decision 0019), which holds what is true of the program wherever it runs, while the entry holds what is true only of this network. Test every proposed field with one question:
   *does it say how neurons connect, or how one decides?* Only the first kind
   gets in, and only with a decision record in `docs/decisions/` that says what
   it costs against the budget. Descriptive fields are a second, closed class:
@@ -176,7 +176,7 @@ by them.
   to agree with each hand-written `expect`. That cross-check is gone, so a
   fixture and the engine can be wrong together and nothing here notices: write
   an `expect` by hand from the SPEC text, and review it as such.
-- **The mutation check** (`npm run mutants`, a CI job of its own) measures
+- **The mutation check** (`npm run mutants`; in CI three jobs with a third of the list each, `--part 1/3`, and `mutants`, which passes when all three do) measures
   whether the fixtures pin the rules: each entry of
   `rust-engine/mutants/mutants.json` is the engine with one deliberate bug, and
   each must fail a fixture or a probe. A mutant that lives is a rule no fixture
@@ -191,9 +191,10 @@ by them.
   link or `#anchor` in tracked Markdown that does not resolve to a tracked file
   (`rust-engine/tests/layout.rs`). It reads git's list of tracked files, so `git
   add` a new or renamed document before the test can pass on links to it.
+- The specification is 1.0. A change that makes a valid file invalid, or mean something else, is version 2 (SPEC's opening, decision 0048).
 - A new field in the network file needs a decision record in `docs/decisions/`
   that says what it costs against the field budget. It takes the next format
-  minor (SPEC 2.1.1, decision 0029): a row in SPEC's table, `HIGHEST` and the
+  minor, 1.1 after 1.0 (SPEC 2.1.1, decisions 0029 and 0048): a row in SPEC's table, `HIGHEST` and the
   field's case in `rust-engine/src/format.rs`; `tests/format.rs` fails on a
   schema field with no minor.
 - The engine's version (`rust-engine/Cargo.toml`) is the release's: it is in a
@@ -224,7 +225,7 @@ by them.
   `spawn_group` starts them one at a time there (past a start that hangs, after a second). Sockets have the same gap:
   end a connection with `shutdown`, not only by a drop.
 - The engine is POSIX only (process groups): macOS or Linux. Confinement
-  (`run --confine`) is macOS only. `https` goes through the system's
+  (`run --confine`) needs macOS, or Linux 6.12. `https` goes through the system's
   `curl` (`src/curl.rs`), since a std-only crate has no TLS: a run that needs it is refused without it.
 - A program gets only `PATH` and the names in its `env`, so a Python neuron
   needs `python3` on `PATH`.

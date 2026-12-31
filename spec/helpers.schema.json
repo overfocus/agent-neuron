@@ -1,0 +1,92 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:agent-neuron:schema:helpers:1",
+  "title": "agent-neuron helpers file, version 1.1",
+  "description": "The approved list of a team (SPEC 2.12, decision 0049): the helpers a plan made during a run may use, each with its own neuron file and what it costs. Closed. Paths are relative to this file's directory.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "helpers"
+  ],
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "version": {
+      "oneOf": [
+        {
+          "const": 0
+        },
+        {
+          "type": "string",
+          "pattern": "^1\\.[1-9][0-9]*$"
+        }
+      ]
+    },
+    "description": {
+      "type": "string"
+    },
+    "helpers": {
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": {
+        "type": "string",
+        "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,63}$"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "neuron"
+        ],
+        "properties": {
+          "neuron": {
+            "$ref": "#/$defs/literal"
+          },
+          "cost": {
+            "$ref": "#/$defs/units"
+          },
+          "claims": {
+            "$ref": "#/$defs/claims"
+          }
+        },
+        "dependentRequired": {
+          "claims": [
+            "cost"
+          ]
+        }
+      }
+    }
+  },
+  "$defs": {
+    "literal": {
+      "description": "A literal string. Catches the common interpolation syntaxes (${...}, {{...}}); it cannot prove a string is not an expression, so the rule in the spec is the real check.",
+      "type": "string",
+      "not": {
+        "pattern": "\\$\\{|\\{\\{"
+      }
+    },
+    "units": {
+      "description": "Named units with whole-number amounts. Amounts stay within 2^53 - 1, so every JSON reader holds them exactly.",
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": {
+        "$ref": "#/$defs/id"
+      },
+      "additionalProperties": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 9007199254740991
+      }
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,63}$"
+    },
+    "claims": {
+      "const": true,
+      "description": "What the program says a call used is believed: the commit takes it, and the rest of the cost goes back to the pool (SPEC 10.4, decision 0047). Needs a cost."
+    }
+  }
+}

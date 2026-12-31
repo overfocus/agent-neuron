@@ -1,0 +1,44 @@
+{
+  "version": "0.17",
+  "name": "a-crash-commits-the-reservation",
+  "description": "A program killed by a signal, and a level 1 process that dies during its call, commit what they reserved, whatever was said (10.4).",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "a",
+      "run": [
+        "neuron-a"
+      ],
+      "cost": {
+        "credits": 3
+      },
+      "claims": true
+    },
+    {
+      "id": "b",
+      "serve": [
+        "neuron-b"
+      ],
+      "cost": {
+        "credits": 3
+      },
+      "claims": true
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "a"
+    },
+    {
+      "from": "s",
+      "to": "b"
+    }
+  ],
+  "budget": {
+    "credits": 10
+  }
+}

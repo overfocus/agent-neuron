@@ -21,7 +21,7 @@ MODEL
     network  composed: a whole network file as one neuron (entry in, first exit reply out; inside sealed); states `effect` exactly when its file has an effect neuron (0022 S3)
     neuron   named by its own neuron file (0019); using entry may NARROW timeout/silence/env/may/maxInflight/retry.times only (effect, each: the file's, never the entry's)
              and may ADD args[] to a run/serve file's command (0022 S4; an entry field, gone after the loader)
-  options (16, the last four since the snapshot: gather, count, share, silence)  silence (serve: how long the process may say nothing; pinged while busy; 0042), retry{times,wait} (run|serve|http|network: a failed call starts again, each attempt a call; on effect it covers unknown; 0022 S5), threshold, within, maxHops, timeout, env, cwd, cost, effect, may{connect,listen,read,write}, maxInflight (run|http|network: calls at once, rest wait in arrival order; 0021 L2), each (run|serve|http|network: answer is an array, one forward per item; 0022 S2)   (SPEC 2.4)
+  options (17, the last five since the snapshot: gather, count, share, silence, claims)  claims (run|serve, on the entry, needs a cost: what the program says it used is committed, `measured`; run writes it on fd 3, serve as `used`; 0047),  silence (serve: how long the process may say nothing; pinged while busy; 0042), retry{times,wait} (run|serve|http|network: a failed call starts again, each attempt a call; on effect it covers unknown; 0022 S5), threshold, within, maxHops, timeout, env, cwd, cost, effect, may{connect,listen,read,write}, maxInflight (run|http|network: calls at once, rest wait in arrival order; 0021 L2), each (run|serve|http|network: answer is an array, one forward per item; 0022 S2)   (SPEC 2.4)
   settings      .env beside the declaring file (neuron file, or network file for inline) fills `env` names; wins over the engine's environment; never reported (0022 S6; settings.rs)
   input         {at, source, payload, replaces?, budget?}; `replaces` is the staleness key and rides the signal
   signal        payload + trace id + cause; link from->to carries answers; `to`-less reply routes by links
@@ -29,7 +29,7 @@ MODEL
   events        signal, answer, quiet, error, unknown, drop{reason,phase}, note{what: reserve|commit|cancel|term|kill|restart|retry|junk|inject}, finished
   outcome/call  exactly one: answer | quiet | error(code: exit|timeout|junk|output|http|inner|budget|start|neuron|crash|protocol) | unknown (effect call that started, outcome not knowable)
   staleness     newer signal on same `replaces` key cuts older work: Held/Queued -> drop phase `waiting`; Running -> cancel (effect: marked, never cut; a composed effect call: cut until an effect inside has started, marked after)
-  budget        pool per trace; check -> reserve at call START -> commit when program over
+  budget        pool per trace; check -> reserve at call START -> commit when program over (the reservation, or with `claims` what was used: the rest goes back, an excess is taken)
   queued        (level 1 slot, maxInflight place, --at-once): not started => no reserve, timeout not counting, never unknown, keeps trace open
   maxInflight   place held from start until the call's record is done; given back at END OF STEP, then oldest waiting call whose neuron has room starts, one at a time (SPEC 6.2 rule 9)
   each          one `answer` event (whole array) -> one forward per item, array order, same cause/trace/hops/to/key; ONE emission for staleness (items never cut each other; a later answer on the key cuts all); non-array => error/unknown code `output`; [] forwards nothing; no join
@@ -47,7 +47,8 @@ RUST ENGINE  rust-engine/src
   net.rs          parse/validate network + neuron files      check.rs  `check` command
   run.rs          `run` command glue, RunOpts, live stdin producer, live_input_of
   desk.rs         human page (HTTP), grants                  http.rs   http neurons
-  confine.rs + proxy.rs   sandbox-exec profile from `may`, loopback connect proxy (macOS only)
+  confine.rs + proxy.rs   sandbox-exec profile from `may` (macOS), loopback connect proxy
+  hold.rs         the same `may` on Linux: Landlock, and a supervisor for connections and chmod (kernel 6.12)
   mcp.rs          stdio JSON-RPC, six tools                  trace.rs  trace file + Stream
   runner.rs + fixture.rs  conformance runner (scripted host; leak check for forgetting)
   mounts.rs       run mounts (mcpfs) for --mount         result.rs `run --result`
@@ -91,6 +92,7 @@ WIRE (peers; newline JSON over TCP; token handshake)
     cwd = way from the network file's dir to the neuron's, followed from the worker's start dir; absent if the same; absolute only if the file says so
   inject{source,payload,replaces?,budget?}   no reply; refusal on worker stderr "refused an injection: ..."
   one call at a time per connection; calls overlap across connections
+  hello says confines:true under `peer --confine`; run --confine asks holds{programs[{node,program,cwd,may}]} -> holds{ok,error} at the plant; calls and serve starts carry may
   worker modes
     peer                         runs programs (execute_program); --at-once => process-wide Gate (FIFO)
     peer --serve                 hosts driver's serve programs, one per connection
@@ -105,7 +107,7 @@ RUN MODES
   batch   run <f> --inputs <jsonl> [--trace] [--stream]   inputs at `at` ms; ends when nothing left; trace at end
   live    run <f> --inputs - --stream <p>                  stdin lines injected when read; ends at EOF + nothing left; keeps nothing; refuses --trace
   hosted  peer --network                                   never ends; serve programs persist; events only to --stream
-  flags   --ping --grants --peers --confine (not with --peers) --at-once <n> --result <path | -> (one object at the end; exit 3 on any error or unknown)
+  flags   --ping --grants --peers --confine (its peers must confine too) --at-once <n> --result <path | -> (one object at the end; exit 3 on any error or unknown)
           --mount <uri>... --mount-root <dir> --mcpfs <path> (not with --peers or --confine)
   exit    1 = run refused/failed to start, its answers, trace or result could not be written, or a mount's teardown failed; 2 = usage
 

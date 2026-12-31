@@ -34,8 +34,8 @@ You need a Rust toolchain and Node 22; there is nothing to `npm install`. More i
   keeps its trail in a journal (`--journal`, [decision 0035](docs/decisions/0035-the-journal-for-the-brain.md)),
   per vault for now; a trail shared between peers is not built yet.
 
-This is an experiment at concept stage: a specification (version 0.1, a draft), its conformance fixtures, one
-engine and a set of demos. Nothing is on npm yet. The idea as a protocol, for agent and framework developers:
+This is a specification (version 1.0, stable: a network file you write today keeps working), its conformance fixtures, one
+engine, still young and at 0.x, and a set of demos. Nothing is on npm yet. The idea as a protocol, for agent and framework developers:
 [docs/WHITEPAPER.md](docs/WHITEPAPER.md) (a draft).
 
 ## Come build it
@@ -106,8 +106,8 @@ quiescence): [docs/MULTIPLAYER.md](docs/MULTIPLAYER.md).
 ## What's built, what's planned
 
 This table is a summary. The full list is the SPEC's: [Appendix C](docs/SPEC.md#appendix-c-the-engine-in-this-repository-informative)
-says what the engine adds and leaves out, and [Appendix B](docs/SPEC.md#appendix-b-out-of-version-01-informative) what
-version 0.1 leaves out. Where another document disagrees with them, they are right.
+says what the engine adds and leaves out, and [Appendix B](docs/SPEC.md#appendix-b-out-of-version-10-informative) what
+version 1.0 leaves out. Where another document disagrees with them, they are right.
 
 | Built | Planned |
 |---|---|
@@ -116,7 +116,7 @@ version 0.1 leaves out. Where another document disagrees with them, they are rig
 | Many-to-many links, signals to every link or to named neurons, each signal tracing its chain; trail strength as engine state: `ground` — deposits kept per place, evaporation, a seeded one-link routing for replies that name no `to` ([decision 0012](docs/decisions/0012-the-ground.md)) | Ignore conditions, passive and active channels |
 | Per-neuron `threshold` (N distinct senders must agree), `within`, `replaces` (a newer input cuts stale work) and `maxHops` (loops stop) | A limit on how long a call may wait, by trace or by caller |
 | Network files: a JSON format, a closed schema, a validator and an engine that runs them (`neuron-engine check`, `neuron-engine run`) | A `human` wait that survives a restart |
-| Per-trace budgets, effects that are never cut, a live event stream | A neuron reporting its own spend |
+| Per-trace budgets, effects that are never cut, a live event stream, a neuron that reports its own spend | A limit in a peer's own file on what its programs may touch |
 | The engine, in Rust (`rust-engine/`): real processes, `http` neurons (`https` through the system's `curl`), `human` neurons on the desk, peers on other machines, the MCP server `neuron-engine mcp` | Packaging of the engine binary for npm |
 | Composed neurons: a whole network behind one wrapper, sealed from outside | Anything that learns by itself: with `--journal` the ground (the trail) is kept between runs and ages by the wall clock, but nothing in the engine changes a network's wiring from it |
 | 506 conformance fixtures any other engine must pass (decisions 0012, 0016's `may`, 0019's neuron file, 0021's `maxInflight` and 0022's `args`, `each`, effects inside a composed file and `retry` included); recorded traces | A real model: no model is called anywhere, every "model" in the demos is a timed stand-in |
@@ -213,7 +213,7 @@ I have not benchmarked any of these against it, and this one is far smaller and 
 Where it could be useful, ranked honestly by fit: [docs/USE-CASES.md](docs/USE-CASES.md).
 
 The network file format, the neuron contract and the routing rule are
-specified in [docs/SPEC.md](docs/SPEC.md) (version 0.1, draft).
+specified in [docs/SPEC.md](docs/SPEC.md) (version 1.0).
 
 ## Why "neuron"
 
@@ -316,6 +316,18 @@ another engine and be one neuron to this one (`npm run demo:p2p`). It does
 not show learning: it runs without `--journal`, so nothing is kept between runs,
 and "each use learns on its own" holds only because nothing is kept.
 
+### A team made during a run
+
+A composed neuron can also take its network from its input. An agent that leads writes a plan (which helpers, in what order) and a team runs it:
+
+```json
+{ "id": "team", "network": { "helpers": "helpers.json", "most": 5 }, "cost": { "cents": 200 } }
+```
+
+`helpers.json` is your approved list: for each helper its neuron file and its cost. A plan can only arrange those helpers. One that names anything else, or
+says a command, a permission, a cost or a budget, is refused before anything starts. The lead is a neuron of its own, so a check or a person can stand between it and
+its team ([SPEC 2.12](docs/SPEC.md#212-a-team-made-during-a-run-normative), [decision 0049](docs/decisions/0049-a-team-made-during-a-run.md)).
+
 ## Run a network file
 
 A network is a file: neurons, one-way links, thresholds,
@@ -347,7 +359,7 @@ lines of standard-library Python, and `alerts-python-serve.network.json` runs th
 storm with it (`npm run demo:network -- spec/examples/alerts-python-serve.network.json`).
 The engine runs every kind of neuron: `source`, level 0 (`run`), level 1 (`serve`),
 `http`, `human` and composed (`network`). What it adds to the
-[specification](docs/SPEC.md) (version 0.1, draft), and what it leaves out, are in its
+[specification](docs/SPEC.md) (version 1.0), and what it leaves out, are in its
 Appendix C.
 
 ### Budgets
@@ -355,7 +367,8 @@ Appendix C.
 A network file may declare a `budget` (named units, whole numbers) and give a neuron a
 `cost`. Each trace gets its own pool: a call reserves its cost when it starts, a call that the
 pool cannot cover is refused with an `error` of code `budget`, and every call that started consumes
-what it reserved, whether it answered, was cut or crashed. A composed neuron's cost caps its inside.
+what it reserved, whether it answered, was cut or crashed. With `"claims": true` on the neuron its program may say what it really used
+(`echo '{"cents":127}' >&3`, or `used` in a `serve` reply), and the rest goes back. A composed neuron's cost caps its inside.
 Under a budget every neuron but a source declares a cost (0 is allowed), so nothing spends unseen. The trace shows it all (`reserve` and `commit` notes with the time the engine measured, and one
 `finished` event per trace with what is left), and a producer may lower a trace's budget when it
 injects, never raise it. A network with no budget works as before, bar the `finished` events. See
@@ -401,10 +414,10 @@ npm run conform                       # builds, then both
 
 The format and the command-line contract any engine implements are in
 [docs/CONFORMANCE.md](docs/CONFORMANCE.md). None is pending; the fixtures under `budget/` pin the budget
-of version 0.1 and the `finished` event, `effect/` the effect option and the `unknown` outcome, `stream/` the live stream, and
+and the `finished` event, `effect/` the effect option and the `unknown` outcome, `stream/` the live stream, and
 `ground/` the trail layer ([decision 0012](docs/decisions/0012-the-ground.md): deposits, ageing, the seeded draw), and
 `neuronfile/` a neuron described in a file of its own, which the network that names it may only narrow ([decision 0019](docs/decisions/0019-the-neuron-file.md)), and
-`may/` what a neuron's program is declared to touch ([decision 0016](docs/decisions/0016-the-self-describing-neuron.md): checked by every engine; the Rust engine holds a program to it on macOS when a run asks with `--confine`, [decision 0018](docs/decisions/0018-confining-a-program-to-its-may.md)).
+`may/` what a neuron's program is declared to touch ([decision 0016](docs/decisions/0016-the-self-describing-neuron.md): checked by every engine; the Rust engine holds a program to it on macOS and Linux when a run asks with `--confine`, [decision 0018](docs/decisions/0018-confining-a-program-to-its-may.md)).
 
 #### The engines there were
 
@@ -528,11 +541,11 @@ All of these are up for debate; experiments should inform them.
 
 ## Status
 
-The specification is version 0.1, a draft, with 506 conformance fixtures, and one engine runs it: the Rust engine in
+The specification is version 1.0 ([decision 0048](docs/decisions/0048-version-1-0.md)), with 548 conformance fixtures, and one engine runs it: the Rust engine in
 `rust-engine/` ([decision 0023](docs/decisions/0023-one-engine.md)). Built: network files with a closed schema; neurons
 of every kind (`run`, `serve`, `http`, `human`, composed, and a neuron named by its own file); a `threshold` of distinct
 senders on one trace, with a running call cut when any input it acted on is replaced; stale-work dropping by `replaces`;
-`maxHops`; budgets; effects; `may` and confinement on macOS; `maxInflight`; `retry`; grants at the desk; the live stream; peers; run mounts (`run --mount`); the MCP server. The
+`maxHops`; budgets; effects; `may` and confinement on macOS and Linux; `maxInflight`; `retry`; grants at the desk; the live stream; peers; run mounts (`run --mount`); the MCP server. The
 trail layer (`ground`, [decision 0012](docs/decisions/0012-the-ground.md)) is built, and kept between runs with `--journal` (decision 0035); rewiring,
 ignore conditions, passive and active channels, and a limit on how long a call may wait are not built yet. Every signal carries a
 `trace` shared by everything it leads to; answers record the signal they answer (`replyTo`), and a forwarded signal its

@@ -1,0 +1,47 @@
+{
+  "fixture": 0,
+  "description": "A fraction, a negative amount, a unit the cost lacks, an empty object, text, a list, one good unit beside a bad one, and an amount over 2^53 - 1: each commits the reservation, estimated, and the answer stands (10.4).",
+  "notes": true,
+  "finished": true,
+  "inputs": [
+    {"at":0,"source":"s","payload":1}
+  ],
+  "script": {
+    "a": {"calls":[{"after":10,"reply":{"quiet":true,"used":{"credits":1.5}}}]},
+    "b": {"calls":[{"after":11,"reply":{"quiet":true,"used":{"credits":-1}}}]},
+    "c": {"calls":[{"after":12,"reply":{"quiet":true,"used":{"tokens":1}}}]},
+    "d": {"calls":[{"after":13,"reply":{"quiet":true,"used":{}}}]},
+    "e": {"calls":[{"after":14,"reply":{"quiet":true,"used":{"credits":"1"}}}]},
+    "f": {"calls":[{"after":15,"reply":{"quiet":true,"used":[1]}}]},
+    "g": {"calls":[{"after":16,"reply":{"quiet":true,"used":{"credits":1,"tokens":1}}}]},
+    "h": {"calls":[{"after":17,"reply":{"quiet":true,"used":{"credits":9007199254740992}}}]}
+  },
+  "expect": [
+    {"type":"signal","t":0,"id":"#1","from":"s","to":["a","b","c","d","e","f","g","h"],"trace":"#1","hops":0,"payload":{"type":"json","data":1}},
+    {"type":"note","t":0,"neuron":"a","what":"reserve","units":{"credits":2}},
+    {"type":"note","t":0,"neuron":"b","what":"reserve","units":{"credits":2}},
+    {"type":"note","t":0,"neuron":"c","what":"reserve","units":{"credits":2}},
+    {"type":"note","t":0,"neuron":"d","what":"reserve","units":{"credits":2}},
+    {"type":"note","t":0,"neuron":"e","what":"reserve","units":{"credits":2}},
+    {"type":"note","t":0,"neuron":"f","what":"reserve","units":{"credits":2}},
+    {"type":"note","t":0,"neuron":"g","what":"reserve","units":{"credits":2}},
+    {"type":"note","t":0,"neuron":"h","what":"reserve","units":{"credits":2}},
+    {"type":"note","t":10,"neuron":"a","what":"commit","units":{"credits":2},"ms":10,"basis":"estimated"},
+    {"type":"quiet","t":10,"id":"#2","from":"a","to":["s"],"trace":"#1","replyTo":"#1","hops":1},
+    {"type":"note","t":11,"neuron":"b","what":"commit","units":{"credits":2},"ms":11,"basis":"estimated"},
+    {"type":"quiet","t":11,"id":"#3","from":"b","to":["s"],"trace":"#1","replyTo":"#1","hops":1},
+    {"type":"note","t":12,"neuron":"c","what":"commit","units":{"credits":2},"ms":12,"basis":"estimated"},
+    {"type":"quiet","t":12,"id":"#4","from":"c","to":["s"],"trace":"#1","replyTo":"#1","hops":1},
+    {"type":"note","t":13,"neuron":"d","what":"commit","units":{"credits":2},"ms":13,"basis":"estimated"},
+    {"type":"quiet","t":13,"id":"#5","from":"d","to":["s"],"trace":"#1","replyTo":"#1","hops":1},
+    {"type":"note","t":14,"neuron":"e","what":"commit","units":{"credits":2},"ms":14,"basis":"estimated"},
+    {"type":"quiet","t":14,"id":"#6","from":"e","to":["s"],"trace":"#1","replyTo":"#1","hops":1},
+    {"type":"note","t":15,"neuron":"f","what":"commit","units":{"credits":2},"ms":15,"basis":"estimated"},
+    {"type":"quiet","t":15,"id":"#7","from":"f","to":["s"],"trace":"#1","replyTo":"#1","hops":1},
+    {"type":"note","t":16,"neuron":"g","what":"commit","units":{"credits":2},"ms":16,"basis":"estimated"},
+    {"type":"quiet","t":16,"id":"#8","from":"g","to":["s"],"trace":"#1","replyTo":"#1","hops":1},
+    {"type":"note","t":17,"neuron":"h","what":"commit","units":{"credits":2},"ms":17,"basis":"estimated"},
+    {"type":"quiet","t":17,"id":"#9","from":"h","to":["s"],"trace":"#1","replyTo":"#1","hops":1},
+    {"type":"finished","t":17,"trace":"#1","status":"done","remaining":{"credits":4}}
+  ]
+}

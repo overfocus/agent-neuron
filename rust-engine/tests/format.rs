@@ -96,7 +96,10 @@ fn every_network_field_has_a_minor() {
         format::link_member("group"),
         format::neuron_file_member("share"),
         format::neuron_member("silence", false),
+        format::neuron_member("claims", false),
         format::neuron_member("effect", true),
+        format::neuron_value("network", &Value::Obj(Vec::new())),
+        format::HELPERS_FILE,
     ];
     assert_eq!(rows.into_iter().max(), Some(format::HIGHEST));
 }

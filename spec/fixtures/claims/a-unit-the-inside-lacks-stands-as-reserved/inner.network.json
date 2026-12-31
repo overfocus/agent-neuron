@@ -1,0 +1,36 @@
+{
+  "version": "0.17",
+  "entry": "e",
+  "exit": "x",
+  "neurons": [
+    {
+      "id": "e",
+      "run": [
+        "neuron-e"
+      ],
+      "cost": {
+        "credits": 5
+      },
+      "claims": true
+    },
+    {
+      "id": "x",
+      "run": [
+        "neuron-x"
+      ],
+      "cost": {
+        "credits": 3
+      },
+      "claims": true
+    }
+  ],
+  "links": [
+    {
+      "from": "e",
+      "to": "x"
+    }
+  ],
+  "budget": {
+    "credits": 9
+  }
+}

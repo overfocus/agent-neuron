@@ -1,0 +1,9 @@
+{
+  "fixture": 0,
+  "description": "`claims` is on a `run` or a `serve` neuron only (2.4).",
+  "refuses": true,
+  "inputs": [
+    {"at":0,"source":"s","payload":1}
+  ],
+  "expect": []
+}

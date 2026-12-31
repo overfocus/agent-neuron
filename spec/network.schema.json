@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:agent-neuron:schema:network:0",
-  "title": "agent-neuron network file, version 0 (specification 0.1)",
+  "title": "agent-neuron network file, version 1.0 (specification 1.0)",
   "description": "Closed schema: an unknown field is an error. Values are literals; nothing in the file reads a payload. A `neuron` entry names a neuron's own file (spec/neuron.schema.json), which `check` reads: the schema cannot. See docs/SPEC.md section 2.",
   "type": "object",
   "additionalProperties": false,
@@ -22,10 +22,10 @@
       "type": "string"
     },
     "version": {
-      "description": "The format version (SPEC 2.1, decision 0029): the number 0 accepts every field; the string \"0.N\" accepts the fields of minors up to N, and an engine refuses a minor it does not read.",
+      "description": "The format version (SPEC 2.1, decision 0029): the number 0 accepts every field; a string, \"1.N\" or \"0.N\" from before 1.0, accepts the fields of the minors up to it, and an engine refuses a minor it does not read. \"1.0\" has the fields of \"0.17\" (decision 0048).",
       "oneOf": [
         { "const": 0 },
-        { "type": "string", "pattern": "^0\\.(0|[1-9][0-9]*)$" }
+        { "type": "string", "pattern": "^(0\\.(0|[1-9]|1[0-7])|1\\.(0|[1-9][0-9]*))$" }
       ]
     },
     "name": {
@@ -166,6 +166,10 @@
       "const": true,
       "description": "What the neurons each answer of this neuron went to send back to it is held, and given to it as one call: when every one of them has ended its call, or at `within` (SPEC 2.4, 5.5, decision 0031). Absent: each return is an input of its own."
     },
+    "claims": {
+      "const": true,
+      "description": "What the program says a call used is believed: the commit takes it, and the rest of the cost goes back to the pool (SPEC 10.4, decision 0047). Needs a cost."
+    },
     "count": {
       "type": "integer",
       "minimum": 1,
@@ -255,6 +259,11 @@
               }
             }
           },
+          "dependentRequired": {
+            "claims": [
+              "cost"
+            ]
+          },
           "properties": {
             "id": {
               "$ref": "#/$defs/id"
@@ -298,6 +307,9 @@
             },
             "cost": {
               "$ref": "#/$defs/units"
+            },
+            "claims": {
+              "$ref": "#/$defs/claims"
             },
             "effect": {
               "const": true
@@ -363,6 +375,11 @@
               }
             }
           },
+          "dependentRequired": {
+            "claims": [
+              "cost"
+            ]
+          },
           "properties": {
             "id": {
               "$ref": "#/$defs/id"
@@ -406,6 +423,9 @@
             },
             "cost": {
               "$ref": "#/$defs/units"
+            },
+            "claims": {
+              "$ref": "#/$defs/claims"
             },
             "effect": {
               "const": true
@@ -579,7 +599,19 @@
               "$ref": "#/$defs/position"
             },
             "network": {
-              "$ref": "#/$defs/literal"
+              "description": "Another network file (SPEC 2.6), or a team: the plan comes with each input and may only use helpers of an approved list (SPEC 2.12, decision 0049).",
+              "oneOf": [
+                { "$ref": "#/$defs/literal" },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["helpers", "most"],
+                  "properties": {
+                    "helpers": { "$ref": "#/$defs/literal" },
+                    "most": { "type": "integer", "minimum": 1, "maximum": 1000 }
+                  }
+                }
+              ]
             },
             "maxHops": {
               "type": "integer",
@@ -638,6 +670,11 @@
               }
             }
           },
+          "dependentRequired": {
+            "claims": [
+              "cost"
+            ]
+          },
           "properties": {
             "id": {
               "$ref": "#/$defs/id"
@@ -689,6 +726,9 @@
             },
             "cost": {
               "$ref": "#/$defs/units"
+            },
+            "claims": {
+              "$ref": "#/$defs/claims"
             },
             "may": {
               "$ref": "#/$defs/may"

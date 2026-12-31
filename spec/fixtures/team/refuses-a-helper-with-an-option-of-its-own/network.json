@@ -1,0 +1,30 @@
+{
+  "version": "1.1",
+  "name": "refuses-a-helper-with-an-option-of-its-own",
+  "description": "The list says neuron, cost and claims; the rest is the neuron file's (2.12).",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "team",
+      "network": {
+        "helpers": "helpers.json",
+        "most": 3
+      },
+      "cost": {
+        "credits": 5
+      }
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "team"
+    }
+  ],
+  "budget": {
+    "credits": 10
+  }
+}

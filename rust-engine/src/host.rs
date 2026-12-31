@@ -17,6 +17,7 @@
 // `write` (extern "C", POSIX): each child goes in its own process group at
 // spawn (`process_group(0)`, stable on darwin and linux), and a group is
 // signalled with `kill(-pgid, sig)`.
+use crate::confine::Held;
 use crate::json;
 use std::collections::HashMap;
 use std::io::{Read, Write};
@@ -81,7 +82,14 @@ pub enum Ev {
     /// reach its worker, or was refused by it before anything could run,
     /// arrives with `false` (the driver's `run` marks it, 11.3's unstarted
     /// case; finding 8, 0014). A local program always ran.
-    L0Done { l0: usize, out: L0Out, started: bool },
+    /// `used` is what the program said it used, if it was asked (SPEC 10.4):
+    /// any JSON value, however the program ended; the engine judges it.
+    L0Done {
+        l0: usize,
+        out: L0Out,
+        started: bool,
+        used: Option<json::Value>,
+    },
     /// A level 1 process wrote one line.
     L1Line { server: usize, gen: usize, line: Line },
     /// A level 1 process's stdout closed (`exited: false`) or the process
@@ -221,6 +229,8 @@ extern "C" {
     fn read(fd: i32, buf: *mut core::ffi::c_void, n: usize) -> isize;
     fn signal(sig: i32, handler: usize) -> usize;
     fn write(fd: i32, buf: *const core::ffi::c_void, n: usize) -> isize;
+    fn dup2(from: i32, to: i32) -> i32;
+    fn fcntl(fd: i32, cmd: i32, ...) -> i32;
 }
 
 /// Off unix (the page host's WebAssembly, decision 0033) there are no processes
@@ -638,11 +648,52 @@ fn resolve_on_extra_path(name: &str) -> Option<PathBuf> {
     None
 }
 
+/// Descriptor 3 is where a program says what it used (SPEC 3.1), so in the
+/// engine it must be nothing: the copy made for a program between fork and exec
+/// would close whatever else has that number, the pipe on which a failed start
+/// is reported among them. Taken at the engine's start, when it is free.
+pub fn keep_third() {
+    #[cfg(unix)]
+    {
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        const F_GETFD: i32 = 1;
+        const F_SETFD: i32 = 2;
+        const FD_CLOEXEC: i32 = 1;
+        ONCE.call_once(|| unsafe {
+            if fcntl(3, F_GETFD) >= 0 {
+                return; // whoever started the engine left it open: it stays so
+            }
+            let Ok(null) = std::fs::File::open("/dev/null") else { return };
+            if null.as_raw_fd() == 3 {
+                std::mem::forget(null);
+            } else if dup2(null.as_raw_fd(), 3) == 3 {
+                fcntl(3, F_SETFD, FD_CLOEXEC);
+            }
+        });
+    }
+}
+
+/// The most a program may write about what it used.
+const CLAIM_CAP: usize = 4096;
+
+/// What a program wrote on descriptor 3, its first `CLAIM_CAP` bytes and one:
+/// one JSON value, or nothing.
+fn claimed(said: &[u8]) -> Option<json::Value> {
+    (said.len() <= CLAIM_CAP).then(|| json_of(said)).flatten()
+}
+
 /// One program: argument 0 on `PATH` unless it contains `/` (then relative to
 /// the program's working directory), a minimal environment (`PATH` and only
 /// the neuron's named variables, a name the engine lacks stays unset), the
 /// working directory, and its own process group (SPEC 2.3, 2.4, 3.1).
-fn spawn(cmd: &[String], cwd: Option<&Path>, env_names: &[String], settings: &[(String, String)]) -> std::io::Result<std::process::Child> {
+fn spawn(
+    held: &Held,
+    cwd: Option<&Path>,
+    env_names: &[String],
+    settings: &[(String, String)],
+    third: Option<&std::io::PipeWriter>,
+) -> std::io::Result<std::process::Child> {
+    let cmd = &held.cmd;
     let Some(name) = cmd.first() else {
         return Err(std::io::Error::other("an empty command"));
     };
@@ -694,6 +745,21 @@ fn spawn(cmd: &[String], cwd: Option<&Path>, env_names: &[String], settings: &[(
     c.stdin(std::process::Stdio::piped());
     c.stdout(std::process::Stdio::piped());
     c.stderr(std::process::Stdio::piped());
+    #[cfg(unix)]
+    if let Some(third) = third {
+        let fd = third.as_raw_fd();
+        // Between fork and exec: one system call. The copy survives the exec.
+        unsafe {
+            c.pre_exec(move || match dup2(fd, 3) {
+                3 => Ok(()),
+                _ => Err(std::io::Error::last_os_error()),
+            });
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = third;
+    // Last: what holds the program (decision 0047) is put on what is above.
+    held.on(&mut c)?;
     spawn_group(&mut c)
 }
 
@@ -1180,7 +1246,7 @@ impl Host {
     pub fn l0_begin(
         &mut self,
         l0: usize,
-        cmd: &[String],
+        cmd: &Held,
         cwd: Option<&Path>,
         env_names: &[String],
         settings: &[(String, String)],
@@ -1193,7 +1259,7 @@ impl Host {
         // and they end.
         let head = new_head();
         let stderr_head = Arc::new(Mutex::new(Vec::new()));
-        let settle = Settle::new(2);
+        let settle = Settle::new(if cmd.claims { 3 } else { 2 });
         // The input is always written by a thread of its own, never by the
         // caller: a pipe holds as little as 512 bytes on macOS, so even a short
         // input can block on a program that does not read, and the caller is
@@ -1238,6 +1304,7 @@ impl Host {
                                 l0,
                                 out: L0Out::Overlong,
                                 started: true,
+                                used: None,
                             },
                         );
                     }
@@ -1253,6 +1320,24 @@ impl Host {
             read_stderr_head(&mut f, &settle_err, &stderr_reader);
             settle_err.reader_done();
         })?;
+        // Read while the program runs, as the others are: a pipe nobody reads
+        // would stop a program that writes much, and its answer with it.
+        let said = Arc::new(Mutex::new(Vec::new()));
+        let claim_thread = match cmd.claims {
+            true => {
+                let (said, settle_claim) = (said.clone(), settle.clone());
+                Some(park("l0-claim", move |from: std::io::PipeReader| {
+                    let mut from = from;
+                    read_settled(&mut from, &settle_claim, &mut |chunk| {
+                        let mut said = said.lock().unwrap_or_else(|e| e.into_inner());
+                        let room = (CLAIM_CAP + 1).saturating_sub(said.len());
+                        said.extend_from_slice(&chunk[..chunk.len().min(room)]);
+                    });
+                    settle_claim.reader_done();
+                })?)
+            }
+            false => None,
+        };
         let monitor = self.shared.clone();
         let wait_thread = park("l0-wait", move |(child, gid): (std::process::Child, i32)| {
             let mut child = child;
@@ -1275,9 +1360,29 @@ impl Host {
                     stderr: e.to_string(),
                 },
             };
-            push_ev(&monitor, Ev::L0Done { l0, out, started: true });
+            let said = said.lock().unwrap_or_else(|e| e.into_inner());
+            let used = claimed(&said);
+            drop(said);
+            push_ev(
+                &monitor,
+                Ev::L0Done {
+                    l0,
+                    out,
+                    started: true,
+                    used,
+                },
+            );
         })?;
-        let mut child = spawn(cmd, cwd, env_names, settings).map_err(|e| e.to_string())?;
+        let (claim, third) = match cmd.claims {
+            true => {
+                keep_third();
+                let (r, w) = std::io::pipe().map_err(|e| format!("no pipe for what the program used ({e})"))?;
+                (Some(r), Some(w))
+            }
+            false => (None, None),
+        };
+        let mut child = spawn(cmd, cwd, env_names, settings, third.as_ref()).map_err(|e| e.to_string())?;
+        drop(third);
         let gid = child.id() as i32;
         self.l0s.insert(l0, gid);
         let _ = stdin_thread.send(child.stdin.take().expect("piped stdin"));
@@ -1285,6 +1390,9 @@ impl Host {
         // that panicked, whose call the engine's timeout then ends.
         let _ = read_thread.send(child.stdout.take().expect("piped stdout"));
         let _ = stderr_thread.send(child.stderr.take().expect("piped stderr"));
+        if let (Some(thread), Some(claim)) = (claim_thread, claim) {
+            let _ = thread.send(claim);
+        }
         let _ = wait_thread.send((child, gid));
         Ok(gid)
     }
@@ -1310,7 +1418,7 @@ impl Host {
         node: usize,
         gen: usize,
         hello: &str,
-        cmd: &[String],
+        cmd: &Held,
         cwd: Option<&Path>,
         env_names: &[String],
         settings: &[(String, String)],
@@ -1434,7 +1542,7 @@ impl Host {
                 },
             );
         })?;
-        let mut child = spawn(cmd, cwd, env_names, settings).map_err(|e| e.to_string())?;
+        let mut child = spawn(cmd, cwd, env_names, settings, None).map_err(|e| e.to_string())?;
         let gid = child.id() as i32;
         self.serves.insert(
             (node, gen),
@@ -1696,8 +1804,8 @@ mod probe {
     fn a_program_that_ended_is_off_the_list() {
         let cmd: Vec<String> = ["/bin/sh", "-c", "exit 0"].map(String::from).to_vec();
         let mut h = Host::new();
-        let l0 = h.l0_begin(0, &cmd, None, &[], &[], b"1").expect("it starts");
-        let l1 = h.l1_begin(0, 1, "{}", &cmd, None, &[], &[]).expect("it starts");
+        let l0 = h.l0_begin(0, &Held::free(cmd.clone()), None, &[], &[], b"1").expect("it starts");
+        let l1 = h.l1_begin(0, 1, "{}", &Held::free(cmd.clone()), None, &[], &[]).expect("it starts");
         for gid in [l0, l1] {
             let off = (0..300).any(|_| {
                 sleep_ms(10);
@@ -1728,7 +1836,9 @@ mod probe {
             } else {
                 None
             };
-            let gid = h.l0_begin(0, &cmd, cwd.as_deref(), &[], &[], input).expect("the call starts");
+            let gid = h
+                .l0_begin(0, &Held::free(cmd.clone()), cwd.as_deref(), &[], &[], input)
+                .expect("the call starts");
             let _ = gid;
             let Some(m) = h.pump(Some(clock_ms() + 5000)) else {
                 panic!("{}: no outcome in 5 s", what);
@@ -1758,7 +1868,8 @@ mod probe {
     fn a_late_reader_still_takes_the_answer() {
         let cmd: Vec<String> = ["/bin/sh", "-c", "echo '{\"n\": 1}'"].map(String::from).to_vec();
         let mut h = Host::new();
-        h.l0_begin(LATE_READER, &cmd, None, &[], &[], b"1").expect("it starts");
+        h.l0_begin(LATE_READER, &Held::free(cmd.clone()), None, &[], &[], b"1")
+            .expect("it starts");
         let m = h.pump(Some(clock_ms() + 5000)).expect("an outcome");
         match m.ev {
             Ev::L0Done { out: L0Out::Answer(_), .. } => {}
@@ -1775,7 +1886,7 @@ mod probe {
             .to_vec();
         let mut h = Host::new();
         let began = clock_ms();
-        h.l0_begin(0, &cmd, None, &[], &[], b"1").expect("it starts");
+        h.l0_begin(0, &Held::free(cmd.clone()), None, &[], &[], b"1").expect("it starts");
         let m = h.pump(Some(clock_ms() + 5000)).expect("an outcome");
         let took = clock_ms() - began;
         match m.ev {
@@ -1792,7 +1903,7 @@ mod probe {
             .map(String::from)
             .to_vec();
         let mut h = Host::new();
-        h.l1_begin(0, 1, "{}", &cmd, None, &[], &[]).expect("it starts");
+        h.l1_begin(0, 1, "{}", &Held::free(cmd.clone()), None, &[], &[]).expect("it starts");
         let mut seen = Vec::new();
         while let Some(m) = h.pump(Some(clock_ms() + 5000)) {
             match m.ev {
@@ -1853,7 +1964,7 @@ mod probe {
             let (path, cmd) = marker(name);
             let _refuse = refusal::refuse(name);
             let mut h = Host::new();
-            let err = h.l0_begin(0, &cmd, None, &[], &[], input).expect_err(name);
+            let err = h.l0_begin(0, &Held::free(cmd.clone()), None, &[], &[], input).expect_err(name);
             assert!(err.contains("the system refused a thread") && err.contains(name), "{name}: {err}");
             sleep_ms(300);
             assert!(!path.exists(), "{name}: the program ran");
@@ -1868,7 +1979,7 @@ mod probe {
             let (path, cmd) = marker(name);
             let _refuse = refusal::refuse(name);
             let mut h = Host::new();
-            let err = h.l1_begin(0, 1, "{}", &cmd, None, &[], &[]).expect_err(name);
+            let err = h.l1_begin(0, 1, "{}", &Held::free(cmd.clone()), None, &[], &[]).expect_err(name);
             assert!(err.contains("the system refused a thread") && err.contains(name), "{name}: {err}");
             sleep_ms(300);
             assert!(!path.exists(), "{name}: the program ran");
@@ -1885,7 +1996,7 @@ mod probe {
         let input = vec![b'x'; 1 << 20];
         let mut h = Host::new();
         let began = Instant::now();
-        let gid = h.l0_begin(0, &cmd, None, &[], &[], &input).expect("it starts");
+        let gid = h.l0_begin(0, &Held::free(cmd.clone()), None, &[], &[], &input).expect("it starts");
         let took = began.elapsed();
         kill_group(gid);
         assert!(took < Duration::from_secs(1), "l0_begin took {took:?}: it wrote the input itself");

@@ -1,0 +1,19 @@
+{
+  "fixture": 0,
+  "description": "A claim that names one of the cost's two units: that one is measured, and the other is consumed as reserved (10.4).",
+  "notes": true,
+  "finished": true,
+  "inputs": [
+    {"at":0,"source":"s","payload":1}
+  ],
+  "script": {
+    "a": {"calls":[{"after":10,"reply":{"quiet":true,"used":{"credits":1}}}]}
+  },
+  "expect": [
+    {"type":"signal","t":0,"id":"#1","from":"s","to":["a"],"trace":"#1","hops":0,"payload":{"type":"json","data":1}},
+    {"type":"note","t":0,"neuron":"a","what":"reserve","units":{"credits":4,"calls":2}},
+    {"type":"note","t":10,"neuron":"a","what":"commit","units":{"credits":1,"calls":2},"ms":10,"basis":"measured"},
+    {"type":"quiet","t":10,"id":"#2","from":"a","to":["s"],"trace":"#1","replyTo":"#1","hops":1},
+    {"type":"finished","t":10,"trace":"#1","status":"done","remaining":{"credits":9,"calls":3}}
+  ]
+}

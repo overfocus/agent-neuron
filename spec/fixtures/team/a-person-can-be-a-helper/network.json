@@ -1,0 +1,30 @@
+{
+  "version": "1.1",
+  "name": "a-person-can-be-a-helper",
+  "description": "A human neuron on the list is asked as one inside a composed neuron is (2.12, 3.4).",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "team",
+      "network": {
+        "helpers": "helpers.json",
+        "most": 3
+      },
+      "cost": {
+        "credits": 5
+      }
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "team"
+    }
+  ],
+  "budget": {
+    "credits": 10
+  }
+}

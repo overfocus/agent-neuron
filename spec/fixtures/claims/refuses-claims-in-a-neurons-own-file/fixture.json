@@ -1,0 +1,9 @@
+{
+  "fixture": 0,
+  "description": "Whom to believe is the network's to say: a neuron's own file has no `claims` (2.10).",
+  "refuses": true,
+  "inputs": [
+    {"at":0,"source":"s","payload":1}
+  ],
+  "expect": []
+}

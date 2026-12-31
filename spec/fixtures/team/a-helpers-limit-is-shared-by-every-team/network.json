@@ -1,0 +1,30 @@
+{
+  "version": "1.1",
+  "name": "a-helpers-limit-is-shared-by-every-team",
+  "description": "`maxInflight` in a helper's file is about its program, so two teams that use it share its places (2.4, 2.12).",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "team",
+      "network": {
+        "helpers": "helpers.json",
+        "most": 3
+      },
+      "cost": {
+        "credits": 5
+      }
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "team"
+    }
+  ],
+  "budget": {
+    "credits": 10
+  }
+}

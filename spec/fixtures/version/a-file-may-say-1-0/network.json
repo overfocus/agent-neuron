@@ -1,0 +1,42 @@
+{
+  "version": "1.0",
+  "name": "a-file-may-say-1-0",
+  "description": "A file of 1.0, with a field of 0.17 and a neuron file of 1.0 (2.1.1).",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "a",
+      "run": [
+        "neuron-a"
+      ],
+      "cost": {
+        "credits": 1
+      },
+      "claims": true
+    },
+    {
+      "id": "b",
+      "neuron": "b.neuron.json",
+      "cost": {
+        "credits": 0
+      }
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "a"
+    },
+    {
+      "from": "a",
+      "to": "b",
+      "label": "tls/443"
+    }
+  ],
+  "budget": {
+    "credits": 10
+  }
+}

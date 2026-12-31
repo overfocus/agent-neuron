@@ -1,0 +1,30 @@
+{
+  "version": "1.1",
+  "name": "calls-with-different-plans-are-apart",
+  "description": "Each call runs its own plan: the same id is another helper in the other call (2.12).",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "team",
+      "network": {
+        "helpers": "helpers.json",
+        "most": 3
+      },
+      "cost": {
+        "credits": 5
+      }
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "team"
+    }
+  ],
+  "budget": {
+    "credits": 10
+  }
+}

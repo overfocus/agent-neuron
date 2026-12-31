@@ -1,0 +1,30 @@
+{
+  "version": "1.1",
+  "name": "a-plan-runs-its-helpers",
+  "description": "The input is a plan and the plan's own input: the helpers it names run as the inside of a composed neuron does, and the exit's reply is the team's (2.12).",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "team",
+      "network": {
+        "helpers": "helpers.json",
+        "most": 3
+      },
+      "cost": {
+        "credits": 5
+      }
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "team"
+    }
+  ],
+  "budget": {
+    "credits": 10
+  }
+}

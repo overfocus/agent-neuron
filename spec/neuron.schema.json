@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:agent-neuron:schema:neuron:0",
-  "title": "agent-neuron neuron file, version 0 (specification 0.1)",
+  "title": "agent-neuron neuron file, version 1.0 (specification 1.0)",
   "description": "A neuron described in a file of its own (SPEC 2.10, decision 0019): what is true of the program wherever it runs. Closed. It has no id, position, threshold, hop limit or cost: those are the network's, and sit on the entry that names this file. Relative paths are relative to this file's directory.",
   "oneOf": [
     {
@@ -16,10 +16,10 @@
           "type": "string"
         },
         "version": {
-          "description": "The format version (SPEC 2.10, decision 0029), as the network file's: 0, or \"0.N\" with N at least 6, the minor the neuron file arrived at.",
+          "description": "The format version (SPEC 2.10, decision 0029), as the network file's: 0, \"1.N\", or \"0.N\" with N from 6 to 17, the minor the neuron file arrived at.",
           "oneOf": [
             { "const": 0 },
-            { "type": "string", "pattern": "^0\\.([6-9]|[1-9][0-9]+)$" }
+            { "type": "string", "pattern": "^(0\\.([6-9]|1[0-7])|1\\.(0|[1-9][0-9]*))$" }
           ]
         },
         "description": {
@@ -85,10 +85,10 @@
           "type": "string"
         },
         "version": {
-          "description": "The format version (SPEC 2.10, decision 0029), as the network file's: 0, or \"0.N\" with N at least 6, the minor the neuron file arrived at; \"0.15\" or later with `share`, \"0.16\" or later with `silence`.",
+          "description": "The format version (SPEC 2.10, decision 0029), as the network file's: 0, \"1.N\", or \"0.N\" with N from 6 to 17, the minor the neuron file arrived at; \"0.15\" or later with `share`, \"0.16\" or later with `silence`.",
           "oneOf": [
             { "const": 0 },
-            { "type": "string", "pattern": "^0\\.([6-9]|[1-9][0-9]+)$" }
+            { "type": "string", "pattern": "^(0\\.([6-9]|1[0-7])|1\\.(0|[1-9][0-9]*))$" }
           ]
         },
         "description": {
@@ -144,10 +144,10 @@
           "type": "string"
         },
         "version": {
-          "description": "The format version (SPEC 2.10, decision 0029), as the network file's: 0, or \"0.N\" with N at least 6, the minor the neuron file arrived at.",
+          "description": "The format version (SPEC 2.10, decision 0029), as the network file's: 0, \"1.N\", or \"0.N\" with N from 6 to 17, the minor the neuron file arrived at.",
           "oneOf": [
             { "const": 0 },
-            { "type": "string", "pattern": "^0\\.([6-9]|[1-9][0-9]+)$" }
+            { "type": "string", "pattern": "^(0\\.([6-9]|1[0-7])|1\\.(0|[1-9][0-9]*))$" }
           ]
         },
         "description": {
@@ -192,10 +192,10 @@
           "type": "string"
         },
         "version": {
-          "description": "The format version (SPEC 2.10, decision 0029), as the network file's: 0, or \"0.N\" with N at least 6, the minor the neuron file arrived at.",
+          "description": "The format version (SPEC 2.10, decision 0029), as the network file's: 0, \"1.N\", or \"0.N\" with N from 6 to 17, the minor the neuron file arrived at.",
           "oneOf": [
             { "const": 0 },
-            { "type": "string", "pattern": "^0\\.([6-9]|[1-9][0-9]+)$" }
+            { "type": "string", "pattern": "^(0\\.([6-9]|1[0-7])|1\\.(0|[1-9][0-9]*))$" }
           ]
         },
         "description": {

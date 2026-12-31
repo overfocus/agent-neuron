@@ -211,6 +211,8 @@ At level 0 (a program that reads stdin once):
 | `{"overlong": true}` | prints more than 1 MiB |
 | `{"spawnFails": true}` | cannot be started (no such executable): the engine's start fails at once |
 
+Any of the first three may carry `"used": U`: the program writes the JSON value `U` to descriptor 3 before it ends (SPEC 3.1).
+
 At level 1 (a neuron on the protocol of SPEC 3.2) the neuron writes, at `after`:
 
 | `reply` | Lines |
@@ -222,6 +224,7 @@ At level 1 (a neuron on the protocol of SPEC 3.2) the neuron writes, at `after`:
 | `{"crash": true}` | nothing; the process exits with status 1 |
 | `{"hang": true}` | nothing, ever (a `cancel` may still be answered through `onCancel`) |
 | `{"overlong": true}` | one line over 1 MiB |
+| any of the first three with `"used": U` | the same line with `"used":U`, as given |
 | `{"send": {obj}}` | the line `{"re":R, ...obj}` (obj may override `re` or `type`: for protocol errors) |
 
 Any level 1 reply may carry `"also": [ ... ]`, written first: an object becomes the line
@@ -305,8 +308,8 @@ trace, so those caused by an injected trace's work cannot be told apart).
 
 A fixture with `pending` is written but not yet implementable: it is part of a later
 specification version. A runner reports it as pending, with the reason, does not run it and
-does not count it as failed. None is pending today: the `budget/` fixtures that were the plan for
-version 0.1 pin its budget (SPEC 10) and the `finished` event.
+does not count it as failed. None is pending today: the `budget/` fixtures, once pending,
+pin the budget (SPEC 10) and the `finished` event.
 
 ## 8. The command-line contract
 

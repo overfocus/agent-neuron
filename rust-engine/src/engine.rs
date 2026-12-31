@@ -197,6 +197,8 @@ struct Work {
     reported: bool,
     /// Budget: the pool this work reserved from.
     pool: Option<u64>,
+    /// What the call's program says it used, judged and believed (10.4).
+    used: Option<Units>,
     reserved: bool,
     committed: bool,
     reserve_at: u64,
@@ -205,6 +207,9 @@ struct Work {
     /// Composed call: the inner root signal, its failure flag, whether `exit`
     /// has replied.
     inner_root: Option<u64>,
+    /// The instance a composed call runs in: the neuron's, or the call's own
+    /// for a team (2.12).
+    inner_inst: Option<u32>,
     fail_inner: bool,
     exit_replied: bool,
     /// Composed effect call (11.5): an effect inside it has started. From
@@ -217,6 +222,31 @@ struct Work {
     http: Option<usize>,
     /// `human` on the real host: the desk item of the question.
     desk: Option<String>,
+}
+
+/// The commits of one pool.
+#[derive(Default)]
+struct Books {
+    /// Calls that reserved and have not committed.
+    open: usize,
+    /// A commit took a claim, and one took a reservation that was not 0.
+    measured: bool,
+    estimated: bool,
+    spent: Units,
+}
+
+/// What an object of units to whole numbers claims against `cost`: each unit of
+/// the cost, a unit it leaves out at its reservation. `None` is no claim: not
+/// such an object, an empty one, or one that names a unit the cost has not.
+fn claim_of(said: &Value, cost: &Units) -> Option<Units> {
+    let Value::Obj(fields) = said else { return None };
+    let whole = |v: &Value| v.as_u64().filter(|n| *n < 1 << 53).map(|n| n as i64);
+    let ok = |(u, v): &(String, Value)| whole(v).is_some() && cost.iter().any(|(cu, _)| cu == u);
+    if fields.is_empty() || !fields.iter().all(ok) {
+        return None;
+    }
+    let amount = |u: &str| fields.iter().find(|(f, _)| f == u).and_then(|(_, v)| whole(v));
+    Some(cost.iter().map(|(u, held)| (u.clone(), amount(u).unwrap_or(*held))).collect())
 }
 
 impl Work {
@@ -237,11 +267,13 @@ impl Work {
             stale_marked: false,
             reported: true,
             pool: None,
+            used: None,
             reserved: false,
             committed: true,
             reserve_at: 0,
             queued_at: 0,
             inner_root: None,
+            inner_inst: None,
             fail_inner: false,
             exit_replied: true,
             effect_started: false,
@@ -598,8 +630,12 @@ struct Inst {
     budget: Option<Units>,
 }
 
+#[derive(Clone)]
 struct INode {
     inst: u32,
+    /// The neuron whose places its calls take (SPEC 2.4): itself, or on a team
+    /// the helper on the list, whose limit all of its teams share.
+    places: usize,
     /// A copy of a counted entry (2.11): the entry's id.
     copy_of: Option<String>,
     kind: Kind,
@@ -623,6 +659,8 @@ struct INode {
     /// and given to it as one call.
     gather: bool,
     cost: Option<Units>,
+    /// Its program is believed about what a call used (10.4).
+    claims: bool,
     out: Vec<usize>,
     prog: String,
     /// The program of a `run` or `serve` neuron, and the working directory it
@@ -630,7 +668,9 @@ struct INode {
     /// the neuron (SPEC 2.4), and the `env` names (2.4). The real host reads
     /// them; the scripted host ignores them. A placed neuron's directory is
     /// the one the peer is told (`cwd_on_a_peer`).
-    cmd: Vec<String>,
+    cmd: crate::confine::Held,
+    /// The neuron's `may`, for a peer to hold it to (decision 0047).
+    may: Option<crate::net::May>,
     cwd: Option<PathBuf>,
     env: Vec<String>,
     /// The neuron's own settings (decision 0022, point 6): the values its
@@ -912,7 +952,10 @@ pub struct Engine {
     insts: Vec<Inst>,
     nodes: Vec<INode>,
     inner_inst_of: HashMap<usize, u32>, // composed node -> inner instance
-    serves: HashMap<usize, Serve>,      // serve node -> the server state
+    /// The team neurons (2.12), each with its approved list as it was planted:
+    /// an instance nothing runs in, whose neurons are what a plan's are made of.
+    teams: HashMap<usize, u32>,
+    serves: HashMap<usize, Serve>, // serve node -> the server state
     /// One record per level 0 call (issue #101): let go, like the work
     /// records, once its work record is gone and nothing of its process is.
     l0s: Records<L0Proc>,
@@ -940,6 +983,8 @@ pub struct Engine {
     /// at the step's end, after the step's forwards are delivered.
     gather_due: Vec<u64>,
     pools: HashMap<u64, Units>, // trace -> the pool
+    /// What was spent of each pool inside a composed call, for its commit (10.5).
+    books: HashMap<u64, Books>,
     stale: BTreeMap<(ScopeKey, String, String), Vec<StaleEnt>>,
     /// The traces not yet finished, each with the order it began in (the
     /// order `finished` is announced in when several finish at once).
@@ -1116,6 +1161,7 @@ impl Engine {
             insts: Vec::new(),
             nodes: Vec::new(),
             inner_inst_of: HashMap::new(),
+            teams: HashMap::new(),
             serves: HashMap::new(),
             l0s: Records::new(L0Proc::ghost),
             now: 0,
@@ -1133,6 +1179,7 @@ impl Engine {
             gather_closed: HashMap::new(),
             gather_due: Vec::new(),
             pools: HashMap::new(),
+            books: HashMap::new(),
             stale: BTreeMap::new(),
             traces: HashMap::new(),
             quiet: BTreeMap::new(),
@@ -1635,6 +1682,15 @@ impl Engine {
         // node's inside is not planted here, so a path into a placed one is a
         // mistake — that tree lives on the peer.
         if let Some(peers) = &self.peers {
+            for team in self.teams.keys() {
+                let below = format!("{}/", self.nodes[*team].prog);
+                if let Some(path) = peers.placement.keys().find(|p| p.starts_with(&below)) {
+                    self.refused = Some(format!(
+                        "the peers file places '{path}', and a team's helpers run where the team does (2.12)"
+                    ));
+                    return Ok(());
+                }
+            }
             // The copies of each counted entry (2.11), by the entry's path:
             // a key may name the entry, or a range of its copies.
             let mut copies: HashMap<&str, (u64, usize)> = HashMap::new();
@@ -1700,6 +1756,28 @@ impl Engine {
                 }
             }
         }
+        // A confined run is confined on every machine it uses (2.9): asked now,
+        // before the desk opens or anything starts.
+        if let (Some(_), Some(peers)) = (&self.confine, &self.peers) {
+            let mut meant: std::collections::BTreeMap<usize, Vec<crate::peers::Meant>> = Default::default();
+            for n in &self.nodes {
+                let Some(peer) = n.peer else { continue };
+                let programs = meant.entry(peer).or_default();
+                let Some(program) = n.cmd.cmd.first() else { continue };
+                let one = crate::peers::Meant {
+                    node: n.prog.clone(),
+                    program: program.clone(),
+                    cwd: n.cwd.clone(),
+                    may: n.may.clone().unwrap_or_default(),
+                };
+                // Copies stand together and ask for the same.
+                let same = |m: &crate::peers::Meant| m.program == one.program && m.cwd == one.cwd && m.may == one.may;
+                if !programs.last().is_some_and(same) {
+                    programs.push(one);
+                }
+            }
+            peers.ask_to_hold(&meant.into_iter().collect::<Vec<_>>())?;
+        }
         let https = |n: &INode| matches!(&n.kind, Kind::Http(url) if url.starts_with("https://"));
         let no_curl = (self.is_real() && self.nodes.iter().any(https))
             .then(crate::curl::ready)
@@ -1730,7 +1808,7 @@ impl Engine {
                     "the network has a human neuron ('{}'), which the page host does not run",
                     n.display
                 )),
-                Kind::Network(_) => Some(format!(
+                Kind::Network(_) | Kind::Team(_) => Some(format!(
                     "the network has a composed neuron ('{}'), which the page host does not run",
                     n.display
                 )),
@@ -1806,6 +1884,7 @@ impl Engine {
         let id = "__call".to_string();
         self.nodes.push(INode {
             inst,
+            places: node,
             copy_of: None,
             peer: None,
             serve: node,
@@ -1823,9 +1902,11 @@ impl Engine {
             retry: None,
             gather: false,
             cost: None,
+            claims: false,
             out: Vec::new(),
             prog: id,
-            cmd: Vec::new(),
+            cmd: crate::confine::Held::default(),
+            may: None,
             cwd: None,
             env: Vec::new(),
             settings: Vec::new(),
@@ -1834,6 +1915,50 @@ impl Engine {
         self.caller = Some(node);
         self.hosting = true;
         Ok(())
+    }
+
+    /// Plants a judged plan as an instance of its own, for one call (2.12).
+    /// Each neuron is its helper as the list planted it (its command already
+    /// held, its settings already read), arranged as the plan says.
+    fn plant_plan(&mut self, team: usize, plan: &crate::net::Plan) -> u32 {
+        let list = self.teams[&team];
+        let inst = self.insts.len() as u32;
+        let first = self.nodes.len();
+        for (n, &helper) in plan.net.nodes.iter().zip(&plan.helpers) {
+            let from = self.insts[list as usize].nodes[helper];
+            let node = self.nodes.len();
+            self.nodes.push(INode {
+                inst,
+                places: from,
+                serve: node,
+                display: n.id.clone(),
+                threshold: n.opts.threshold.unwrap_or(1),
+                within: n.opts.within.unwrap_or(10_000),
+                max_hops: n.opts.max_hops,
+                gather: n.opts.gather,
+                out: Vec::new(),
+                ..self.nodes[from].clone()
+            });
+        }
+        let ids: HashMap<&str, usize> = plan.net.nodes.iter().enumerate().map(|(i, n)| (n.id.as_str(), first + i)).collect();
+        let at = |id: &str| ids.get(id).copied();
+        for l in &plan.net.links {
+            if let (Some(from), Some(to)) = (at(&l.from), at(&l.to)) {
+                self.nodes[from].out.push(to);
+            }
+        }
+        self.insts.push(Inst {
+            nodes: (first..self.nodes.len()).collect(),
+            entry: plan.net.entry.as_deref().and_then(at),
+            exit: plan.net.exit.as_deref().and_then(at),
+            budget: self.nodes[team].cost.clone(),
+        });
+        if let Some((_, of)) = self.inspect.as_mut() {
+            if let Some(path) = of.get(&list).cloned() {
+                of.insert(inst, path);
+            }
+        }
+        inst
     }
 
     fn plant_net(
@@ -1913,8 +2038,9 @@ impl Engine {
                 Some(confine) if !cmd.is_empty() && peer.is_none() => {
                     confine.wrap(&prog, &cmd, cwd.as_deref().unwrap_or(&dir), n.opts.may.as_ref())?
                 }
-                _ => cmd,
+                _ => crate::confine::Held::free(cmd),
             };
+            let cmd = cmd.claiming(n.opts.claims && matches!(n.kind, Kind::Run(_)));
             if inst != 0 && n.opts.effect {
                 self.inner_effects = true;
             }
@@ -1926,6 +2052,7 @@ impl Engine {
                 serve,
                 share: n.share.as_ref().map(|s| s.args.clone()),
                 inst,
+                places: node,
                 copy_of: n.copy_of.clone(),
                 peer,
                 kind: n.kind.clone(),
@@ -1941,15 +2068,34 @@ impl Engine {
                 retry: n.opts.retry,
                 gather: n.opts.gather,
                 cost: n.opts.cost.clone(),
+                claims: n.opts.claims,
                 out: Vec::new(),
                 prog,
                 cmd,
+                may: n.opts.may.clone().filter(|_| peer.is_some()),
                 cwd,
                 env,
                 settings,
             });
         }
         for n in net.nodes.iter() {
+            if let Kind::Team(team) = &n.kind {
+                let node = local[&n.id];
+                let list = self.insts.len() as u32;
+                self.teams.insert(node, list);
+                self.inst_paths.push((list, format!("{}{}", prefix, n.id)));
+                let helpers = Network {
+                    name: String::new(),
+                    description: String::new(),
+                    budget: None,
+                    ground: None,
+                    entry: None,
+                    exit: None,
+                    nodes: team.helpers.to_vec(),
+                    links: Vec::new(),
+                };
+                self.plant_net(&helpers, files, list, Some(node), &format!("{}{}/", prefix, n.id), team.dir.clone())?;
+            }
             if let Kind::Network(p) = &n.kind {
                 let node = local[&n.id];
                 if self.nodes[node].peer.is_some() {
@@ -2181,6 +2327,7 @@ impl Engine {
         let kept = self.sigs.len()
             + self.stale.len()
             + self.pools.len()
+            + self.books.len()
             + self.trace_sigs.len()
             + self.trace_works.len()
             + self.forget_later.len()
@@ -2532,7 +2679,7 @@ impl Engine {
         };
         self.now = self.now.max(m.t);
         match m.ev {
-            host::Ev::L0Done { l0, out, started } => self.host_l0_done(l0, out, started),
+            host::Ev::L0Done { l0, out, started, used } => self.host_l0_done(l0, out, started, used),
             host::Ev::L1Line { server, gen, line } => self.consume_line(server, gen, line),
             host::Ev::L1Down { server, gen, exited, lost } => self.host_l1_down(server, gen, exited, lost),
             host::Ev::ServeStartFailed { server, gen, why, away } => self.host_serve_start_failed(server, gen, why, away),
@@ -2744,6 +2891,9 @@ impl Engine {
                 } else {
                     self.harness_failure(format!("the reply of the level 0 call {} is not an outcome", work));
                 };
+                if !matches!(out, L0Out::Overlong) && get("crash").is_none() {
+                    self.claim(work, get("used"));
+                }
                 self.l0_finished(work, out);
                 self.finish_check(None);
             }
@@ -2977,7 +3127,7 @@ impl Engine {
         // For an effect neuron every failure of a started call but the
         // neuron's own is `unknown` (11.3); `budget`, `start` and `neuron`
         // mean the call never ran or the neuron says its own word.
-        let unknown = !matches!(code, "budget" | "start" | "neuron");
+        let unknown = !matches!(code, "budget" | "plan" | "start" | "neuron");
         self.emit_failure(work, code, msg, unknown);
     }
 
@@ -3037,7 +3187,7 @@ impl Engine {
             return false;
         };
         let w = &self.works[work];
-        if matches!(code, "budget" | "start") || w.stale_marked || w.cut || w.attempt > times {
+        if matches!(code, "budget" | "plan" | "start") || w.stale_marked || w.cut || w.attempt > times {
             return false;
         }
         let (sig, inputs, attempt) = (w.sig, w.inputs.clone(), w.attempt + 1);
@@ -3288,6 +3438,7 @@ impl Engine {
         self.gather_of.retain(|sig, _| !sigs.contains(sig));
         self.gather_closed.retain(|_, (_, t)| *t != trace);
         self.pools.remove(&trace);
+        self.books.remove(&trace);
     }
 
     fn disp(&self, node: usize) -> String {
@@ -3853,11 +4004,13 @@ impl Engine {
             stale_marked: false,
             reported: false,
             pool,
+            used: None,
             reserved: false,
             committed: false,
             reserve_at: 0,
             queued_at: 0,
             inner_root: None,
+            inner_inst: None,
             fail_inner: false,
             exit_replied: false,
             effect_started: false,
@@ -3901,7 +4054,7 @@ impl Engine {
     fn start_new_call(&mut self, work: usize) {
         let node = self.works[work].node;
         if let Some(limit) = self.nodes[node].max_inflight {
-            let held = self.places.entry(node).or_default();
+            let held = self.places.entry(self.nodes[node].places).or_default();
             if held.len() as u64 >= limit {
                 self.works[work].st = WSt::Queued;
                 self.waiting.push_back(work);
@@ -3932,13 +4085,13 @@ impl Engine {
             let next = self.waiting.iter().position(|&w| {
                 let node = works[w].node;
                 let limit = self.nodes[node].max_inflight.unwrap_or(u64::MAX);
-                (self.places.get(&node).map(|held| held.len()).unwrap_or(0) as u64) < limit
+                (self.places.get(&self.nodes[node].places).map(|held| held.len()).unwrap_or(0) as u64) < limit
             });
             let Some(work) = next.and_then(|ix| self.waiting.remove(ix)) else {
                 break;
             };
             let node = self.works[work].node;
-            self.places.entry(node).or_default().push(work);
+            self.places.entry(self.nodes[node].places).or_default().push(work);
             self.works[work].st = WSt::Running;
             self.start_placed(work);
             self.finish_check(None);
@@ -3951,6 +4104,19 @@ impl Engine {
     fn start_placed(&mut self, work: usize) {
         let node = self.works[work].node;
         let kind = self.works[work].kind;
+        // A team's plan is judged before anything is reserved, used up or
+        // started (2.12).
+        let mut plan = None;
+        if let Kind::Team(team) = &self.nodes[node].kind {
+            match crate::net::plan(team, &self.sigs[&self.works[work].sig].payload.as_json_raw()) {
+                Ok(p) => plan = Some(p),
+                Err(why) => {
+                    self.emit_fail_unstarted(work, "plan", &why);
+                    self.set_done(work);
+                    return;
+                }
+            }
+        }
         // The approvals that led here are used up before anything happens
         // (decision 0046), so a run started again does not do it on them twice.
         if self.nodes[node].effect && !self.spend_approvals(work) {
@@ -3989,7 +4155,7 @@ impl Engine {
             }
             WKind::Human => self.start_human(work),
             WKind::Http => self.start_http(work),
-            WKind::Composed => self.start_composed(work),
+            WKind::Composed => self.start_composed(work, plan),
         }
     }
 
@@ -4051,7 +4217,7 @@ impl Engine {
         };
         let Some(pool) = self.pools.get(&trace) else { return Ok(()) };
         for (u, amt) in &cost {
-            let left = pool.iter().find(|(bu, _)| bu == u).map(|(_, v)| *v).unwrap_or(0);
+            let left = pool.iter().find(|(bu, _)| bu == u).map(|(_, v)| *v).unwrap_or(0).max(0);
             if left < *amt {
                 return Err(format!("budget: needs {} {}, {} left", amt, u, left));
             }
@@ -4076,6 +4242,7 @@ impl Engine {
                     }
                 }
                 self.works[work].reserved = true;
+                self.books.entry(trace).or_default().open += 1;
                 self.works[work].reserve_at = self.now;
                 let inst = self.nodes[node].inst;
                 let mut o = Obj::new()
@@ -4098,6 +4265,32 @@ impl Engine {
         }
         let node = self.works[work].node;
         if let Some(cost) = self.nodes[node].cost.clone() {
+            let used = self.works[work].used.take().or_else(|| self.used_inside(work, &cost));
+            let measured = used.is_some();
+            let spent = used.unwrap_or_else(|| cost.clone());
+            if let Some(trace) = self.works[work].pool {
+                // What was reserved and not used goes back; what was used
+                // beyond it comes out too. A pool below 0 is one that owes:
+                // everybody reads it as 0, and what comes back pays first (10.4).
+                if let Some(pool) = self.pools.get_mut(&trace) {
+                    for ((u, held), (_, amt)) in cost.iter().zip(&spent) {
+                        if let Some(entry) = pool.iter_mut().find(|(bu, _)| bu == u) {
+                            entry.1 = (entry.1 + held).saturating_sub(*amt);
+                        }
+                    }
+                }
+                if let Some(books) = self.books.get_mut(&trace) {
+                    books.open = books.open.saturating_sub(1);
+                    books.measured |= measured;
+                    books.estimated |= !measured && cost.iter().any(|(_, held)| *held > 0);
+                    for (u, amt) in &spent {
+                        match books.spent.iter_mut().find(|(bu, _)| bu == u) {
+                            Some(entry) => entry.1 = entry.1.saturating_add(*amt),
+                            None => books.spent.push((u.clone(), *amt)),
+                        }
+                    }
+                }
+            }
             let ms = self.now.saturating_sub(self.works[work].reserve_at) as i64;
             let inst = self.nodes[node].inst;
             let o = Obj::new()
@@ -4105,13 +4298,39 @@ impl Engine {
                 .int("t", self.now_t())
                 .str("neuron", self.nodes[node].display.clone())
                 .str("what", "commit")
-                .set("units", units_value(&cost))
+                .set("units", units_value(&spent))
                 .int("ms", ms)
-                .str("basis", "estimated")
+                .str("basis", if measured { "measured" } else { "estimated" })
                 .build();
             self.emit(inst, o);
         }
         self.works[work].committed = true;
+    }
+
+    /// What a composed call used, when its inside's own books say (10.5): every
+    /// call in it is over, one at least said what it used, and none that cost
+    /// anything did not. A unit the inner budget lacks stands as reserved.
+    fn used_inside(&self, work: usize, cost: &Units) -> Option<Units> {
+        let books = self.books.get(&self.works[work].inner_root?)?;
+        if books.open > 0 || !books.measured || books.estimated {
+            return None;
+        }
+        let inner = self.insts[self.works[work].inner_inst? as usize].budget.as_ref()?;
+        let of = |units: &Units, u: &str| units.iter().find(|(bu, _)| bu == u).map(|(_, v)| *v);
+        let amount = |u: &str, held: i64| match of(inner, u) {
+            Some(_) => of(&books.spent, u).unwrap_or(0),
+            None => held,
+        };
+        Some(cost.iter().map(|(u, held)| (u.clone(), amount(u, *held))).collect())
+    }
+
+    /// What a program says a call used. Believed only of a neuron whose entry
+    /// says `claims`, and only when it is an object 10.4 allows.
+    fn claim(&mut self, work: usize, said: Option<&Value>) {
+        let node = &self.nodes[self.works[work].node];
+        if let (true, Some(said), Some(cost)) = (node.claims, said, &node.cost) {
+            self.works[work].used = claim_of(said, cost);
+        }
     }
 
     // -- Level 0 (SPEC 3.1) -------------------------------------------------
@@ -4164,12 +4383,15 @@ impl Engine {
                 Some(peer) => {
                     let req = crate::peers::CallReq {
                         node: self.nodes[node].display.clone(),
-                        argv: cmd.clone(),
+                        argv: cmd.cmd.clone(),
                         cwd: cwd.clone(),
                         env: env.clone(),
                         input: input.clone(),
                         timeout: self.nodes[node].timeout,
                         graph: false,
+                        claims: self.nodes[node].claims,
+                        may: self.nodes[node].may.clone(),
+                        confined: self.confine.is_some(),
                     };
                     let post = self.host().post_handle();
                     match self.peers.as_mut() {
@@ -4413,8 +4635,8 @@ impl Engine {
     /// never started: `emit_fail_unstarted` keeps it an error even for an
     /// effect neuron, and the ambiguity of started work stays `unknown`
     /// (finding 8, 0014).
-    fn host_l0_done(&mut self, l0: usize, out: host::L0Out, started: bool) {
-        self.host_l0_over(l0, out, started);
+    fn host_l0_done(&mut self, l0: usize, out: host::L0Out, started: bool, used: Option<Value>) {
+        self.host_l0_over(l0, out, started, used);
         // The program's exit arrived and its call is over: nothing of it is
         // left on the machine. A cut call whose group outlives its leader
         // keeps its place until the grace's kill.
@@ -4423,7 +4645,7 @@ impl Engine {
         }
     }
 
-    fn host_l0_over(&mut self, l0: usize, out: host::L0Out, started: bool) {
+    fn host_l0_over(&mut self, l0: usize, out: host::L0Out, started: bool, used: Option<Value>) {
         let Some(p) = self.l0s.get(l0) else { return };
         let work = p.work;
         let kind = self.works[work].kind;
@@ -4456,6 +4678,7 @@ impl Engine {
             }
         }
         if still_running && !self.works[work].done {
+            let killed = matches!(out, host::L0Out::Signal { .. });
             let out = l0_out_of(out);
             // The peer was never reached, the handshake was refused, or the
             // peer refused the program's own start: nothing ran there, and
@@ -4467,6 +4690,11 @@ impl Engine {
                 self.set_done(work);
                 self.finish_check(None);
                 return;
+            }
+            // A program that was killed or wrote too much claims nothing, here
+            // or on a peer (10.4).
+            if started && !matches!(out, L0Out::Overlong) && !killed {
+                self.claim(work, used.as_ref());
             }
             self.l0_finished(work, out);
             // The call ended by itself, and what its program left in the group
@@ -5128,6 +5356,10 @@ fn script_lines(reply: &Value, re: u64) -> (Vec<Line>, bool, bool) {
                 .build(),
         ));
     }
+    // Written as given on the reply's own line, so a bad shape is no claim (10.4).
+    if let (Some(used), Some(Line::Obj(Value::Obj(line)))) = (get("used"), lines.last_mut()) {
+        line.push(("used".to_string(), used.clone()));
+    }
     if get("crash").is_some() {
         crash = true;
     }
@@ -5218,7 +5450,7 @@ fn units_value(units: &Units) -> Value {
 fn remaining_value(ceiling: &Units, pool: &Units) -> Value {
     let mut entries = Vec::new();
     for (u, _) in ceiling {
-        let amt = pool.iter().find(|(bu, _)| bu == u).map(|(_, v)| *v).unwrap_or(0);
+        let amt = pool.iter().find(|(bu, _)| bu == u).map(|(_, v)| *v).unwrap_or(0).max(0);
         entries.push((u.clone(), Value::Int(amt)));
     }
     Value::Obj(entries)
@@ -5662,6 +5894,15 @@ impl Engine {
         }
     }
 
+    /// Would this line be a reply, and no protocol error, if the call still ran?
+    fn is_reply(&self, work: usize, value: &Value) -> bool {
+        match value.get("type").and_then(Value::as_str) {
+            Some("answer") => self.validate_reply(value, self.works[work].node).is_ok(),
+            Some("error") => value.get("message").and_then(Value::as_str).is_some(),
+            _ => true,
+        }
+    }
+
     /// An `answer`, `quiet` or `error` line: the reply for its `re`, a
     /// protocol error (6.1), or a crash when an `error` has no `re`.
     fn reply_line(&mut self, node: usize, value: Value) {
@@ -5686,7 +5927,11 @@ impl Engine {
         let work = slot.work;
         if slot.cancelled {
             // A reply for an re that was cancelled: discarded, but the slot
-            // frees (3.2), which commits the cut call.
+            // frees (3.2), which commits the cut call, at what it says it used
+            // if it is a reply at all.
+            if self.is_reply(work, &value) {
+                self.claim(work, value.get("used"));
+            }
             self.commit_call(work);
             self.finish_check(None);
             self.set_done(work);
@@ -5695,6 +5940,7 @@ impl Engine {
             self.finish_check(None);
             return;
         }
+        self.claim(work, value.get("used"));
         match value.get("type").and_then(|v| v.as_str()).unwrap_or_default() {
             "answer" => match self.validate_reply(&value, self.works[work].node) {
                 Ok((to, replaces, items_to)) => {
@@ -5736,6 +5982,8 @@ impl Engine {
 
     fn protocol_error(&mut self, work: usize, cause: &str) {
         let node = self.works[work].node;
+        // Not a reply, and what it says of its cost is no better.
+        self.works[work].used = None;
         self.commit_call(work);
         self.emit_fail(work, "protocol", &format!("protocol: {}", cause));
         self.set_done(work);
@@ -5923,11 +6171,13 @@ impl Engine {
                 let req = crate::peers::ServeReq {
                     node: display.clone(),
                     hello: hello.clone(),
-                    argv: cmd.clone(),
+                    argv: cmd.cmd.clone(),
                     cwd: cwd.clone(),
                     env: env.clone(),
                     timeout: silence,
                     again: gen > 1,
+                    may: self.nodes[node].may.clone(),
+                    confined: self.confine.is_some(),
                 };
                 let post = self.host().post_handle();
                 match self.peers.as_mut() {
@@ -5938,7 +6188,7 @@ impl Engine {
                 #[cfg(unix)]
                 if gen == 1 {
                     let has = |n: &str| crate::settings::given(n, &env, &settings)?.into_string().ok();
-                    if let Some(why) = crate::mcp_neuron::caution(&cmd, has) {
+                    if let Some(why) = crate::mcp_neuron::caution(&cmd.cmd, has) {
                         host::say(&format!("warning: '{display}': {why}"));
                     }
                 }
@@ -6634,7 +6884,7 @@ impl Engine {
 
     // -- Composed neurons (SPEC 2.6, 10.5) -----------------------------------
 
-    fn start_composed(&mut self, work: usize) {
+    fn start_composed(&mut self, work: usize, plan: Option<crate::net::Plan>) {
         let node = self.works[work].node;
         if let Err(why) = self.check_cost(work) {
             self.emit_fail(work, "budget", &why);
@@ -6671,6 +6921,9 @@ impl Engine {
                     input: json::write(&payload),
                     timeout: self.nodes[node].timeout,
                     graph: true,
+                    claims: false,
+                    may: None,
+                    confined: self.confine.is_some(),
                 };
                 let post = self.host().post_handle();
                 let started = match self.peers.as_mut() {
@@ -6701,13 +6954,22 @@ impl Engine {
         // The input is delivered to `entry` as a new inner root signal: new
         // inner trace, hops 0, the same payload, the outer input's key.
         let sig = self.works[work].sig;
-        let inner_inst = self.inner_inst_of[&node];
+        let mut given = None;
+        let inner_inst = match plan {
+            Some(plan) => {
+                let inst = self.plant_plan(node, &plan);
+                given = Some(payload_of(plan.input));
+                inst
+            }
+            None => self.inner_inst_of[&node],
+        };
+        self.works[work].inner_inst = Some(inner_inst);
         let entry = self.insts[inner_inst as usize].entry.expect("entry");
         let rec = self.sigs[&sig].clone();
         let root = self.new_signal(
             node,
             vec![entry],
-            rec.payload.clone(),
+            given.unwrap_or_else(|| rec.payload.clone()),
             0,
             None,
             None,
@@ -6807,6 +7069,7 @@ impl Engine {
             // A later reply of exit is discarded; the slot frees like any
             // other (3.2).
             let node = self.works[work].node;
+            self.commit_call(work);
             self.set_done(work);
             self.free_slot(work);
             self.drain_serve(node);
@@ -6814,6 +7077,10 @@ impl Engine {
             return;
         }
         self.works[cw].exit_replied = true;
+        // Its own cost is committed as any call's, before the composed one's.
+        if work != cw {
+            self.commit_call(work);
+        }
         // The work that replied is over, not cut: it is done before the rest
         // of the call's inside is cancelled.
         self.set_done(work);
@@ -7442,11 +7709,15 @@ mod ties {
         fn answer_at(&self, work: usize, t: u64) {
             let l0 = self.eng.works[work].l0.expect("the call runs");
             let out = host::L0Out::Answer(Value::Int(work as i64));
-            self.eng
-                .real
-                .as_ref()
-                .expect("the real host")
-                .push_at(t, host::Ev::L0Done { l0, out, started: true });
+            self.eng.real.as_ref().expect("the real host").push_at(
+                t,
+                host::Ev::L0Done {
+                    l0,
+                    out,
+                    started: true,
+                    used: None,
+                },
+            );
         }
 
         /// The events of the next step that has any, the notes left out: each

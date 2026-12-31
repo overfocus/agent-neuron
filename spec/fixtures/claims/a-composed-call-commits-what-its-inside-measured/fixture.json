@@ -1,0 +1,25 @@
+{
+  "fixture": 0,
+  "description": "Every call inside says what it used, 1 and 2: the composed neuron, which reserved 8, commits 3, measured (10.5).",
+  "notes": true,
+  "finished": true,
+  "inputs": [
+    {"at":0,"source":"s","payload":1}
+  ],
+  "script": {
+    "d/e": {"calls":[{"after":10,"reply":{"answer":2,"used":{"credits":1}}}]},
+    "d/x": {"calls":[{"after":10,"reply":{"answer":3,"used":{"credits":2}}}]},
+    "b": {"calls":[{"after":5,"reply":{"quiet":true}}]}
+  },
+  "expect": [
+    {"type":"signal","t":0,"id":"#1","from":"s","to":["d"],"trace":"#1","hops":0,"payload":{"type":"json","data":1}},
+    {"type":"note","t":0,"neuron":"d","what":"reserve","units":{"credits":8}},
+    {"type":"note","t":20,"neuron":"d","what":"commit","units":{"credits":3},"ms":20,"basis":"measured"},
+    {"type":"answer","t":20,"id":"#2","from":"d","to":["s"],"trace":"#1","replyTo":"#1","hops":1,"payload":{"type":"json","data":3}},
+    {"type":"signal","t":20,"id":"#3","from":"d","to":["b"],"trace":"#1","cause":"#2","hops":2,"payload":{"type":"json","data":3}},
+    {"type":"note","t":20,"neuron":"b","what":"reserve","units":{"credits":6}},
+    {"type":"note","t":25,"neuron":"b","what":"commit","units":{"credits":6},"ms":5,"basis":"estimated"},
+    {"type":"quiet","t":25,"id":"#4","from":"b","to":["d"],"trace":"#1","replyTo":"#3","hops":3},
+    {"type":"finished","t":25,"trace":"#1","status":"done","remaining":{"credits":1}}
+  ]
+}

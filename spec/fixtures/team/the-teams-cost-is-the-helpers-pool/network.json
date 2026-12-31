@@ -1,0 +1,30 @@
+{
+  "version": "1.1",
+  "name": "the-teams-cost-is-the-helpers-pool",
+  "description": "The helpers spend from the team's cost: the third call fits because the first two gave back what they did not use, and the team commits what they used (10.5, 2.12).",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "team",
+      "network": {
+        "helpers": "helpers.json",
+        "most": 3
+      },
+      "cost": {
+        "credits": 4
+      }
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "team"
+    }
+  ],
+  "budget": {
+    "credits": 10
+  }
+}

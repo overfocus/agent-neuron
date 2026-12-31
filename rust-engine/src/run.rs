@@ -114,15 +114,12 @@ pub fn run_inspected(
         );
     }
     // Confinement (decision 0018) fails closed: a run the engine cannot
-    // confine is refused before anything else is read or started. A placed
-    // program runs on another machine, and the wire does not carry `may` yet.
+    // confine is refused before anything else is read or started. The peers it
+    // uses are asked at the plant, before anything starts (decision 0047).
     let confine = match &opts.confine {
         None => None,
         Some(c) => {
             crate::confine::Confine::supported().map_err(|e| format!("cannot run: {e}"))?;
-            if opts.peers.is_some() {
-                return Err("cannot run: --confine and --peers together (a placed program is not confined yet, decision 0018)".into());
-            }
             Some(crate::confine::Confine::load(c).map_err(|e| format!("cannot run: {e}"))?)
         }
     };
@@ -179,7 +176,14 @@ pub fn run_inspected(
             None => {}
             Some(folder) => {
                 crate::approval::can_check().map_err(|e| format!("cannot run: signed answers need it, and {e}"))?;
-                let network = crate::asks::network(&absolute, files.keys()).map_err(|e| format!("cannot run: {e}"))?;
+                let network = crate::asks::network(
+                    &absolute,
+                    files
+                        .keys()
+                        .chain(outer.team_files())
+                        .chain(files.values().flat_map(|f| f.net.team_files())),
+                )
+                .map_err(|e| format!("cannot run: {e}"))?;
                 let uses = match opts.run_file {
                     Some(_) => crate::asks::uses(&outer, &signed).map_err(|e| format!("cannot run: {e}"))?,
                     None => Default::default(),

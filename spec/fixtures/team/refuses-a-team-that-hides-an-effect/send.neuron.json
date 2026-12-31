@@ -1,0 +1,7 @@
+{
+  "version": "0.17",
+  "run": [
+    "neuron-send"
+  ],
+  "effect": true
+}
