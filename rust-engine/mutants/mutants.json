@@ -694,5 +694,157 @@
       "peers",
       "may_claim_is_not_sent"
     ]
+  },
+  {
+    "name": "a team: a plan with more neurons than `most`",
+    "file": "src/net.rs",
+    "edits": [
+      [
+        "if neurons.len() as u64 > team.most {",
+        "if false {"
+      ]
+    ]
+  },
+  {
+    "name": "a team: a plan's neuron that may say anything",
+    "file": "src/net.rs",
+    "edits": [
+      [
+        "            &format!(\"{who} of a plan\"),\n        )?;",
+        "            &format!(\"{who} of a plan\"),\n        )\n        .ok();"
+      ]
+    ]
+  },
+  {
+    "name": "a team: a plan that may say anything",
+    "file": "src/net.rs",
+    "edits": [
+      [
+        "        \"a plan\",\n    )?;",
+        "        \"a plan\",\n    )\n    .ok();"
+      ]
+    ]
+  },
+  {
+    "name": "a team: a plan that breaks the rules of a network",
+    "file": "src/net.rs",
+    "edits": [
+      [
+        "if let Some(d) = found.iter().find(|d| d.error) {\n        return Err(format!(\"the plan is not valid",
+        "if let Some(d) = found.iter().find(|_| false) {\n        return Err(format!(\"the plan is not valid"
+      ]
+    ]
+  },
+  {
+    "name": "a team: a serve helper",
+    "file": "src/net.rs",
+    "edits": [
+      [
+        "if matches!(node.kind, Kind::Serve(_)) {\n            let why",
+        "if false {\n            let why"
+      ]
+    ]
+  },
+  {
+    "name": "a team: a list whose may and effect are not covered",
+    "file": "src/net.rs",
+    "edits": [
+      [
+        "may_fold_error(node, &list).or_else(|| effect_fold_error(node, &list))",
+        "None::<String>"
+      ]
+    ]
+  },
+  {
+    "name": "a team: a list with a helper that costs nothing it says",
+    "file": "src/net.rs",
+    "edits": [
+      [
+        "    check_budget(&list, &Scan::new(\"\"), &mut found);\n",
+        "    check_budget(&empty_network(), &Scan::new(\"\"), &mut found);\n"
+      ]
+    ]
+  },
+  {
+    "name": "a team: a refused plan tried again",
+    "file": "src/engine.rs",
+    "edits": [
+      [
+        "if matches!(code, \"budget\" | \"plan\" | \"start\") ||",
+        "if matches!(code, \"budget\" | \"start\") ||"
+      ]
+    ]
+  },
+  {
+    "name": "a team: a helper's limit counted per call",
+    "file": "src/engine.rs",
+    "edits": [
+      [
+        "                places: from,",
+        "                places: node,"
+      ]
+    ]
+  },
+  {
+    "name": "a team: the team's input given whole to the entry",
+    "file": "src/engine.rs",
+    "edits": [
+      [
+        "given = Some(payload_of(plan.input));",
+        "drop(plan.input);"
+      ]
+    ]
+  },
+  {
+    "name": "a team: no budget inside",
+    "file": "src/engine.rs",
+    "edits": [
+      [
+        "            budget: self.nodes[team].cost.clone(),",
+        "            budget: None,"
+      ]
+    ]
+  },
+  {
+    "name": "a team: an inspection that misses the call's instance",
+    "file": "src/engine.rs",
+    "edits": [
+      [
+        "                of.insert(inst, path);",
+        "                drop(path);"
+      ]
+    ],
+    "test": [
+      "team",
+      "an_inspected_team"
+    ]
+  },
+  {
+    "name": "a team: a helper placed on a peer",
+    "file": "src/engine.rs",
+    "edits": [
+      [
+        "if let Some(path) = peers.placement.keys().find(|p| p.starts_with(&below)) {",
+        "if let Some(path) = peers.placement.keys().find(|_| below.is_empty()) {"
+      ]
+    ],
+    "test": [
+      "team",
+      "a_helper_cannot_be_placed"
+    ]
+  },
+  {
+    "name": "a team: a list with more fields",
+    "file": "src/net.rs",
+    "edits": [
+      [
+        "if !matches!(k, \"$schema\" | \"version\" | \"description\" | \"helpers\") {",
+        "if false {"
+      ]
+    ],
+    "test": [
+      "team",
+      "check_says_what_is_wrong"
+    ]
   }
 ]

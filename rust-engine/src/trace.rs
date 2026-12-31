@@ -45,7 +45,7 @@ fn kind_of(k: &Kind) -> &'static str {
         Kind::Serve(_) => "serve",
         Kind::Http(_) => "http",
         Kind::Human => "human",
-        Kind::Network(_) => "composed",
+        Kind::Network(_) | Kind::Team(_) => "composed",
     }
 }
 

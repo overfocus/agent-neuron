@@ -1,0 +1,25 @@
+{
+  "fixture": 0,
+  "description": "`maxInflight` in a helper's file is about its program, so two teams that use it share its places (2.4, 2.12).",
+  "notes": true,
+  "finished": true,
+  "inputs": [
+    {"at":0,"source":"s","payload":{"network":{"neurons":[{"id":"a","helper":"search"}],"links":[],"entry":"a","exit":"a"},"input":1}},
+    {"at":1,"source":"s","payload":{"network":{"neurons":[{"id":"z","helper":"search"}],"links":[],"entry":"z","exit":"z"},"input":2}}
+  ],
+  "script": {
+    "team/search": {"calls":[{"when":1,"after":10,"reply":{"answer":1}},{"when":2,"after":10,"reply":{"answer":2}}]}
+  },
+  "expect": [
+    {"type":"signal","t":0,"id":"#1","from":"s","to":["team"],"trace":"#1","hops":0,"payload":{"type":"json","data":{"network":{"neurons":[{"id":"a","helper":"search"}],"links":[],"entry":"a","exit":"a"},"input":1}}},
+    {"type":"note","t":0,"neuron":"team","what":"reserve","units":{"credits":5}},
+    {"type":"signal","t":1,"id":"#2","from":"s","to":["team"],"trace":"#2","hops":0,"payload":{"type":"json","data":{"network":{"neurons":[{"id":"z","helper":"search"}],"links":[],"entry":"z","exit":"z"},"input":2}}},
+    {"type":"note","t":1,"neuron":"team","what":"reserve","units":{"credits":5}},
+    {"type":"note","t":10,"neuron":"team","what":"commit","units":{"credits":5},"ms":10,"basis":"estimated"},
+    {"type":"answer","t":10,"id":"#3","from":"team","to":["s"],"trace":"#1","replyTo":"#1","hops":1,"payload":{"type":"json","data":1}},
+    {"type":"finished","t":10,"trace":"#1","status":"done","remaining":{"credits":5}},
+    {"type":"note","t":20,"neuron":"team","what":"commit","units":{"credits":5},"ms":19,"basis":"estimated"},
+    {"type":"answer","t":20,"id":"#4","from":"team","to":["s"],"trace":"#2","replyTo":"#2","hops":1,"payload":{"type":"json","data":2}},
+    {"type":"finished","t":20,"trace":"#2","status":"done","remaining":{"credits":5}}
+  ]
+}

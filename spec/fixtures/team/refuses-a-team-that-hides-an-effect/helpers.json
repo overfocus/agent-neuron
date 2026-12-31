@@ -1,0 +1,17 @@
+{
+  "version": "1.1",
+  "helpers": {
+    "send": {
+      "neuron": "send.neuron.json",
+      "cost": {
+        "credits": 2
+      }
+    },
+    "search": {
+      "neuron": "search.neuron.json",
+      "cost": {
+        "credits": 2
+      }
+    }
+  }
+}

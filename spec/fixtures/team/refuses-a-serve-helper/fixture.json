@@ -1,0 +1,9 @@
+{
+  "fixture": 0,
+  "description": "A helper is a run, http or human neuron (2.12).",
+  "refuses": true,
+  "inputs": [
+    {"at":0,"source":"s","payload":{"network":{"neurons":[{"id":"a","helper":"search"},{"id":"b","helper":"write"}],"links":[{"from":"a","to":"b"}],"entry":"a","exit":"b"},"input":1}}
+  ],
+  "expect": []
+}

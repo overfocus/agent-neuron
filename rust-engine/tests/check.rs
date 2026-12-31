@@ -1617,7 +1617,7 @@ fn check_refuses_a_version_or_a_field_beyond_it_where_it_is() {
         ),
         (
             "version/refuses-a-minor-the-engine-does-not-read",
-            "this engine reads up to version \"1.0\"; the file says \"1.1\"",
+            "this engine reads up to version \"1.1\"; the file says \"1.2\"",
             2,
             3,
         ),

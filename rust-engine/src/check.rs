@@ -322,6 +322,24 @@ fn warnings(
             }
             _ => {}
         }
+        // A team's helpers (2.12), as the neurons of a file of their own whose
+        // budget is the team's cost.
+        if let crate::net::Kind::Team(team) = &n.kind {
+            let list = crate::net::Network {
+                budget: n.opts.cost.clone(),
+                nodes: team.helpers.to_vec(),
+                ..crate::net::empty_network()
+            };
+            for d in warnings(&list, &Scan::new(""), file, &team.dir, None, "") {
+                out.push(warn(
+                    scan,
+                    span,
+                    "network",
+                    file,
+                    &format!("the helpers of '{}': {}", n.id, d.message),
+                ));
+            }
+        }
         // A cost above the file's ceiling in some unit: the neuron can never
         // run (2.7; 10.3 reserves and fails at once).
         if let (Some(budget), Some(cost)) = (&net.budget, &n.opts.cost) {

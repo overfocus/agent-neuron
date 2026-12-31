@@ -599,7 +599,19 @@
               "$ref": "#/$defs/position"
             },
             "network": {
-              "$ref": "#/$defs/literal"
+              "description": "Another network file (SPEC 2.6), or a team: the plan comes with each input and may only use helpers of an approved list (SPEC 2.12, decision 0049).",
+              "oneOf": [
+                { "$ref": "#/$defs/literal" },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["helpers", "most"],
+                  "properties": {
+                    "helpers": { "$ref": "#/$defs/literal" },
+                    "most": { "type": "integer", "minimum": 1, "maximum": 1000 }
+                  }
+                }
+              ]
             },
             "maxHops": {
               "type": "integer",

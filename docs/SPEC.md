@@ -216,7 +216,7 @@ whole number written without leading zeros. `"1.0"` has exactly the fields of `"
 names no minor: the file may use every field the engine knows. A string names the minor the file needs:
 the file may use only the fields of the minors up to it, and an engine MUST refuse a field of a higher minor
 (`retry needs version "0.11" or later; the file says "0.9"`) and a file whose version is above the highest it
-reads (`this engine reads up to version "1.0"; the file says "1.1"`). A new file SHOULD say `"1.0"`, or the oldest later minor it needs; one that must also
+reads (`this engine reads up to version "1.1"; the file says "1.2"`). A new file SHOULD say `"1.0"`, or the oldest later minor it needs; one that must also
 run on an engine from before 1.0 names a minor that engine reads. The minors before 1.0 stay readable in every 1.N. Each field has the minor of the step that added it; a new field takes the next minor, in the
 same commit as its text here:
 
@@ -241,6 +241,7 @@ same commit as its text here:
 | 0.16 | `silence` | 0042 |
 | 0.17 | `claims` | 0047 |
 | 1.0 | none: the fields of 0.17 | 0048 |
+| 1.1 | `network` as an object, and the helpers file (2.12) | 0049 |
 
 A field's minor is the same in a network file and a neuron file; `effect` alone has two, by the kind of
 neuron that carries it. A range raised later (a `human` timeout of
@@ -271,7 +272,7 @@ an option and does not count against 2.8's budget of options.
 | `serve` | command | the command, long-lived | level 1, 3.2 |
 | `http` | `http://` or `https://` URL | an endpoint | 3.3 |
 | `human` | `true` | a person | 3.4 |
-| `network` | path | another network file | 2.6 |
+| `network` | path, or an object | another network file; or, for an object, a plan that comes with each input | 2.6; 2.12 |
 | `neuron` | path | what the neuron's own file names | 2.10: the neuron is the one its file describes, with that file's kind |
 
 A command is a non-empty array of literal strings: argument 0 is the
@@ -410,7 +411,7 @@ becomes one forward per item.
 `"retry": { "times": 2, "wait": 1000 }`. `times` is an integer of at least 1, the most attempts after the
 first; `wait` is the ms before each of them, from 0 to 3600000, and 0 when left out.
 
-- **What is retried** is a failure of 6.1, with any code except `budget` and `start`: the pool of a trace
+- **What is retried** is a failure of 6.1, with any code except `budget`, `plan` and `start`: the pool of a trace
   never grows (10.3), and a neuron that failed to start stays failed (3.2). A drop is no failure: a call that
   was cut, and an input that `maxHops` refused, are not retried.
 - **Each failed attempt is reported as the `error` it was** (6.1), and a `retry` note follows it at once
@@ -807,6 +808,56 @@ From there on the copies are ordinary neurons: in routing (a reply's `to` may na
 events, the trace, observers and `describe`, which gives each copy and the entry it came from (`copyOf`).
 `check` judges the entry once, as written, and says a problem of it once, with the count.
 
+
+### 2.12 A team made during a run (normative)
+
+[Decision 0049](decisions/0049-a-team-made-during-a-run.md). Something other than the engine, such as an agent that leads, may decide during a run which
+neurons a piece of work needs and in what order. It writes a **plan**, a network file made of helpers you approved, and a **team** runs it. A team is a `network` neuron whose
+value is an object in place of a path:
+
+```json
+{ "id": "team", "network": { "helpers": "helpers.json", "most": 5 }, "cost": { "cents": 200 }, "timeout": 600000 }
+```
+
+| Member | Value | Meaning |
+|---|---|---|
+| `helpers` | path, relative to the declaring file | the approved list; required |
+| `most` | integer 1 to 1000 | the most neurons a plan may have; required |
+
+**The helpers file** is a closed object of `version` (required, `0` or at least `"1.1"`), `helpers` (required, at least one), `description` and `$schema`. `helpers` maps a name, an
+id (2.2), to a closed object:
+
+```json
+{ "version": "1.1", "helpers": { "search": { "neuron": "search.neuron.json", "cost": { "cents": 20 }, "claims": true } } }
+```
+
+- `neuron` names the helper's own file (2.10), relative to the helpers file; required. A helper is a `run`, `http` or `human` neuron. A `serve` neuron, and a team, is not.
+- `cost` and `claims` are as in 2.4 and 10.4. With a `cost` on the team, every helper has one, in units the team's names (10.1).
+- The team owes the list what a composed neuron owes its file: its `may` covers every helper's, and it states `effect` exactly when a helper has it (2.7, 11.5).
+
+An engine MUST read the list and every file it names before the run starts, and MUST NOT read them again during it. `check` reports what is wrong with them as errors.
+
+**The input** of a team is a JSON object of exactly `network`, the plan, and `input`, any value. **A plan** is a network file used as a composed one (2.6): it has `entry` and `exit`, no `source` and no
+loop without `maxHops`. It may say only `neurons`, `links`, `entry`, `exit`, `version`, `name`, `description` and `$schema`; `version` may be left out. A neuron of a plan may say only:
+
+- `id`, required, and `helper`, required: a name on the list. Two neurons may be the same helper.
+- `threshold`, `within`, `gather` and `maxHops`, where 2.4 allows them on the helper's kind; `description` and `at`.
+
+So a plan arranges helpers. It cannot name a program or a file, or say a cost, a budget, a `may` or a timeout.
+
+**A plan that breaks a rule** is refused: the call fails with code `plan` (6.1) and a message that names the rule. The engine judges the whole plan first, so nothing was reserved, no approval was used up (Appendix F) and nothing started. The
+message is short and plain, whatever the plan holds. It is an
+`error` also on an effect neuron, and is not retried: the same plan would be refused again.
+
+**A plan that is accepted** runs as the inside of a composed neuron does (2.6, steps 1 to 7, and its sealing), with these differences:
+
+- The call has an instance of its own, so calls of one team share nothing. `entry` receives `input`.
+- The budget of the inside is the team's `cost` (10.5).
+- A helper keeps what its file says. Its `maxInflight` counts its calls in every call of the team together.
+- The instance path of a helper (5.1) is the team's and the helper's name on the list (`team/search`), whatever `id` the plan gave it. A desk shows this path, so a plan cannot
+  rename who is asked. `--inspect team` shows the inside of every call, by the plan's ids.
+- A confined run (2.9) holds each helper to its own `may`, worked out before the run starts.
+- A peers file (P2P.md) that places a team or one of its helpers on a peer is refused.
 
 ## 3. The neuron contract (normative)
 
@@ -1319,6 +1370,7 @@ affected. Failures of stale work are not errors.
 | level 1 process exit, hang, or `error` without `re` | `crash` | `process failed` | every running call fails; restart (3.2) |
 | input to a failed neuron | `start` | `neuron failed to start` | |
 | a call whose `cost` the pool cannot cover in every unit (10.3) | `budget` | `budget: needs N U, M left` | nothing reserved; the call never starts |
+| a team's input that is not a plan it may run (2.12) | `plan` | the rule it breaks | nothing reserved; nothing starts |
 | composed neuron with no reply after an inner failure | `inner` | `no answer: an inner neuron failed` | |
 | level 1 `error` with `re` | `neuron` | the neuron's message | |
 
@@ -1326,9 +1378,9 @@ affected. Failures of stale work are not errors.
 `exit N: `, also when stderr is empty. In the budget message `U` is the first unit, in the order `cost` lists them, that the
 pool cannot cover, `N` the amount the cost asks of it and `M` what the pool has left of it.
 
-**Effect calls.** For a neuron with `effect` (11), every failure above except codes `budget`, `start` and
+**Effect calls.** For a neuron with `effect` (11), every failure above except codes `budget`, `plan`, `start` and
 `neuron` is not an `error` but an `unknown` event with the same fields and the same `code` (11.3): the
-call started, and nobody can tell whether the effect happened. `budget` and `start` mean the call never
+call started, and nobody can tell whether the effect happened. `budget`, `plan` and `start` mean the call never
 started, `neuron` is the neuron saying itself that it failed; they stay errors. For a composed neuron with
 `effect` the same holds from the moment an effect inside the call has started; before it, its failures are
 errors (11.5).
@@ -1894,9 +1946,9 @@ chain downstream is spared an answer to a question that has been replaced.
 ### 11.3 The `unknown` outcome
 
 If an effect call has started and fails, the engine cannot tell whether the effect happened. For a failure of
-6.1 with any code except `budget`, `start` and `neuron`, the engine reports an `unknown` event in place of the
+6.1 with any code except `budget`, `plan`, `start` and `neuron`, the engine reports an `unknown` event in place of the
 `error`: the same fields, the same `code`, the same `message` rule, at the same moment. The codes that stay
-errors are those where the call never started (`budget`, `start`) and the one where the neuron itself says it
+errors are those where the call never started (`budget`, `plan`, `start`) and the one where the neuron itself says it
 failed (`neuron`, a level 1 `error` reply). A level 0 program that could not be started at all (no such
 executable, no such working directory) never ran: that is an `error` (`exit`, 127) as for any neuron, not `unknown`.
 A neuron that wants to say honestly "it did not happen" should be level 1 and reply `error`: level 0 has only its exit status,
@@ -2342,7 +2394,7 @@ the engine. In the reference engine `run --grants <json> --asks <folder>` writes
 | Field | What it is |
 |---|---|
 | `v` | `1` |
-| `network` | `sha256:` and a digest of the network's files by what they hold: the SHA-256 of the network file's own digest and then those of its composed files, sorted, each in hexadecimal on a line of its own. It covers the files, not the programs they name |
+| `network` | `sha256:` and a digest of the network's files by what they hold: the SHA-256 of the network file's own digest and then those of its composed files, sorted, each in hexadecimal on a line of its own. It covers the files, not the programs they name. A team's helpers file and the neuron files it names count as composed files (2.12) |
 | `run` | The run's name, different for every run |
 | `neuron` | The `human` neuron that asks |
 | `nth` | From 1: which of the identical questions of this run it is |

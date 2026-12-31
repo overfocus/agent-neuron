@@ -126,7 +126,7 @@ Optional fields from docs/SPEC.md, which readers may ignore: `forwarded` (`false
 input went stale was recorded and not forwarded; `replaces` on `signal` (the stale-work key);
 `phase` on `drop` (`waiting` or `running`: whether the work had started; a running drop of a threshold call
 may name the crossing input even when a different, earlier input was the one replaced); `code` on `error` and `unknown`
-(`exit`, `output`, `junk`, `http`, `protocol`, `timeout`, `crash`, `start`, `inner`, `neuron`, `budget`).
+(`exit`, `output`, `junk`, `http`, `protocol`, `timeout`, `crash`, `start`, `inner`, `neuron`, `budget`, `plan`).
 
 Budget accounting (docs/SPEC.md section 10) is written only for a network with a `budget`. All its
 amounts are JSON integers (0 to 2^53 - 1): `reserve` notes carry `units`, the cost reserved when a call

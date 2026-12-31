@@ -176,7 +176,14 @@ pub fn run_inspected(
             None => {}
             Some(folder) => {
                 crate::approval::can_check().map_err(|e| format!("cannot run: signed answers need it, and {e}"))?;
-                let network = crate::asks::network(&absolute, files.keys()).map_err(|e| format!("cannot run: {e}"))?;
+                let network = crate::asks::network(
+                    &absolute,
+                    files
+                        .keys()
+                        .chain(outer.team_files())
+                        .chain(files.values().flat_map(|f| f.net.team_files())),
+                )
+                .map_err(|e| format!("cannot run: {e}"))?;
                 let uses = match opts.run_file {
                     Some(_) => crate::asks::uses(&outer, &signed).map_err(|e| format!("cannot run: {e}"))?,
                     None => Default::default(),
