@@ -1,6 +1,6 @@
 # Decision record 0048: the specification is version 1.0
 
-**Status: Kevin asked for 1.0 and the end of the draft on 2026-12-31. How, below, is proposed and built on a branch, and waits for his yes.**
+**Status: decided (Kevin, 2026-12-31), and built.** He asked for 1.0 and the end of the draft, and accepted how, below.
 
 Until now the spec said it "may change in any way until it is called 1". [Decision 0029](0029-release-identity.md) left open when that would be.
 
