@@ -127,31 +127,30 @@ const std::set<std::string> kKinds = {"source", "run", "serve", "http", "human",
 Fields fields_of(Side side, Kind kind) {
     switch (side) {
         case Side::Inline: {
-            Fields f{{"id", "description", "at", "threshold", "within", "maxHops", "timeout", "env", "cwd", "may", "count"},
-                     {"maxInflight", "cost", "claims", "effect", "each", "gather", "retry"},
+            Fields f{{"id", "description", "at", "threshold", "within", "maxHops", "timeout", "env", "cwd", "may", "count", "retry"},
+                     {"cost", "claims", "effect", "each", "gather"},
                      {"args", "share"}};
             f.allowed.insert(kind == Kind::Serve ? "serve" : "run");
-            if (kind == Kind::Serve) {
-                f.allowed.insert("silence");
-                f.later.erase("maxInflight");  // not allowed on serve: the program says its own
-            }
+            // maxInflight is not allowed on serve: the program says its own in `ready` (SPEC 2.4).
+            f.allowed.insert(kind == Kind::Serve ? "silence" : "maxInflight");
             return f;
         }
         case Side::File: {
-            Fields f{{"$schema", "version", "description", "timeout", "env", "cwd", "may"}, {"maxInflight", "effect", "each", "retry"}, {}};
+            Fields f{{"$schema", "version", "description", "timeout", "env", "cwd", "may", "retry"}, {"effect", "each"}, {}};
             f.allowed.insert(kind == Kind::Serve ? "serve" : "run");
             if (kind == Kind::Serve) {
                 f.allowed.insert("silence");
                 f.allowed.insert("share");
-                f.later.erase("maxInflight");
+            } else {
+                f.allowed.insert("maxInflight");
             }
             return f;
         }
         case Side::Entry: {
-            Fields f{{"id", "description", "at", "neuron", "threshold", "within", "maxHops", "timeout", "env", "may", "args", "count"},
-                     {"maxInflight", "retry", "gather", "cost", "claims"},
+            Fields f{{"id", "description", "at", "neuron", "threshold", "within", "maxHops", "timeout", "env", "may", "args", "count", "retry"},
+                     {"gather", "cost", "claims"},
                      {"cwd", "effect", "each", "share", "source", "run", "serve", "http", "human", "network"}};
-            if (kind == Kind::Serve) f.allowed.insert("silence");
+            f.allowed.insert(kind == Kind::Serve ? "silence" : "maxInflight");
             return f;
         }
     }
@@ -165,6 +164,9 @@ struct Written {
     std::optional<Json> may;
     std::vector<std::string> args;
     bool share = false;
+    std::optional<int64_t> max_inflight, retry_times;
+    int64_t retry_wait = 0;
+    bool retry_wait_written = false;
 };
 
 // What entries of one shared process must agree on (SPEC 2.10), each as laid over the file.
@@ -222,6 +224,24 @@ void read_fields(const Json& obj, Side side, Kind kind, const Version& version, 
             need_minor(version, 0, 5, "may");
             check_may(v, where);
             w.may = v;
+        } else if (k == "maxInflight") {
+            need_minor(version, 0, 7, "maxInflight");
+            w.max_inflight = int_in(v, where + ": maxInflight", 1, INT64_MAX >> 11);
+        } else if (k == "retry") {
+            // SPEC 2.4: {times, wait}, times at least 1 and required, wait from 0 to an hour.
+            need_minor(version, 0, 11, "retry");
+            if (!v.is_object()) throw Invalid(where + ": retry must be an object {times, wait}");
+            for (const auto& [rk, rv] : v.members()) {
+                (void)rv;
+                if (rk != "times" && rk != "wait") throw Invalid(where + ": retry has no " + rk);
+            }
+            const Json* times = v.find("times");
+            if (!times) throw Invalid(where + ": retry needs times");
+            w.retry_times = int_in(*times, where + ": retry.times", 1, INT64_MAX >> 11);
+            if (const Json* wait = v.find("wait")) {
+                w.retry_wait = int_in(*wait, where + ": retry.wait", 0, 3600000);
+                w.retry_wait_written = true;
+            }
         } else if (k == "count") {
             need_minor(version, 0, 14, "count");
             out.count = int_in(v, where + ": count", 1, 100000);
@@ -311,6 +331,18 @@ Neuron read_entry(const Json& n, const Version& version, const fs::path& dir, co
             }
         }
     }
+    // SPEC 2.10: maxInflight at most the file's (none is no limit); retry {times} only, at most
+    // the file's, which must have one; the wait is always the file's.
+    if (ew.max_inflight && fw.max_inflight && *ew.max_inflight > *fw.max_inflight)
+        throw Invalid(where + ": maxInflight is wider than its file's");
+    if (ew.retry_times) {
+        if (ew.retry_wait_written) throw Invalid(where + ": retry on an entry states times only; the wait is its file's");
+        if (!fw.retry_times) throw Invalid(where + ": its file retries nothing, so the entry may not state retry");
+        if (*ew.retry_times > *fw.retry_times) throw Invalid(where + ": retry.times is wider than its file's");
+    }
+    out.max_inflight = ew.max_inflight ? ew.max_inflight : fw.max_inflight;
+    out.retry_times = ew.retry_times.value_or(fw.retry_times.value_or(0));
+    out.retry_wait = fw.retry_wait;
     out.timeout = ew.timeout.value_or(file_timeout);
     out.silence = ew.silence ? ew.silence : fw.silence;
     if (fw.share && out.count)
@@ -379,6 +411,9 @@ Neuron read_neuron(const Json& n, const Version& version, const fs::path& dir, s
     Written w;
     read_fields(n, Side::Inline, out.kind, version, where, out, w);
     if (w.timeout) out.timeout = *w.timeout;
+    out.max_inflight = w.max_inflight;
+    out.retry_times = w.retry_times.value_or(0);
+    out.retry_wait = w.retry_wait;
     out.silence = w.silence;
     return out;
 }
@@ -392,6 +427,10 @@ void certain_errors(const Json& file, const fs::path& dir) {
         if (!n.is_object()) continue;
         std::string where = n.find("id") && n.find("id")->is_string() ? "neuron " + n.find("id")->as_string() : "a neuron";
         if (!n.has("neuron")) {
+            // SPEC 2.4, 2.11: options a human or network neuron never has, whatever an engine runs.
+            for (const char* k : {"maxInflight", "retry", "count"})
+                if (n.has("human") && n.has(k)) throw Invalid(where + ": a human neuron has no " + k);
+            if (n.has("network") && n.has("count")) throw Invalid(where + ": a network neuron has no count");
             if (n.has("args")) throw Invalid(where + ": args is only for an entry that names a neuron's file");
             if (n.has("share")) throw Invalid(where + ": share is only for a serve neuron's own file");
             continue;
@@ -404,6 +443,8 @@ void certain_errors(const Json& file, const fs::path& dir) {
         if (!f || !f->is_object()) continue;
         auto kind = file_kind(*f);
         if (n.has("args") && kind && (*kind == "http" || *kind == "human")) throw Invalid(where + ": args adds to a command, and its file has none");
+        for (const char* k : {"maxInflight", "retry"})
+            if (kind && *kind == "human" && f->has(k)) throw Invalid(path->as_string() + ": a human neuron has no " + k);
         if (f->has("share") && kind && *kind != "serve") throw Invalid(path->as_string() + ": share is only for a serve neuron's file");
     }
 }

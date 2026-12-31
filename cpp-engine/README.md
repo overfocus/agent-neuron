@@ -57,13 +57,19 @@ Flat networks of `source`, `run` and `serve` neurons on the virtual clock of CON
   the command and in `args` replaced; a group link is one link per copy, or paired copy to copy
   between two counted entries; a reply's `to` may name the entry, every copy the neuron links
   to. The copies of a counted entry on a shared file are one process.
+- **`maxInflight`** (2.4, 6.2 rule 9): a `run` call holds a place until its program is gone; a
+  call that finds none waits, in one arrival order for every neuron; a place given back in a step
+  is free at its end, when the call that has waited longest starts.
+- **`retry`** (2.4, 6.2 rule 10, 6.3): each failed attempt is its `error` and a `retry` note, and
+  the next is waiting work, due `wait` ms later, dropped if it goes stale; a failure of code
+  `start` is not retried. The entry may lower `times` and `maxInflight`, never state `wait`.
 - **Events:** the event order of 6.2, the process notes of 6.3, `finished` events (7.2) and the
   live-stream check (CONFORMANCE 3.6).
 
 `check` reads the JSON strictly (SPEC 2: no repeated name, no `01`, UTF-8) and applies the schema's
 rules and those of 2.7 that these kinds need, the format's minor (2.1.1) included.
 
-**253 of the 553 fixtures pass, and none of those it runs fails; so do 5 of the 10 probes.** The other 300 use something it
+**292 of the 553 fixtures pass, and none of those it runs fails; so do 5 of the 10 probes.** The other 261 use something it
 does not run yet. The engine says so, `unsupported: <feature>`, and never passes such a fixture,
 not even one that expects a refusal: a refusal must be for the fixture's reason. It looks for
 unsupported features in the whole file before it checks a rule, so a refusal can't pass for a
@@ -72,11 +78,11 @@ it the to-do list:
 
 | Feature | Fixtures |
 |---|---|
-| the smaller options (`each`, `retry`, `maxInflight`, `gather`, `effect`, `claims`) | 87 |
-| composed neurons (`network`, a script under `outer/inner`) | 78 |
+| the smaller options (`each`, `gather`, `effect`, `claims`) | 53 |
+| composed neurons (`network`, a script under `outer/inner`) | 77 |
 | budgets (`budget`, `cost`, an injection's budget) | 69 |
 | the ground and its journal | 41 |
-| `human` neurons | 17 |
+| `human` neurons | 13 |
 | observers | 7 |
 | a level 0 reply with `to`, which CONFORMANCE 5.2 does not have | 1 |
 

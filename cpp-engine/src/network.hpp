@@ -37,6 +37,10 @@ struct Neuron {
     // entry's `args`, which ride on its signal lines instead of the command.
     std::optional<size_t> share_lead;
     std::vector<std::string> share_args;
+    // SPEC 2.4: the most calls at once of a `run` neuron, and the attempts after the first.
+    std::optional<int64_t> max_inflight;
+    int64_t retry_times = 0;
+    int64_t retry_wait = 0;
     // SPEC 2.11: the entry's `count`, and for a copy the id of the entry it is a copy of.
     std::optional<int64_t> count;
     std::string copy_of;

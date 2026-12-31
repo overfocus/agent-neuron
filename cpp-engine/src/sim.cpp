@@ -33,7 +33,8 @@ struct Work {
     // Held: in a threshold group. Queued: waiting for a level 1 slot. Running: its outcome is to
     // come. Ending: cancelled (stale or timed out), its program not yet gone or its slot not yet
     // free. Done: over.
-    enum class State { Held, Queued, Running, Ending, Done };
+    // Retrying: a failed attempt's next one, waiting for its `wait` (SPEC 2.4 retry).
+    enum class State { Held, Queued, Running, Ending, Done, Retrying };
     uint64_t seq = 0;  // creation order: SPEC 6.2 rule 2(a)
     size_t neuron = 0;
     State state = State::Held;
@@ -42,6 +43,9 @@ struct Work {
     std::string trace;
     std::optional<WakeKey> within, reply, timeout, kill;
     const ScriptCall* entry = nullptr;
+    int64_t attempt = 1;               // SPEC 2.4 retry: 1, then 2 for the first retry
+    std::optional<WakeKey> retry_wake;  // when the next attempt is due
+    bool holds_place = false;          // a place under maxInflight (SPEC 2.4)
     // level 0
     bool alive = false;  // the program's process
     bool left = false;   // a member it left in its group (CONFORMANCE 5.4, `leaves`)
@@ -131,6 +135,7 @@ public:
             auto fn = std::move(it->second);
             wakes_.erase(it);
             fn();
+            end_of_step();
             if (++steps > 10'000'000) throw std::runtime_error("the run does not end");
         }
         // SPEC 6.2 rule 6: the engine then stops its programs silently.
@@ -157,6 +162,11 @@ private:
     std::map<std::string, int> open_;  // unfinished work by trace (SPEC 7.2 `finished`)
     std::set<std::string> finished_;
     std::vector<Json> events_;
+    // SPEC 2.4 maxInflight: the places each limited neuron holds, those given back in this step,
+    // and the calls waiting for one, of every neuron, in the order they arrived.
+    std::map<size_t, int64_t> in_use_;
+    std::vector<size_t> to_free_;
+    std::deque<Work*> waiting_;
 
     // ---- the clock -----------------------------------------------------------
 
@@ -223,6 +233,51 @@ private:
         emit(std::move(e));
     }
 
+    // A failed attempt (SPEC 6.1), reported as the error it was. Under `retry` (2.4) a `retry`
+    // note follows it at once (6.3), and the next attempt is waiting work, due `wait` ms later
+    // (6.2 rule 10), with the same input. A neuron that failed to start stays failed.
+    void fail(const Work& w, const std::string& message, const char* code) {
+        error(w, message, code);
+        const Neuron& N = net_.neurons[w.neuron];
+        if (w.attempt > N.retry_times || std::string(code) == "start") return;
+        Work& next = make_work(w.neuron, w.input, Work::State::Retrying);
+        next.inputs = w.inputs;
+        next.attempt = w.attempt + 1;
+        note(w.neuron, "retry", Json::object({{"trigger", w.input->id}, {"attempt", Json(next.attempt)}, {"wait", Json(N.retry_wait)}}));
+        Work* np = &next;
+        next.retry_wake = schedule(now_ + N.retry_wait, [this, np] {
+            np->retry_wake.reset();
+            np->state = Work::State::Running;
+            call(*np);
+        });
+    }
+
+    // ---- places (SPEC 2.4 maxInflight, 6.2 rule 9) ------------------------------
+
+    bool limited(size_t n) const { return net_.neurons[n].max_inflight.has_value(); }
+
+    // The call's program is off the machine: its place is given back at the end of the step.
+    void release(Work& w) {
+        if (!w.holds_place) return;
+        w.holds_place = false;
+        to_free_.push_back(w.neuron);
+    }
+
+    // Rule 9: the places given back in a step are free at its end, and the call that has waited
+    // longest, among those whose neuron has a free place, starts; then the next, until none can.
+    void end_of_step() {
+        for (;;) {
+            for (size_t n : to_free_) in_use_[n]--;
+            to_free_.clear();
+            auto it = std::find_if(waiting_.begin(), waiting_.end(), [&](Work* w) { return in_use_[w->neuron] < *net_.neurons[w->neuron].max_inflight; });
+            if (it == waiting_.end()) return;
+            Work* w = *it;
+            waiting_.erase(it);
+            w->state = Work::State::Running;
+            start_level0(*w);
+        }
+    }
+
     void note(size_t neuron, const char* what, Json extra = Json::object()) {
         Json e = Json::object({{"type", "note"}, {"t", Json(now_)}, {"neuron", net_.neurons[neuron].id}, {"what", what}});
         for (const auto& [k, v] : extra.members()) e.set(k, v);
@@ -279,7 +334,9 @@ private:
             // SPEC 5.4: every older signal of the same (sender, key) is stale, wherever it went (the cut).
             std::vector<std::string> closing;
             for (auto& w : works_) {
-                if (w.state != Work::State::Held && w.state != Work::State::Queued && w.state != Work::State::Running) continue;
+                if (w.state != Work::State::Held && w.state != Work::State::Queued && w.state != Work::State::Running &&
+                    w.state != Work::State::Retrying)
+                    continue;
                 bool stale = false;
                 for (const auto& in : w.inputs)
                     if (in.get() != s.get() && in->from == s->from && in->key == s->key) stale = true;
@@ -293,11 +350,14 @@ private:
     }
 
     void make_stale(Work& w, std::vector<std::string>& closing) {
-        if (w.state == Work::State::Held || w.state == Work::State::Queued) {
-            // Waiting work: dropped, and no cancel note (SPEC 6.3).
+        if (w.state == Work::State::Held || w.state == Work::State::Queued || w.state == Work::State::Retrying) {
+            // Waiting work: dropped, and no cancel note (SPEC 6.3). Between attempts a call waits
+            // too, and is not retried (2.4).
             drop(*w.input, w.neuron, "replaced", "waiting");
             if (w.state == Work::State::Held) unhold(w);
-            else std::erase(serves_[lead(w.neuron)].queue, &w);
+            else if (w.state == Work::State::Retrying) cancel(w.retry_wake);
+            else if (net_.neurons[w.neuron].kind == Kind::Serve) std::erase(serves_[lead(w.neuron)].queue, &w);
+            else std::erase(waiting_, &w);
             w.state = Work::State::Done;
             closing.push_back(w.trace);
             return;
@@ -381,8 +441,19 @@ private:
     }
 
     void call(Work& w) {
-        if (net_.neurons[w.neuron].kind == Kind::Serve) enqueue(w);
-        else start_level0(w);
+        size_t n = w.neuron;
+        if (net_.neurons[n].kind == Kind::Serve) {
+            enqueue(w);
+            return;
+        }
+        // A call that finds every place taken, or calls already waiting, waits behind them.
+        bool behind = std::any_of(waiting_.begin(), waiting_.end(), [&](Work* q) { return q->neuron == n; });
+        if (limited(n) && (behind || in_use_[n] >= *net_.neurons[n].max_inflight)) {
+            w.state = Work::State::Queued;
+            waiting_.push_back(&w);
+            return;
+        }
+        start_level0(w);
     }
 
     // ---- what a call answers (SPEC 4.3, 4.4) ----------------------------------
@@ -459,10 +530,15 @@ private:
     void start_level0(Work& w) {
         const ScriptCall& c = script_entry(w, input_value(w));
         w.entry = &c;
+        if (limited(w.neuron)) {
+            in_use_[w.neuron]++;
+            w.holds_place = true;
+        }
         const Json& r = c.reply;
         if (r.has("spawnFails")) {
             // The start fails at once: Appendix C's `exit 127`.
-            error(w, "exit 127: ", "exit");
+            release(w);
+            fail(w, "exit 127: ", "exit");
             finish(w);
             return;
         }
@@ -491,6 +567,7 @@ private:
             w.kill = schedule(now_ + kKillGrace, [this, p] { killed0(*p); });
             return false;
         }
+        release(w);
         return true;
     }
 
@@ -500,6 +577,7 @@ private:
         w.alive = false;
         w.left = false;
         cancel(w.reply);
+        release(w);
         finish(w);
     }
 
@@ -511,11 +589,13 @@ private:
             // A cut or timed-out call whose program ignored SIGTERM: later output is discarded.
             if (!w.left) {
                 cancel(w.kill);
+                release(w);
                 finish(w);
             }
             return;
         }
         cancel(w.timeout);
+        release(w);
         // The call is over from here: its own forward must not find it running (SPEC 5.4,
         // finished work is unaffected). The trace stays open until the forward is delivered.
         w.state = Work::State::Done;
@@ -525,15 +605,15 @@ private:
         } else if (r.has("quiet")) {
             reply_quiet(w);
         } else if (const Json* e = r.find("error")) {
-            error(w, "exit 1: " + (e->is_string() ? e->as_string() : std::string()), "exit");
+            fail(w, "exit 1: " + (e->is_string() ? e->as_string() : std::string()), "exit");
         } else if (r.has("junk")) {
-            error(w, "not JSON", "junk");
+            fail(w, "not JSON", "junk");
         } else if (const Json* c = r.find("crash")) {
             std::string name = c->is_string() ? c->as_string() : "SIGKILL";
-            error(w, "signal " + name + ": ", "exit");
+            fail(w, "signal " + name + ": ", "exit");
         } else if (r.has("overlong")) {
             // SPEC 6.1: the group is killed at once; the note follows `finished` (6.2 rule 8).
-            error(w, "output too large", "output");
+            fail(w, "output too large", "output");
             close(w.trace);
             note(w.neuron, "kill");
             return;
@@ -543,7 +623,7 @@ private:
 
     void timed_out0(Work& w, int64_t limit) {
         w.timeout.reset();
-        error(w, "timed out after " + std::to_string(limit) + " ms", "timeout");
+        fail(w, "timed out after " + std::to_string(limit) + " ms", "timeout");
         note(w.neuron, "cancel");
         if (terminate(w)) finish(w);
         else w.state = Work::State::Ending;
@@ -741,7 +821,7 @@ private:
 
     void timed_out1(Work& w, int64_t limit) {
         w.timeout.reset();
-        error(w, "timed out after " + std::to_string(limit) + " ms", "timeout");
+        fail(w, "timed out after " + std::to_string(limit) + " ms", "timeout");
         note(w.neuron, "cancel");
         w.state = Work::State::Ending;
         send_cancel(w);
@@ -822,7 +902,7 @@ private:
                 free_slot(p, *only);
                 cancel(only->timeout);
                 only->state = Work::State::Done;
-                error(*only, "output too large", "output");
+                fail(*only, "output too large", "output");
                 close(only->trace);
             }
             down(p, true, false);
@@ -840,7 +920,7 @@ private:
                     cancel(only.timeout);
                     cancel(only.reply);
                     only.state = Work::State::Done;
-                    error(only, "junk on stdout", "junk");
+                    fail(only, "junk on stdout", "junk");
                     close(only.trace);
                     dispatch(p.neuron);
                 }
@@ -876,7 +956,7 @@ private:
         w.state = Work::State::Done;
         std::string bad = protocol(w, m);
         if (!bad.empty()) {
-            error(w, "protocol: " + bad, "protocol");
+            fail(w, "protocol: " + bad, "protocol");
         } else if (t == "answer") {
             const Json* to = m.find("to");
             std::vector<std::string> picked;
@@ -894,7 +974,7 @@ private:
         } else if (t == "quiet") {
             reply_quiet(w);
         } else {
-            error(w, m.find("message")->as_string(), "neuron");
+            fail(w, m.find("message")->as_string(), "neuron");
         }
         close(w.trace);
         dispatch(p.neuron);
@@ -949,7 +1029,7 @@ private:
             cancel(w->hung);
             if (w->state == Work::State::Running) {
                 w->state = Work::State::Done;
-                error(*w, "process failed", "crash");
+                fail(*w, "process failed", "crash");
                 close(w->trace);
             } else {
                 finish(*w);  // a cancelled call is never failed: its slot is free now
