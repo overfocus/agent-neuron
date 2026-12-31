@@ -1,0 +1,12 @@
+{
+  "fixture": 0,
+  "description": "An option the entry leaves out stands as the neuron's file wrote it (2.10): the file's `silence` of 300 ms is the neuron's, so its ready after 400 ms is a failed start, as silence/a-ready-later-than-silence-refuses-to-start has it inline.",
+  "refuses": true,
+  "inputs": [
+    {"at":0,"source":"s","payload":1}
+  ],
+  "script": {
+    "a": {"starts":[{"ready":400}]}
+  },
+  "expect": []
+}

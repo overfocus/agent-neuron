@@ -1,0 +1,8 @@
+{
+  "version": "0.16",
+  "serve": [
+    "neuron-a"
+  ],
+  "timeout": 5000,
+  "silence": 300
+}

@@ -492,6 +492,16 @@
     ]
   },
   {
+    "name": "a neuron file's silence lost where the entry does not restate it (SPEC 2.10)",
+    "file": "src/net.rs",
+    "edits": [
+      [
+        "    let mut share = None;\n    if shared {",
+        "    if !nv.has(\"silence\") {\n        merged.retain(|(k, _)| k != \"silence\");\n    }\n    let mut share = None;\n    if shared {"
+      ]
+    ]
+  },
+  {
     "name": "a call sent to a peer that would cut it short (decision 0042)",
     "file": "src/peers.rs",
     "test": [
