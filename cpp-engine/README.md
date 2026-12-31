@@ -47,7 +47,7 @@ Flat networks of `source`, `run` and `serve` neurons on the virtual clock of CON
 `check` reads the JSON strictly (SPEC 2: no repeated name, no `01`, UTF-8) and applies the schema's
 rules and those of 2.7 that these kinds need, the format's minor (2.1.1) included.
 
-**168 of the 548 fixtures pass, and none of those it runs fails.** The other 380 use something it
+**168 of the 553 fixtures pass, and none of those it runs fails; so do 5 of the 10 probes.** The other 385 use something it
 does not run yet. The engine says so, `unsupported: <feature>`, and never passes such a fixture,
 not even one that expects a refusal: a refusal must be for the fixture's reason. It looks for
 unsupported features in the whole file before it checks a rule, so a refusal can't pass for a
@@ -56,8 +56,8 @@ it the to-do list:
 
 | Feature | Fixtures |
 |---|---|
-| the smaller options (`each`, `count`, `gather`, `maxInflight`, `effect`, `silence`, `retry`, ...) | 110 |
-| composed neurons (`network`, a script under `outer/inner`) | 76 |
+| the smaller options (`each`, `count`, `gather`, `maxInflight`, `effect`, `silence`, `retry`, `may`, ...) | 113 |
+| composed neurons (`network`, a script under `outer/inner`) | 78 |
 | budgets (`budget`, `cost`, an injection's budget) | 69 |
 | a neuron's own file (`neuron`) | 62 |
 | the ground and its journal | 41 |
