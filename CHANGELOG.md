@@ -3,8 +3,21 @@
 One section per release (a tag `v0.N.P` on `main`, [decision 0029](docs/decisions/0029-release-identity.md)).
 What each release speaks is in [docs/VERSIONS.md](docs/VERSIONS.md).
 
-## Not released yet
+## v0.26.0 (2026-12-31)
 
+Specification 1.0; network format 1.1; trace 1; level 1 protocol 1; peer wire 2. 553 fixtures.
+
+A confined program can use any port of this computer, so that a project's tests can start their servers and still be held
+([decision 0050](docs/decisions/0050-any-port-of-this-computer.md)).
+
+**On macOS, `--confine` holds a listener's port and not its address.** A step that may `listen` on `localhost` can open its server to your network. This is so in every release since
+v0.12.0. Linux is not affected. Treat such a step as reachable from your network. From this release the engine says so when the run starts. The Mac's sandbox offers no way to close it
+([issue 152](https://github.com/overfocus/agent-neuron/issues/152)).
+
+- **Any port of this computer.** In a `may`, `connect` and `listen` take `localhost:*` or `127.0.0.1:*`. With any other host `*` is refused. An engine from before this release
+  refuses such a file. The format's version does not change: no field is new.
+- **On Linux**, a held server that names no address is put on `127.0.0.1` under such a grant, and not refused.
+- **A held program finds `localhost` by its name** on macOS: it may read `/etc/hosts`.
 - **An example of a memory** ([examples/memory](examples/memory/README.md), `npm run demo:memory`): what one run is told, the next one knows, once a person has said yes. One step may write it, and
   `--confine` holds the others away from it. The engine is unchanged.
 

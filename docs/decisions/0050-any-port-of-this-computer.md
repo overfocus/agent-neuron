@@ -1,6 +1,6 @@
 # Decision record 0050: any port of this computer (2026-12-31)
 
-**Status: decided (Kevin, 2026-12-31): every proposal, as the answers below say. Built on a branch.** Building it showed that macOS cannot hold one part of it, and Kevin decided what then: see the next part.
+**Status: decided (Kevin, 2026-12-31): every proposal, as the answers below say. Built, in v0.26.0.** Building it showed that macOS cannot hold one part of it, and Kevin decided what then: see the next part.
 
 ## Found while building: macOS does not hold a listener to this computer (2026-12-31)
 
@@ -124,4 +124,4 @@ Yes to all four, as proposed.
 - **A review before the pull request** found no way for a held program to get more than its `may`; it attacked the macOS side and read the Linux one. It did find that the line about macOS came once for each process, so that a worker
   that runs for weeks would say it once, and that no test tried an address outside this computer. Both are mended.
 
-Tried on macOS 26.3, arm64, and on Debian 13, kernel 6.12, arm64, emulated, as an ordinary user. Not tried: x86-64, and a second machine reaching a Mac.
+Tried on macOS 26.3, arm64, and on Debian 13, kernel 6.12, arm64, emulated, as an ordinary user. CI runs the Linux tests on x86-64. Not tried: a second machine reaching a Mac.
