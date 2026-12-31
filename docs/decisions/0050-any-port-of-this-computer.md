@@ -1,6 +1,6 @@
 # Decision record 0050: any port of this computer (2026-12-31)
 
-**Status: proposed, nothing built.** Four questions at the end are for Kevin. Nothing here changes the SPEC, the schema or a fixture until its contract commit.
+**Status: decided (Kevin, 2026-12-31): every proposal, as the answers below say. Nothing is built.** Nothing here changes the SPEC, the schema or a fixture until its contract commit.
 
 ## Where the question comes from
 
@@ -77,7 +77,9 @@ Not tried. From reading `hold.rs`: the supervisor sees each address, so both ent
 - In the Rust engine both mechanisms, with tests on real programs for each platform.
 - The peer wire carries a `may` as written, so a peer needs an engine that knows the entry. An older one must refuse the call, never drop the entry: to be tested.
 
-## Questions for Kevin
+## The answers (Kevin, 2026-12-31)
+
+Yes to all four, as proposed.
 
 1. **Is `localhost:*` allowed at all, with what it opens?** Proposed: yes, where the file asks for it. Or only `listen`, which is safer, and of little use to a test that calls its own server.
 2. **What about a server that names no address, on Linux?** Proposed: the supervisor puts it on `127.0.0.1` instead of refusing it, so a test does the same on both. Or it stays refused, which is simpler and stricter.
@@ -85,7 +87,7 @@ Not tried. From reading `hold.rs`: the supervisor sees each address, so both ent
    engine it needs.
 4. **Does `/etc/hosts` join the macOS baseline?** Proposed: yes. Programs with no `may` could then read it too. It is a public file, but some people list private machine names in it.
 
-## If yes, the steps
+## The steps, after v0.24.0
 
 1. **The contract**: SPEC, schema, `check` in the three engines, fixtures.
 2. **The Rust engine**, macOS and Linux. Gate: each line of "What was tried" as a test, a second machine for the case left open above, and every refusal tried free and held.
