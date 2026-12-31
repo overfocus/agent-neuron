@@ -11,6 +11,7 @@
 //
 //   node rust-engine/mutants/run.mjs               every mutant; exit 1 if one survives
 //   node rust-engine/mutants/run.mjs --only <text> the mutants whose name contains <text>
+//   node rust-engine/mutants/run.mjs --part 2/3   every third mutant from the second: 1/3, 2/3 and 3/3 are all of them
 //   node rust-engine/mutants/run.mjs --all         every failing fixture per mutant, not just the first
 //
 // Exit 0: every mutant caught. 1: one lived or did not build (or the runner
@@ -39,19 +40,22 @@ const args = process.argv.slice(2);
 const onlyAt = args.indexOf('--only');
 const only = onlyAt >= 0 ? args[onlyAt + 1] : undefined;
 if (onlyAt >= 0 && (only === undefined || only.startsWith('--'))) usage('--only needs the text a mutant name contains');
+const partAt = args.indexOf('--part');
+const [, part, parts] = (partAt >= 0 ? /^([1-9]\d?)\/([1-9]\d?)$/.exec(args[partAt + 1] ?? '') : ['', '1', '1']) ?? [];
+if (part === undefined || Number(part) > Number(parts)) usage('--part needs k/n, with k from 1 to n');
 args.forEach((a, i) => {
-  if (a !== '--only' && a !== '--all' && (onlyAt < 0 || i !== onlyAt + 1)) usage(`unknown argument ${a}`);
+  if (!['--only', '--all', '--part'].includes(a) && (onlyAt < 0 || i !== onlyAt + 1) && (partAt < 0 || i !== partAt + 1)) usage(`unknown argument ${a}`);
 });
 const all = args.includes('--all');
 
 function usage(why) {
-  console.error(`${why}\nusage: node rust-engine/mutants/run.mjs [--only <text>] [--all]`);
+  console.error(`${why}\nusage: node rust-engine/mutants/run.mjs [--only <text>] [--part <k/n>] [--all]`);
   process.exit(2);
 }
 
-const mutants = JSON.parse(readFileSync(join(here, 'mutants.json'), 'utf8')).filter((m) => !only || m.name.includes(only));
+const mutants = JSON.parse(readFileSync(join(here, 'mutants.json'), 'utf8')).filter((m, i) => (!only || m.name.includes(only)) && i % Number(parts) === Number(part) - 1);
 if (mutants.length === 0) {
-  console.error(only ? `no mutant's name contains "${only}"` : 'mutants.json lists no mutant');
+  console.error(only ? `no mutant's name in this part contains "${only}"` : 'mutants.json lists no mutant');
   process.exit(2);
 }
 
