@@ -887,7 +887,7 @@ const TOKEN: &str = "0123456789abcdef0123456789abcdef";
 struct Peer {
     child: std::process::Child,
     port: u16,
-    _home: Temp,
+    home: Temp,
 }
 
 impl Drop for Peer {
@@ -919,7 +919,7 @@ impl Peer {
         let port = line.split("127.0.0.1:").nth(1).and_then(|r| r.split(' ').next()?.parse().ok());
         let port = port.unwrap_or_else(|| panic!("the peer said: {line}"));
         std::thread::spawn(move || std::io::copy(&mut said, &mut std::io::sink()));
-        Peer { child, port, _home: home }
+        Peer { child, port, home }
     }
 }
 
@@ -1151,4 +1151,30 @@ fn a_program_that_appears_during_the_run_is_not_started() {
     assert!(temp.path("kit/tool").exists(), "it was made: {}", held.stderr());
     let text = std::fs::read_to_string(temp.path("trace.json")).expect("a trace");
     assert!(text.contains("exit 127"), "{text}");
+}
+
+/// A program that may write a folder puts a link in its place. The peer reads
+/// the next call's `may` after that, and does not follow it.
+#[test]
+fn a_placed_grant_does_not_follow_a_link_put_in_its_place() {
+    for (asked, tag) in [(true, "asked"), (false, "unasked")] {
+        let home = with_secret(&format!("peerlink{tag}"));
+        home.write("away/secret.txt", "s");
+        home.write("kit/data/keep.txt", "");
+        let peer = Peer::start(home, true, &[]);
+        let swap = "/bin/cat kit/data/keep.txt >/dev/null 2>&1; /bin/rm -r kit/data && /bin/ln -s ../away kit/data; echo 1";
+        let look = "if /bin/cat kit/data/secret.txt >/dev/null 2>&1; then echo '\"read\"'; else echo '\"denied\"'; fi";
+        let may = "\"may\": {\"read\": [\"kit/data\"]}";
+        // An unasked run is seen a call at a time: `first` has the grant looked at before the swap.
+        let net = format!(
+            "{{\"version\": 0, \"neurons\": [{{\"id\": \"src\", \"source\": true}}, {{\"id\": \"first\", \"run\": [\"/bin/sh\", \"-c\", {l}], {may}}}, {{\"id\": \"swap\", \"run\": [\"/bin/sh\", \"-c\", {s}], \"may\": {{\"read\": [\"kit\"], \"write\": [\"kit\"]}}}}, {{\"id\": \"a\", \"run\": [\"/bin/sh\", \"-c\", {l}], {may}}}], \"links\": [{{\"from\": \"src\", \"to\": \"first\"}}, {{\"from\": \"first\", \"to\": \"swap\"}}, {{\"from\": \"swap\", \"to\": \"a\"}}]}}",
+            l = json_str(look),
+            s = json_str(swap),
+        );
+        let temp = Temp::new(tag);
+        let r = run_on(&temp, peer.port, &net, "{\"first\": \"b\", \"swap\": \"b\", \"a\": \"b\"}", asked);
+        let link = std::fs::symlink_metadata(peer.home.path("kit/data")).expect("something is there");
+        assert!(link.is_symlink(), "the folder was swapped: {}", r.stderr());
+        assert!(!r.stdout().contains("read"), "{tag}: {} {}", r.stdout(), r.stderr());
+    }
 }

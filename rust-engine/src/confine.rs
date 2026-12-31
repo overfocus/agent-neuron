@@ -24,8 +24,8 @@ const SANDBOX_EXEC: &str = "/usr/bin/sandbox-exec";
 #[derive(Debug, Clone, Default)]
 pub struct Held {
     pub cmd: Vec<String>,
-    /// A program to be held that was not there to be: it is not started, not
-    /// even if it is there by now, for nothing would hold it.
+    /// A program to be held that was not there to be: this does not start it,
+    /// not even if it is there by now, for nothing would hold it.
     absent: bool,
     /// Its proxy, which ends with the last copy of this.
     _proxy: Option<std::sync::Arc<crate::proxy::Open>>,
@@ -58,10 +58,18 @@ impl Held {
 /// The `--confine` file: what belongs to the machine, not to the house rules.
 /// `tools` are the trees this machine keeps its interpreters in; every
 /// confined program may read them.
+///
+/// `seen` is where each path led when it was first asked about: a working
+/// directory and an entry, and the real path. It is kept, for a program that
+/// may write a folder can put a link in its place, and a grant read again
+/// after that would follow it. The copies of a `Confine` share it.
 #[derive(Debug, Clone)]
 pub struct Confine {
     tools: Vec<PathBuf>,
+    seen: std::sync::Arc<std::sync::Mutex<Seen>>,
 }
+
+type Seen = std::collections::HashMap<(PathBuf, String), PathBuf>;
 
 impl Confine {
     /// `{"version": 0, "tools": [absolute paths]}`, closed. Errors name the file.
@@ -93,7 +101,17 @@ impl Confine {
             }
             Some(_) => return Err(bad("tools is an array of absolute paths")),
         }
-        Ok(Confine { tools })
+        Ok(Confine {
+            tools,
+            seen: Default::default(),
+        })
+    }
+
+    /// `entry` as the sandbox sees it, as it was the first time (`seen`).
+    fn real(&self, cwd: &Path, entry: &str) -> PathBuf {
+        let mut seen = self.seen.lock().unwrap_or_else(|p| p.into_inner());
+        let key = (cwd.to_path_buf(), entry.to_string());
+        seen.entry(key).or_insert_with(|| real(cwd, entry)).clone()
     }
 
     /// Can this engine confine a program on this machine at all?
@@ -129,6 +147,9 @@ impl Confine {
     }
 
     fn wrapped(&self, id: &str, cmd: &[String], cwd: &Path, may: Option<&May>, proxied: bool) -> Result<Held, String> {
+        if cmd.is_empty() {
+            return Err(format!("'{id}' names no program"));
+        }
         // Looked at whether or not the program is there: the `may` is refused
         // for what it says.
         let found = cmd.first().and_then(|name| find(name, cwd));
@@ -180,7 +201,7 @@ impl Confine {
         // `may` names nothing yet is refused, and not started with less.
         let there = |what: &str, entries: &[String]| -> Result<Vec<PathBuf>, String> {
             let one = |entry: &String| {
-                let path = real(cwd, entry);
+                let path = self.real(cwd, entry);
                 match path.exists() {
                     true => Ok(path),
                     false => Err(format!(
@@ -191,7 +212,7 @@ impl Confine {
             entries.iter().map(one).collect()
         };
         let mut hold = crate::hold::Hold {
-            program: real(cwd, &program.to_string_lossy()),
+            program: self.real(cwd, &program.to_string_lossy()),
             read: there("read", &may.read)?,
             write: there("write", &may.write)?,
             ..Default::default()
@@ -249,16 +270,16 @@ impl Confine {
         // program must be able to learn where it is (an interpreter that
         // cannot ask for its working directory does not start), and that same
         // right shows it the names in the directory. Their contents stay shut.
-        p.push_str(&format!("(allow file-read-data (literal {}))", quoted(&real(cwd, "."))));
+        p.push_str(&format!("(allow file-read-data (literal {}))", quoted(&self.real(cwd, "."))));
         let none = May::default();
         let may = may.unwrap_or(&none);
         // A path names a file or a whole tree (0018 point 5), resolved through
         // symbolic links now: the sandbox matches real paths.
         for entry in &may.read {
-            p.push_str(&format!("(allow file-read* (subpath {}))", quoted(&real(cwd, entry))));
+            p.push_str(&format!("(allow file-read* (subpath {}))", quoted(&self.real(cwd, entry))));
         }
         for entry in &may.write {
-            p.push_str(&format!("(allow file-write* (subpath {}))", quoted(&real(cwd, entry))));
+            p.push_str(&format!("(allow file-write* (subpath {}))", quoted(&self.real(cwd, entry))));
         }
         // A loopback entry is held by the sandbox itself; every other host
         // is the proxy's to hold (0018 point 6).

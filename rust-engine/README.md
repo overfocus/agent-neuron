@@ -908,7 +908,8 @@ groups and the 6.1 failures are untouched.
   run that uses it. With `--peers`, a confined run asks each peer first ([docs/P2P.md](../docs/P2P.md)). A named host's proxy runs on the peer and ends
   with the call. Whoever has the peer's token chooses the `may`.
 - **It fails closed.** A platform or kernel that cannot hold a program, a `may` entry the sandbox cannot hold, or a peer that does not
-  confine or does not answer refuses the run before any process starts. A program missing at the start is never started later in the run.
+  confine or does not answer refuses the run before any process starts. A program missing at the start is never started unheld later in the run (here it is not
+  started at all; a peer looks at each call, and holds what it finds).
 - A denied operation is the program's own failure (an `exit` error, say); nothing new is reported.
 - Covered by `tests/confine.rs` (on both platforms; on Linux with `tests/progs/reach.py`, which tries 39 things a program must not
   manage, first free and then held): each member granting what it names and no more, a

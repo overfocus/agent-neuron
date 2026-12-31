@@ -820,19 +820,21 @@ impl Peers {
                     .set("may", may_value(&m.may))
                     .build()
             };
-            let ask = Obj::new()
-                .str("type", "holds")
-                .set("programs", Value::Arr(programs.iter().map(one).collect()))
-                .build();
-            write_line(&mut stream, &ask).map_err(said)?;
-            let text = read_line(&mut reader, WIRE_CAP).map_err(said)?;
-            let answer = json::parse(&text).map_err(|e| said(format!("its answer is not JSON ({e})")))?;
-            if answer.get("ok").and_then(Value::as_bool) != Some(true) {
-                let why = answer
-                    .get("error")
-                    .and_then(Value::as_str)
-                    .unwrap_or("it cannot hold the run's programs");
-                return Err(said(why.to_string()));
+            for part in programs.chunks(MULTICAST_MAX) {
+                let ask = Obj::new()
+                    .str("type", "holds")
+                    .set("programs", Value::Arr(part.iter().map(one).collect()))
+                    .build();
+                write_line(&mut stream, &ask).map_err(said)?;
+                let text = read_line(&mut reader, WIRE_CAP).map_err(said)?;
+                let answer = json::parse(&text).map_err(|e| said(format!("its answer is not JSON ({e})")))?;
+                if answer.get("ok").and_then(Value::as_bool) != Some(true) {
+                    let why = answer
+                        .get("error")
+                        .and_then(Value::as_str)
+                        .unwrap_or("it cannot hold the run's programs");
+                    return Err(said(why.to_string()));
+                }
             }
         }
         Ok(())
@@ -2472,22 +2474,28 @@ fn serve_host_conn(stream: TcpStream, token: &str, name: &str) {
     let Some((mut reader, mut writer, _)) = handshake(stream, token, name, "serve", None) else {
         return;
     };
-    let mut line = String::new();
-    match BufRead::read_line(&mut reader, &mut line) {
-        Ok(0) | Err(_) => return,
-        Ok(_) => {}
-    }
-    let Ok(start) = json::parse(&line) else {
-        return;
+    // What a confined run asks first comes in as many lines as it needs, on a
+    // connection of its own.
+    let start = loop {
+        let mut line = String::new();
+        match BufRead::read_line(&mut reader, &mut line) {
+            Ok(0) | Err(_) => return,
+            Ok(_) => {}
+        }
+        let Ok(start) = json::parse(&line) else {
+            return;
+        };
+        if start.get("type").and_then(Value::as_str) != Some("holds") {
+            break start;
+        }
+        if write_line(&mut writer, &holds_here(&start)).is_err() {
+            return;
+        }
     };
     // The handshake's read timeout covers the start line and no more: an idle
     // serve, or one at work on a long call, has nothing to say for as long as
     // it takes (#74). A driver that is gone is noticed by `watch_the_far_end`.
     let _ = reader.get_ref().set_read_timeout(None);
-    if start.get("type").and_then(Value::as_str) == Some("holds") {
-        let _ = write_line(&mut writer, &holds_here(&start));
-        return;
-    }
     if start.get("type").and_then(Value::as_str) != Some("serve_start") {
         return;
     }

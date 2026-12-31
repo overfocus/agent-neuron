@@ -200,6 +200,11 @@ first and is refused if one does not confine, cannot hold a program, or does not
 This is the peer's word, not proof. The `may` comes with the call, so **whoever has the token still chooses what a program may touch**;
 a ceiling in the peer's own file is not built.
 
+A path is resolved once, when the peer first sees it, and kept for the peer's life, so a link a program puts in a folder's place moves no later grant. A
+folder you move by changing a link (`current` to a new release) needs the peer started again. A confined run has all its paths looked at before it
+starts; a run that does not ask has each looked at with its first call. Two graph peers that both confine cannot place neurons on each other: each asks the
+other before it starts.
+
 ## Fixtures never open sockets
 
 CONFORMANCE fixtures script programs and people on the virtual clock and start

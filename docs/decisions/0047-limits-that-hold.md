@@ -144,9 +144,13 @@ As part B says, and three things it did not:
   (`holds`) and the peer looks at each.
 - **Every connection is checked again.** A peer can be started again without `--confine` during a run. A call or a start does not go to one whose hello no
   longer says `confines`.
-- **A program missing at the start is not started later.** Before this, on macOS too, a confined run started it as it was, held to nothing, if another neuron had
+- **A program missing at the start is not started later, unheld.** Before this, on macOS too, a confined run started it as it was, held to nothing, if another neuron had
   put it there in the meantime. A neuron that may write where another's program is to be could so get a program run free.
 
-A proxy for a named host used to live as long as the engine. A peer runs many calls for many runs, so it now ends with what it was for.
+A proxy for a named host used to live as long as the engine. A peer runs many calls for many runs, so it now ends with what it was for, and its connections with it.
 
 A graph peer that places neurons on further peers asks them when it starts, and does not start if one is not there yet: start the furthest first.
+
+**A review found a way around it before this was merged.** The peer read each call's `may` through symbolic links again. A program that may write a folder could put a
+link in its place, and the next call's grant followed the link to wherever it led. A local run resolves each path once, before anything runs; a peer now
+keeps where each path led when it first saw it.
