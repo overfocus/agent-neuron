@@ -48,13 +48,18 @@ Flat networks of `source`, `run` and `serve` neurons on the virtual clock of CON
   each field belongs to, the entry narrowing `timeout`, `silence`, `env` and `may`, `args`
   appended to the command, and the neuron file's minors. `may` is checked, never enforced: a
   virtual run starts no programs.
+- **A shared process** (2.10, `share`): the entries that name one `serve` file that says it are
+  one process under the first of them, with one script, one `maxInflight` and one restart; each
+  call keeps its own entry for its events and its links, and carries its `as` and `args`. The
+  entries must agree on `timeout`, `silence`, `env` and `may`, each member of `may` compared as
+  a set, a member left out as `[]`.
 - **Events:** the event order of 6.2, the process notes of 6.3, `finished` events (7.2) and the
   live-stream check (CONFORMANCE 3.6).
 
 `check` reads the JSON strictly (SPEC 2: no repeated name, no `01`, UTF-8) and applies the schema's
 rules and those of 2.7 that these kinds need, the format's minor (2.1.1) included.
 
-**218 of the 553 fixtures pass, and none of those it runs fails; so do 5 of the 10 probes.** The other 335 use something it
+**230 of the 553 fixtures pass, and none of those it runs fails; so do 5 of the 10 probes.** The other 323 use something it
 does not run yet. The engine says so, `unsupported: <feature>`, and never passes such a fixture,
 not even one that expects a refusal: a refusal must be for the fixture's reason. It looks for
 unsupported features in the whole file before it checks a rule, so a refusal can't pass for a
@@ -63,12 +68,11 @@ it the to-do list:
 
 | Feature | Fixtures |
 |---|---|
-| the smaller options (`each`, `count`, `retry`, `maxInflight`, `gather`, `effect`, ...) | 108 |
+| the smaller options (`each`, `count`, `retry`, `maxInflight`, `gather`, `effect`, ...) | 111 |
 | composed neurons (`network`, a script under `outer/inner`) | 78 |
 | budgets (`budget`, `cost`, an injection's budget) | 69 |
 | the ground and its journal | 41 |
-| `human` and `http` neurons | 18 |
-| a shared process (`share`) | 14 |
+| `human` neurons | 17 |
 | observers | 7 |
 
 These figures move as features land.

@@ -24,6 +24,8 @@ struct Injection {
 struct ScriptCall {
     std::optional<Json> when;
     bool has_as = false;  // only a shared process's calls carry `as` or `args`
+    std::optional<std::string> as;
+    std::optional<std::vector<std::string>> args;
     int64_t after = 0;
     Json reply;
     bool ignore_term = false;

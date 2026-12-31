@@ -67,6 +67,8 @@ struct Proc {
     std::optional<WakeKey> ready_wake, end_wake, tick, pong, ping_hang, start_hang;
 };
 
+// The process of a `serve` neuron, or of every entry that shares one (SPEC 2.10), kept under
+// the first of them: its script, its notes, its restarts and its slots are that entry's.
 struct Serve {
     Proc* proc = nullptr;  // the current process
     int failed_starts = 0;
@@ -295,7 +297,7 @@ private:
             // Waiting work: dropped, and no cancel note (SPEC 6.3).
             drop(*w.input, w.neuron, "replaced", "waiting");
             if (w.state == Work::State::Held) unhold(w);
-            else std::erase(serves_[w.neuron].queue, &w);
+            else std::erase(serves_[lead(w.neuron)].queue, &w);
             w.state = Work::State::Done;
             closing.push_back(w.trace);
             return;
@@ -433,16 +435,23 @@ private:
         return Json::object({{"payload", *w.input->payload}, {"inputs", all}});
     }
 
+    // The first entry of a shared process, or the neuron itself.
+    size_t lead(size_t n) const { return net_.neurons[n].share_lead.value_or(n); }
+
+    // CONFORMANCE 5, 5.1: a shared process has one script, the first entry's, and its calls are
+    // told apart by `as` and `args`; a call of a neuron that is not shared never matches either.
     const ScriptCall& script_entry(const Work& w, const Json& value) {
-        const std::string& id = net_.neurons[w.neuron].id;
-        auto it = script_.find(id);
+        const Neuron& N = net_.neurons[w.neuron];
+        bool shared = N.share_lead.has_value();
+        auto it = script_.find(net_.neurons[lead(w.neuron)].id);
         if (it != script_.end())
-            for (auto& c : it->second.calls)
-                if (!c.used && !c.has_as && (!c.when || *c.when == value)) {
-                    c.used = true;
-                    return c;
-                }
-        throw HarnessFailure("no script entry for a call of " + id + " with the input " + value.dump());
+            for (auto& c : it->second.calls) {
+                if (c.used || (c.when && !(*c.when == value))) continue;
+                if (shared ? (c.as && *c.as != N.id) || (c.args && *c.args != N.share_args) : c.has_as) continue;
+                c.used = true;
+                return c;
+            }
+        throw HarnessFailure("no script entry for a call of " + N.id + " with the input " + value.dump());
     }
 
     // ---- level 0 (SPEC 3.1) ----------------------------------------------------
@@ -587,7 +596,7 @@ private:
         std::vector<std::pair<Proc*, int64_t>> started;
         int64_t zero = 0;
         for (size_t n = 0; n < net_.neurons.size(); n++) {
-            if (net_.neurons[n].kind != Kind::Serve) continue;
+            if (net_.neurons[n].kind != Kind::Serve || lead(n) != n) continue;
             Proc& p = new_proc(n);
             const Json* r = p.start.find("ready");
             if (r && r->is_bool() && !r->as_bool()) throw Refused(net_.neurons[n].id + " never says ready");
@@ -674,7 +683,7 @@ private:
     }
 
     void enqueue(Work& w) {
-        Serve& s = serves_[w.neuron];
+        Serve& s = serves_[lead(w.neuron)];
         if (s.failed) {
             error(w, "neuron failed to start", "start");
             finish(w);
@@ -682,7 +691,7 @@ private:
         }
         w.state = Work::State::Queued;
         s.queue.push_back(&w);
-        dispatch(w.neuron);
+        dispatch(lead(w.neuron));
     }
 
     // The queue's calls start while the process is ready and has a free slot (SPEC 3.2).

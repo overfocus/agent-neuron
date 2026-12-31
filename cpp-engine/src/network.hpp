@@ -33,6 +33,10 @@ struct Neuron {
     int64_t timeout = 30000;
     std::optional<int64_t> silence;  // SPEC 2.4: serve only
     std::vector<size_t> out;  // targets, in link order
+    // A shared process (SPEC 2.10): the first entry that names the same `share` file, and this
+    // entry's `args`, which ride on its signal lines instead of the command.
+    std::optional<size_t> share_lead;
+    std::vector<std::string> share_args;
 };
 
 struct Network {

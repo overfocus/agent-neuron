@@ -75,6 +75,13 @@ Script read_script(const Json* s) {
                 ScriptCall sc;
                 if (const Json* w = c.find("when")) sc.when = *w;
                 sc.has_as = c.has("as") || c.has("args");
+                if (const Json* as = c.find("as"); as && as->is_string()) sc.as = as->as_string();
+                if (const Json* args = c.find("args"); args && args->is_array()) {
+                    std::vector<std::string> v;
+                    for (const auto& a : args->items())
+                        if (a.is_string()) v.push_back(a.as_string());
+                    sc.args = v;
+                }
                 if (const Json* a = c.find("after")) sc.after = a->as_int();
                 if (const Json* r = c.find("reply")) sc.reply = *r;
                 if (!sc.reply.is_object()) throw HarnessFailure("a call entry needs a reply object");

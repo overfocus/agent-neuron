@@ -138,13 +138,12 @@ Fields fields_of(Side side, Kind kind) {
             return f;
         }
         case Side::File: {
-            Fields f{{"$schema", "version", "description", "timeout", "env", "cwd", "may"}, {"maxInflight", "effect", "each", "retry", "share"}, {}};
+            Fields f{{"$schema", "version", "description", "timeout", "env", "cwd", "may"}, {"maxInflight", "effect", "each", "retry"}, {}};
             f.allowed.insert(kind == Kind::Serve ? "serve" : "run");
             if (kind == Kind::Serve) {
                 f.allowed.insert("silence");
+                f.allowed.insert("share");
                 f.later.erase("maxInflight");
-            } else {
-                f.later.erase("share");
             }
             return f;
         }
@@ -165,6 +164,16 @@ struct Written {
     std::optional<std::vector<std::string>> env;
     std::optional<Json> may;
     std::vector<std::string> args;
+    bool share = false;
+};
+
+// What entries of one shared process must agree on (SPEC 2.10), each as laid over the file.
+struct Shaping {
+    std::string file;  // the neuron file, resolved
+    int64_t timeout = 0;
+    std::optional<int64_t> silence;
+    std::set<std::string> env;
+    std::map<std::string, std::set<std::string>> may;  // a member left out is []
 };
 
 // Reads the fields of one side into `out` and `w`; each value is checked by the rules of 2.4.
@@ -213,6 +222,10 @@ void read_fields(const Json& obj, Side side, Kind kind, const Version& version, 
             need_minor(version, 0, 5, "may");
             check_may(v, where);
             w.may = v;
+        } else if (k == "share") {
+            need_minor(version, 0, 15, "share");
+            if (!(v.is_bool() && v.as_bool())) throw Invalid(where + ": share must be true");
+            w.share = true;
         } else if (k == "args") {
             need_minor(version, 0, 10, "args");
             w.args = literals(v, where + ": args");
@@ -246,7 +259,8 @@ fs::path beside(const fs::path& dir, const Json& rel) { return (dir / rel.as_str
 
 // An entry that names a neuron's file (SPEC 2.10): the file by its own rules, the entry by its
 // own, then the entry laid over the file, asking only for less.
-Neuron read_entry(const Json& n, const Version& version, const fs::path& dir, const std::string& where, Neuron out) {
+Neuron read_entry(const Json& n, const Version& version, const fs::path& dir, const std::string& where, Neuron out,
+                  std::optional<Shaping>& shaping) {
     need_minor(version, 0, 6, "neuron");
     const Json& path = *n.find("neuron");
     if (!is_literal(path) || path.as_string().empty()) throw Invalid(where + ": neuron must be a path");
@@ -296,11 +310,28 @@ Neuron read_entry(const Json& n, const Version& version, const fs::path& dir, co
     }
     out.timeout = ew.timeout.value_or(file_timeout);
     out.silence = ew.silence ? ew.silence : fw.silence;
-    for (const auto& a : ew.args) out.command.push_back(a);  // appended after the file's own
+    if (!fw.share) {
+        for (const auto& a : ew.args) out.command.push_back(a);  // appended after the file's own
+        return out;
+    }
+    // One process has one command: the entry's args ride on its signal lines (SPEC 2.10, 3.2).
+    out.share_args = ew.args;
+    Shaping s;
+    std::error_code ec;
+    fs::path resolved = fs::weakly_canonical(file_path, ec);
+    s.file = (ec ? file_path : resolved).string();
+    s.timeout = out.timeout;
+    s.silence = out.silence;
+    for (const auto& e : ew.env ? *ew.env : fw.env.value_or(std::vector<std::string>{})) s.env.insert(e);
+    if (const auto& may = ew.may ? ew.may : fw.may)
+        for (const auto& [member, list] : may->members())
+            for (const auto& e : list.items()) s.may[member].insert(e.as_string());
+    for (auto it = s.may.begin(); it != s.may.end();) it = it->second.empty() ? s.may.erase(it) : std::next(it);
+    shaping = s;
     return out;
 }
 
-Neuron read_neuron(const Json& n, const Version& version, const fs::path& dir, size_t at) {
+Neuron read_neuron(const Json& n, const Version& version, const fs::path& dir, size_t at, std::optional<Shaping>& shaping) {
     std::string where = "neurons[" + std::to_string(at) + "]";
     if (!n.is_object()) throw Invalid(where + " must be an object");
     const Json* id = n.find("id");
@@ -314,7 +345,7 @@ Neuron read_neuron(const Json& n, const Version& version, const fs::path& dir, s
         (void)v;
         kinds += kKinds.count(k) > 0;
     }
-    if (n.has("neuron")) return read_entry(n, version, dir, where, out);
+    if (n.has("neuron")) return read_entry(n, version, dir, where, out, shaping);
     if (kinds != 1) throw Invalid(where + " must have exactly one kind field");
     for (const char* k : {"http", "human", "network"})
         if (n.has(k)) throw Unsupported(std::string("the kind ") + k);
@@ -366,6 +397,7 @@ void certain_errors(const Json& file, const fs::path& dir) {
         if (!f || !f->is_object()) continue;
         auto kind = file_kind(*f);
         if (n.has("args") && kind && (*kind == "http" || *kind == "human")) throw Invalid(where + ": args adds to a command, and its file has none");
+        if (f->has("share") && kind && *kind != "serve") throw Invalid(path->as_string() + ": share is only for a serve neuron's file");
     }
 }
 
@@ -422,10 +454,26 @@ Network check_network(const Json& file, const std::string& dir) {
 
     const Json* neurons = file.find("neurons");
     if (!neurons || !neurons->is_array() || neurons->items().empty()) throw Invalid("neurons must be an array of at least one neuron");
+    std::vector<std::optional<Shaping>> shapings;
     for (size_t i = 0; i < neurons->items().size(); i++) {
-        Neuron n = read_neuron(neurons->items()[i], version, dir, i);
+        std::optional<Shaping> shaping;
+        Neuron n = read_neuron(neurons->items()[i], version, dir, i, shaping);
         if (net.index(n.id)) throw Invalid("the id " + n.id + " is used twice");
         net.neurons.push_back(std::move(n));
+        shapings.push_back(std::move(shaping));
+    }
+    // SPEC 2.10: the entries that name one shared file are one process, and agree on what shapes it.
+    for (size_t i = 0; i < shapings.size(); i++) {
+        if (!shapings[i]) continue;
+        for (size_t j = 0; j <= i; j++) {
+            if (!shapings[j] || shapings[j]->file != shapings[i]->file) continue;
+            const Shaping &a = *shapings[j], &b = *shapings[i];
+            const char* differs = a.timeout != b.timeout ? "timeout" : a.silence != b.silence ? "silence" : a.env != b.env ? "env" : a.may != b.may ? "may" : nullptr;
+            if (differs)
+                throw Invalid("neuron " + net.neurons[i].id + " shares a process with " + net.neurons[j].id + " and differs from it in " + differs);
+            net.neurons[i].share_lead = j;
+            break;
+        }
     }
 
     std::set<std::pair<size_t, size_t>> seen;
