@@ -462,6 +462,34 @@ fn a_person_on_a_team_signs_too_but_not_with_a_run_file() {
     assert_eq!(run.ends().trim(), "sign it");
 }
 
+#[test]
+fn a_signed_yes_to_a_plan_starts_that_plan_once() {
+    let t = Table::new();
+    t.write("up.sh", "cat >> did; echo '\"done\"'");
+    t.write("up.neuron.json", r#"{"version":"1.1","run":["/bin/sh","up.sh"],"effect":true}"#);
+    t.write("helpers.json", r#"{"version":"1.1","helpers":{"up":{"neuron":"up.neuron.json"}}}"#);
+    let net = r#"{"version":"1.1","neurons":[{"id":"s","source":true},{"id":"lead","human":true},
+{"id":"team","network":{"helpers":"helpers.json","most":1},"effect":true}],
+"links":[{"from":"s","to":"lead"},{"from":"lead","to":"team"}]}"#;
+    t.write("n.json", net);
+    let plan = r#"{"neurons":[{"id":"x","helper":"up"}],"links":[],"entry":"x","exit":"x"}"#;
+    t.write(
+        "in.jsonl",
+        &format!(r#"{{"at":0,"source":"s","payload":{{"network":{plan},"input":"ship"}}}}"#),
+    );
+    let mut run = t.run_again();
+    let ask = run.ask(1);
+    t.answer(&ask, "ann", APPROVE);
+    assert_eq!(run.ends().trim(), "done");
+    assert_eq!(t.read("did").trim(), "\"ship\"");
+    // Its yes is used up: the run started again asks anew.
+    let mut run = t.run_again();
+    assert_ne!(run.ask(1), ask);
+    run.waits();
+    assert_eq!(t.read("did").trim(), "\"ship\"");
+    run.dies();
+}
+
 // -- A restart (step 3) -------------------------------------------------------
 
 impl Run<'_> {

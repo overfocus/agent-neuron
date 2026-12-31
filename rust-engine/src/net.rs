@@ -2185,6 +2185,10 @@ fn judged(team: &Team, input: &Value) -> Result<Plan, String> {
         Some(k) => Err(format!("{who} may not say '{k}'")),
         None => Ok(()),
     };
+    // A person's yes to a plan comes as text (3.4), so text that holds the same
+    // JSON is the same input (decision 0051).
+    let read = input.as_str().and_then(|text| crate::json::parse(text).ok());
+    let input = read.as_ref().unwrap_or(input);
     let (Value::Obj(_), Some(said), Some(given)) = (input, input.get("network"), input.get("input")) else {
         return Err("the input of a team is an object with network and input".into());
     };

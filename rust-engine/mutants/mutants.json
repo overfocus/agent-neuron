@@ -846,5 +846,15 @@
       "team",
       "check_says_what_is_wrong"
     ]
+  },
+  {
+    "name": "a team: a person's yes is not read as the plan",
+    "file": "src/net.rs",
+    "edits": [
+      [
+        "let input = read.as_ref().unwrap_or(input);",
+        "let input = read.as_ref().filter(|_| false).unwrap_or(input);"
+      ]
+    ]
   }
 ]
