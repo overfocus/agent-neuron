@@ -3,6 +3,26 @@
 One section per release (a tag `v0.N.P` on `main`, [decision 0029](docs/decisions/0029-release-identity.md)).
 What each release speaks is in [docs/VERSIONS.md](docs/VERSIONS.md).
 
+## v0.24.0 (2026-12-31)
+
+Specification 1.0; network format 1.1, up from 0.16; trace 1; level 1 protocol 1; peer wire 2. 548 fixtures.
+
+The specification is no longer a draft, limits hold on Linux and on other machines, a budget can count what was really spent, and a team can be made during a run.
+
+**Update if you use `--confine`.** In every earlier release that has it, a program that was missing when a confined run started, and that another neuron put there during the run, ran
+held to nothing. It is not started now.
+
+- **The specification is 1.0** ([decision 0048](docs/decisions/0048-version-1-0.md)). A network file that is valid stays valid and means the same in every 1.N. Files that say `0` or
+  `"0.N"` keep working unchanged. An engine from before this release refuses `"1.0"`. The engine itself stays at 0.x: its commands may still change.
+- **`run --confine` works on Linux** ([decision 0047](docs/decisions/0047-limits-that-hold.md)), with nothing to install and no root. It needs kernel 6.12 or newer and refuses an older one. There,
+  a file or folder that a `may` names must exist before the run, and a program can start only programs it may read.
+- **Confinement reaches other machines.** `peer --confine <file>` holds every program the peer starts, and `run --confine` now goes with `--peers`: the run is refused before anything starts if a peer
+  does not confine or cannot hold one of its programs. A peer takes the caller's word for what a program may touch, so its token is still worth guarding.
+- **What a call really used** (0047, format 0.17). With `"claims": true` on its entry, a `run` program may write `{"cents":127}` to descriptor 3 and a `serve` program may add `used` to its
+  reply. The rest of the reservation goes back to the budget; more than was reserved comes out of what is left. A peer from before this release refuses such a call: update it.
+- **A team made during a run** ([decision 0049](docs/decisions/0049-a-team-made-during-a-run.md), SPEC 2.12, format 1.1). A `network` neuron may take its file from its input: a plan that arranges helpers
+  from a list you approved. It can add no program, permission or money, and a plan that breaks a rule fails with the new code `plan` before anything starts.
+
 ## v0.23.0 (2026-12-29)
 
 Format minor 0.16, unchanged; trace 1; level 1 protocol 1; peer wire 2. 506 fixtures, unchanged.
