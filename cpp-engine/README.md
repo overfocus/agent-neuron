@@ -41,13 +41,16 @@ Flat networks of `source`, `run` and `serve` neurons on the virtual clock of CON
   start, `re` and the slots of `maxInflight`, the queue, `cancel` and the slot a cancelled call
   keeps, pings and pongs, hangs, crashes, restarts with their backoff and the failed neuron, junk
   lines, lines over 1 MiB, protocol errors, and a reply's `to` and `replaces`.
+- **`silence`** (2.4, 3.2): it stands for `timeout` for the ready, a ping and a cancel; a neuron
+  with it is pinged while it works, and any message it writes while a ping is unanswered puts the
+  hang off; its `timeout` may then be a week.
 - **Events:** the event order of 6.2, the process notes of 6.3, `finished` events (7.2) and the
   live-stream check (CONFORMANCE 3.6).
 
 `check` reads the JSON strictly (SPEC 2: no repeated name, no `01`, UTF-8) and applies the schema's
 rules and those of 2.7 that these kinds need, the format's minor (2.1.1) included.
 
-**168 of the 553 fixtures pass, and none of those it runs fails; so do 5 of the 10 probes.** The other 385 use something it
+**179 of the 553 fixtures pass, and none of those it runs fails; so do 5 of the 10 probes.** The other 374 use something it
 does not run yet. The engine says so, `unsupported: <feature>`, and never passes such a fixture,
 not even one that expects a refusal: a refusal must be for the fixture's reason. It looks for
 unsupported features in the whole file before it checks a rule, so a refusal can't pass for a
@@ -56,7 +59,7 @@ it the to-do list:
 
 | Feature | Fixtures |
 |---|---|
-| the smaller options (`each`, `count`, `gather`, `maxInflight`, `effect`, `silence`, `retry`, `may`, ...) | 113 |
+| the smaller options (`each`, `count`, `gather`, `maxInflight`, `effect`, `retry`, `may`, ...) | 102 |
 | composed neurons (`network`, a script under `outer/inner`) | 78 |
 | budgets (`budget`, `cost`, an injection's budget) | 69 |
 | a neuron's own file (`neuron`) | 62 |

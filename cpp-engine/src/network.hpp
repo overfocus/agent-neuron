@@ -31,6 +31,7 @@ struct Neuron {
     int64_t within = 10000;
     std::optional<int64_t> max_hops;
     int64_t timeout = 30000;
+    std::optional<int64_t> silence;  // SPEC 2.4: serve only
     std::vector<size_t> out;  // targets, in link order
 };
 

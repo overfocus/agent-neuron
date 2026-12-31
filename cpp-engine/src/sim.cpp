@@ -577,8 +577,9 @@ private:
         return m->as_int();
     }
 
-    // A `serve` neuron's limit for its ready, a ping and a cancel: its timeout (no `silence` yet).
-    int64_t silence(size_t n) const { return net_.neurons[n].timeout; }
+    // A `serve` neuron's limit for its ready, a ping and a cancel: its `silence`, or its timeout
+    // without one (SPEC 2.4, 3.2).
+    int64_t silence(size_t n) const { return net_.neurons[n].silence.value_or(net_.neurons[n].timeout); }
 
     // CONFORMANCE 4.2: every serve program starts first, in the network's order; time zero is
     // the instant the last of them said ready.
@@ -637,8 +638,10 @@ private:
             pp->tick.reset();
             if (!pp->up) return;
             schedule_tick(*pp, due + options_.ping_every);
-            // Only when nothing is running, and never while an earlier ping is unanswered.
-            if (!pp->slots.empty() || pp->ping_out) return;
+            // Only when nothing is running (a neuron with `silence` is pinged while it works too),
+            // and never while an earlier ping is unanswered.
+            bool busy = !pp->slots.empty() && !net_.neurons[pp->neuron].silence;
+            if (busy || pp->ping_out) return;
             ping(*pp);
         });
     }
@@ -658,6 +661,12 @@ private:
                 serves_[pp->neuron].failed_starts = 0;  // SPEC 3.2: a pong clears f
             });
         }
+        wait_for_pong(p);
+    }
+
+    void wait_for_pong(Proc& p) {
+        cancel(p.ping_hang);
+        Proc* pp = &p;
         p.ping_hang = schedule(now_ + silence(p.neuron), [this, pp] {
             pp->ping_hang.reset();
             if (pp->up && pp->ping_out) down(*pp, true, true);  // no pong in time: a hang
@@ -829,6 +838,9 @@ private:
             }
             return;
         }
+        // SPEC 3.2 `silence`: while a ping is unanswered, every message (never junk) starts the
+        // wait for its pong again.
+        if (p.ping_out && net_.neurons[p.neuron].silence) wait_for_pong(p);
         const std::string& t = type->as_string();
         const Json& m = line.object;
         if (t == "error" && !m.has("re")) {

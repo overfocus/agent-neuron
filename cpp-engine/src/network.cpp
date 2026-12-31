@@ -80,7 +80,7 @@ void check_at(const Json& at, const std::string& where) {
 
 // Fields the schema knows that this engine does not run yet.
 const std::set<std::string> kLaterKinds = {"http", "human", "network", "neuron"};
-const std::set<std::string> kLaterOptions = {"maxInflight", "cost", "claims", "effect", "each", "gather", "count", "may", "retry", "silence", "args"};
+const std::set<std::string> kLaterOptions = {"maxInflight", "cost", "claims", "effect", "each", "gather", "count", "may", "retry", "args"};
 
 Neuron read_neuron(const Json& n, const Version& version, size_t at) {
     std::string where = "neurons[" + std::to_string(at) + "]";
@@ -141,8 +141,12 @@ Neuron read_neuron(const Json& n, const Version& version, size_t at) {
         } else if (k == "maxHops") {
             out.max_hops = int_in(v, where + ": maxHops", 0, INT64_MAX >> 11);
         } else if (k == "timeout") {
-            // SPEC 2.4: a day on run; an hour on serve without silence.
-            out.timeout = int_in(v, where + ": timeout", 1, out.kind == Kind::Serve ? 3600000 : 86400000);
+            // SPEC 2.4: a day on run; a week on serve with silence, an hour without (checked below).
+            out.timeout = int_in(v, where + ": timeout", 1, out.kind == Kind::Serve ? 604800000 : 86400000);
+        } else if (k == "silence") {
+            if (out.kind != Kind::Serve) throw Invalid(where + ": silence is an option of serve neurons only");
+            need_minor(version, 0, 16, "silence");
+            out.silence = int_in(v, where + ": silence", 1, 3600000);
         } else if (k == "env") {
             static const std::regex name(R"(^[A-Za-z_][A-Za-z0-9_]*$)");
             if (!v.is_array()) throw Invalid(where + ": env must be an array of names");
@@ -159,6 +163,8 @@ Neuron read_neuron(const Json& n, const Version& version, size_t at) {
         }
     }
     if (n.has("within") && !n.has("threshold")) throw Invalid(where + ": within needs threshold");
+    if (out.kind == Kind::Serve && !out.silence && out.timeout > 3600000)
+        throw Invalid(where + ": a serve neuron's timeout is at most 3600000 without silence");
     return out;
 }
 
