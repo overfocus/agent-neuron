@@ -124,8 +124,8 @@
     "file": "src/engine.rs",
     "edits": [
       [
-        "            let held = self.places.entry(node).or_default();\n            if held.len() as u64 >= limit {",
-        "            let held = self.places.entry(node).or_default();\n            if held.len() as u64 > limit {"
+        "            let held = self.places.entry(self.nodes[node].places).or_default();\n            if held.len() as u64 >= limit {",
+        "            let held = self.places.entry(self.nodes[node].places).or_default();\n            if held.len() as u64 > limit {"
       ]
     ]
   },
@@ -144,7 +144,7 @@
     "file": "src/engine.rs",
     "edits": [
       [
-        "if matches!(code, \"budget\" | \"start\") || w.stale_marked",
+        "if matches!(code, \"budget\" | \"plan\" | \"start\") || w.stale_marked",
         "if matches!(code, \"start\") || w.stale_marked"
       ]
     ]

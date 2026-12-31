@@ -1,6 +1,6 @@
 # agent-neuron specification, version 1.0
 
-Status: stable since 2026-12-31 ([decision 0048](decisions/0048-version-1-0.md)). What 1.0 promises, for every version 1.N:
+Status: stable. Version 1.0 since 2026-12-31 ([decision 0048](decisions/0048-version-1-0.md)). What 1.0 promises, for every version 1.N:
 
 - **A file that is valid stays valid and means the same.** That holds for a network file and a neuron file of `"1.0"`, and of `0` or
   `"0.N"` from before it (2.1.1).
