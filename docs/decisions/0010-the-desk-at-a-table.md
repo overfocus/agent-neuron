@@ -52,7 +52,8 @@ Without `--grants` the desk behaves as 0008 has it, byte for byte on the answer 
 
 - **Durable state.** The record dies with the run, as 0008's desk does. Item 2 of the build order.
 - **Inner human neurons.** A human neuron inside a composed instance asks as `box/who`; grants name only the outer
-  network's human neurons, so such an item is answerable by the owner alone.
+  network's human neurons, so such an item is answerable by the owner alone. *(Grants name them by that path since
+  [decision 0051](0051-reaching-people.md).)*
 - **Identity.** A token is a bearer secret on 127.0.0.1. An org's directory, sign-in or a hosted desk is later;
   the grant file is the seam it would fill.
 - **Weights.** Every grant is equal; a vote's weight waits on link strength (SPEC Appendix B).

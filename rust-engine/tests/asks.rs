@@ -428,6 +428,40 @@ fn a_run_that_could_never_take_the_answers_does_not_start() {
     t.refused(&both, "list no key to sign");
 }
 
+#[test]
+fn a_person_on_a_team_signs_too_but_not_with_a_run_file() {
+    let t = Table::new();
+    t.write("legal.neuron.json", r#"{"version":"1.1","human":true}"#);
+    t.write(
+        "helpers.json",
+        r#"{"version":"1.1","helpers":{"legal":{"neuron":"legal.neuron.json"}}}"#,
+    );
+    t.write(
+        "n.json",
+        r#"{"version":"1.1","neurons":[{"id":"s","source":true},{"id":"team","network":{"helpers":"helpers.json","most":1}}],
+"links":[{"from":"s","to":"team"}]}"#,
+    );
+    let plan = r#"{"neurons":[{"id":"x","helper":"legal"}],"links":[],"entry":"x","exit":"x"}"#;
+    let input = r#"{"proposal":"sign it"}"#;
+    t.write(
+        "in.jsonl",
+        &format!(r#"{{"at":0,"source":"s","payload":{{"network":{plan},"input":{input}}}}}"#),
+    );
+    t.write("grants.json", &t.read("grants.json").replace("\"lead\"", "\"team/legal\""));
+    let both = ["--grants", "grants.json", "--asks", "asks"];
+    t.refused(
+        &[&both[..], &["--run-file", "f"]].concat(),
+        "'team/legal' takes signed answers only and is inside",
+    );
+    assert!(!t.dir.join("f").exists(), "a refused run leaves no run file");
+    let mut run = t.run();
+    let ask = run.ask(1);
+    assert_eq!(text(&run.said("desk ask: ", 1)[0], "neuron"), "team/legal");
+    assert!(run.post("desk: ", r#"{"item":"i-1","kind":"approve"}"#).starts_with("HTTP/1.1 403"));
+    t.answer(&ask, "bob", APPROVE);
+    assert_eq!(run.ends().trim(), "sign it");
+}
+
 // -- A restart (step 3) -------------------------------------------------------
 
 impl Run<'_> {

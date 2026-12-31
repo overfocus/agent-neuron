@@ -4,6 +4,7 @@
 // a timed-out one; the token, Host and Origin refusals; the page's nonce CSP
 // and its values-as-text; and a human inside a composed instance. The page's
 // own script is the surface a browser drives, behind exactly this API.
+use rust_engine::json;
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
@@ -1027,6 +1028,126 @@ fn desk_grants_that_name_no_human_neuron_refuse_the_run() {
         assert!(run.err().contains(says), "{} -> {}", grants, run.err());
         assert!(!run.err().contains("desk: "), "{}", run.err());
     }
+}
+
+/// A person in a file in a file, one on a team's list, and one of the network's own (decision 0051).
+fn inside(temp: &Temp) -> PathBuf {
+    let relay = |id: &str| format!(r#"{{"id":"{id}","run":["python3","{}"]}}"#, progs("echo.py"));
+    let file = |entry: &str, exit: &str, neurons: String| {
+        format!(r#"{{"version":0,"entry":"{entry}","exit":"{exit}","neurons":[{neurons}],"links":[{{"from":"{entry}","to":"{exit}"}}]}}"#)
+    };
+    temp.write(
+        "low.json",
+        &file("e", "who", format!(r#"{},{{"id":"who","human":true}}"#, relay("e"))),
+    );
+    temp.write(
+        "mid.json",
+        &file("m", "low", format!(r#"{},{{"id":"low","network":"low.json"}}"#, relay("m"))),
+    );
+    temp.write("legal.neuron.json", r#"{"version":"1.1","human":true}"#);
+    temp.write(
+        "up.neuron.json",
+        &format!(r#"{{"version":"1.1","run":["python3","{}"]}}"#, progs("echo.py")),
+    );
+    temp.write(
+        "helpers.json",
+        r#"{"version":"1.1","helpers":{"legal":{"neuron":"legal.neuron.json"},"up":{"neuron":"up.neuron.json"}}}"#,
+    );
+    temp.write(
+        "network.json",
+        r#"{"version":"1.1","neurons":[{"id":"src","source":true},{"id":"plan","source":true},{"id":"own","human":true},
+{"id":"box","network":"mid.json"},{"id":"team","network":{"helpers":"helpers.json","most":2}}],
+"links":[{"from":"src","to":"box"},{"from":"plan","to":"team"},{"from":"src","to":"own"}]}"#,
+    )
+}
+
+#[test]
+fn desk_grants_name_a_person_inside_by_path() {
+    let temp = Temp::new("innergrants");
+    let net = inside(&temp);
+    // The plan calls the lawyer by the name of somebody else who may answer.
+    let plan = r#"{"network":{"neurons":[{"id":"own","helper":"legal"}],"links":[],"entry":"own","exit":"own"},"input":"text"}"#;
+    let inputs = inputs_file(&temp, &[("0", "src", "\"say\""), ("0", "plan", plan)]);
+    let grants = temp.write(
+        "grants.json",
+        r#"{"version":0,"people":[{"id":"kit","answers":["box/low/who"]},{"id":"rue","answers":["team/legal"]}]}"#,
+    );
+    let mut run = Run::start(&temp, &net, &inputs, &["--grants", grants.to_str().unwrap()]);
+    let (port, owner) = run.desk();
+    let people = run.people();
+    let state = wait_items(&mut run, port, &owner, 3);
+    let state = json::parse(&state).expect("the state");
+    let id = |neuron: &str| {
+        let items = state.get("items").and_then(|i| i.as_arr()).expect("items");
+        let of = |i: &&json::Value| i.get("neuron").and_then(|n| n.as_str()) == Some(neuron);
+        let item = items
+            .iter()
+            .find(of)
+            .unwrap_or_else(|| panic!("no item of {neuron}: {}", json::write(&state)));
+        item.get("id").and_then(|i| i.as_str()).expect("an id").to_string()
+    };
+    assert!(run.err().contains(r#"desk owner: {"neurons":["own"]}"#), "{}", run.err());
+    let said = |token: &str, item: &str| post(port, token, &format!(r#"{{"item":"{item}","kind":"approve"}}"#)).code;
+    let (kit, rue) = (token_of(&people, "kit"), token_of(&people, "rue"));
+    for (token, item) in [(&kit, "team/legal"), (&rue, "box/low/who"), (&rue, "own"), (&kit, "own")] {
+        assert_eq!(said(token, &id(item)), 403, "{item}");
+    }
+    for (token, item) in [(&kit, "box/low/who"), (&rue, "team/legal"), (&owner, "own")] {
+        assert_eq!(said(token, &id(item)), 200, "{item}");
+    }
+    assert!(run.wait().success(), "{}", run.err());
+}
+
+#[test]
+fn desk_grants_refuse_a_path_that_is_no_person() {
+    let temp = Temp::new("badpaths");
+    let net = inside(&temp);
+    let inputs = inputs_file(&temp, &[("0", "src", "\"x\"")]);
+    for path in [
+        "who",
+        "low/who",
+        "box",
+        "box/",
+        "/own",
+        "own/",
+        "box/who",
+        "box/low",
+        "box/low/e",
+        "box/low/who/",
+        "box//low/who",
+        "own/who",
+        "team",
+        "team/up",
+        "team/other",
+        "team/legal/x",
+        "",
+    ] {
+        let g = temp.write(
+            "grants.json",
+            &format!(r#"{{"version":0,"people":[{{"id":"kit","answers":["{path}"]}}]}}"#),
+        );
+        let mut run = Run::start(&temp, &net, &inputs, &["--grants", g.to_str().unwrap()]);
+        assert!(!run.wait().success(), "{path}");
+        assert!(
+            run.err().contains(&format!("'{path}', which is not a human neuron")),
+            "{path}: {}",
+            run.err()
+        );
+        assert!(!run.err().contains("desk: "), "{}", run.err());
+    }
+    // A composed neuron on a peer is not read by this run, though the same file is read for one that is here.
+    let text = std::fs::read_to_string(&net).unwrap();
+    let net = temp.write(
+        "network.json",
+        &text.replace(r#"{"id":"own","#, r#"{"id":"near","network":"low.json"},{"id":"own","#),
+    );
+    let peers = r#"{"version":0,"self":"a","peers":[{"name":"b","address":"127.0.0.1:9","token":"0123456789abcdef0123456789abcdef"}],"placement":{"box/low":"b"}}"#;
+    let peers = temp.write("peers.json", peers);
+    let g = temp.write("grants.json", r#"{"version":0,"people":[{"id":"kit","answers":["box/low/who"]}]}"#);
+    let args = ["--grants", g.to_str().unwrap(), "--peers", peers.to_str().unwrap()];
+    let mut run = Run::start(&temp, &net, &inputs, &args);
+    assert!(!run.wait().success());
+    assert!(run.err().contains("'box/low/who', which is not a human neuron"), "{}", run.err());
 }
 
 #[test]

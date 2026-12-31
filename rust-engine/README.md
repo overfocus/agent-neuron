@@ -293,7 +293,9 @@ end-to-end one.
 
 - `run … --grants <grants.json>`: `{"version": 0, "people": [{id, name?,
   roles?, answers}]}`, closed; every `answers` entry must be a human neuron
-  of the network, or the run is refused before the desk opens. Each person
+  of the network, or the run is refused before the desk opens. One inside is
+  named by its path, `box/who` or `team/legal` (decision 0051). A line `desk
+  owner: {neurons}` names those nobody was granted. Each person
   gets a token of their own, printed as `desk person: {id, name, roles,
   url}` after the `desk:` line; the run's token stays the owner's.
 - The POST checks the grants: the item's neuron must be granted and the

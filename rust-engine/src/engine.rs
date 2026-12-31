@@ -4924,6 +4924,29 @@ impl Engine {
         self.desk.as_ref().map(|d| d.people_lines()).unwrap_or_default()
     }
 
+    /// The people whom the grants let nobody answer for: `desk owner: {neurons}`.
+    /// Only the run's own address answers their questions.
+    pub fn desk_owner_line(&self) -> Option<String> {
+        let desk = self.desk.as_ref()?;
+        let mut left: Vec<&str> = Vec::new();
+        for n in self
+            .nodes
+            .iter()
+            .filter(|n| matches!(n.kind, Kind::Human) && !desk.granted(&n.prog))
+        {
+            if !left.contains(&n.prog.as_str()) {
+                left.push(&n.prog);
+            }
+        }
+        let names = left.iter().map(|n| Value::Str(n.to_string())).collect();
+        (!left.is_empty()).then(|| {
+            format!(
+                "desk owner: {}",
+                json::write(&json::Obj::new().set("neurons", Value::Arr(names)).build())
+            )
+        })
+    }
+
     // -- The reply step (SPEC 4.3, 4.4) -------------------------------------
 
     /// A call that ends in a reply: the commit just before the outcome event,

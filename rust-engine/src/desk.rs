@@ -255,13 +255,14 @@ impl Grants {
         Ok(Grants { people: out })
     }
 
-    /// Every neuron a grant names must be one of the run's human neurons.
-    pub fn check_against(&self, humans: &[String]) -> Result<(), String> {
+    /// Every neuron a grant names must be one of the run's human neurons, one
+    /// inside a composed neuron or a team by its path (decision 0051).
+    pub fn check_against(&self, is_person: impl Fn(&str) -> bool) -> Result<(), String> {
         for p in &self.people {
             for n in &p.answers {
-                if !humans.contains(n) {
+                if !is_person(n) {
                     return Err(format!(
-                        "the grants let '{}' answer '{}', which is not a human neuron of the network",
+                        "the grants let '{}' answer '{}', which is not a human neuron of the network (one inside is named by its path, as in 'box/who')",
                         p.id, n
                     ));
                 }
@@ -681,6 +682,12 @@ impl Desk {
     /// The page's address: `http://127.0.0.1:<port>/?token=<token>`.
     pub fn url(&self) -> &str {
         &self.url
+    }
+
+    /// May somebody but the owner answer `neuron`? Without grants the owner is all there is.
+    pub fn granted(&self, neuron: &str) -> bool {
+        let people = &self.shared.people;
+        people.is_empty() || people.iter().any(|p| p.answers.iter().any(|n| n == neuron))
     }
 
     /// One stderr line per person of the grants, with their own address:

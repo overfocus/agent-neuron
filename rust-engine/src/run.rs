@@ -157,13 +157,10 @@ pub fn run_inspected(
     }
     if let Some(g) = &opts.grants {
         let grants = crate::desk::Grants::load(g).map_err(|e| format!("cannot run: the grants {e}"))?;
-        let humans: Vec<String> = outer
-            .nodes
-            .iter()
-            .filter(|n| matches!(n.kind, crate::net::Kind::Human))
-            .map(|n| n.id.clone())
-            .collect();
-        grants.check_against(&humans).map_err(|e| format!("cannot run: {e}"))?;
+        let placed = |path: &str| peers.as_ref().is_some_and(|p| p.place(path, false).is_some());
+        grants
+            .check_against(|path| crate::net::is_person(&outer, &base, &files, &placed, path))
+            .map_err(|e| format!("cannot run: {e}"))?;
         let signed = grants.signed().map_err(|e| format!("cannot run: {e}"))?;
         match &opts.asks {
             Some(_) if signed.is_empty() => return Err("cannot run: --asks, and the grants list no key to sign an answer with".into()),
@@ -217,7 +214,7 @@ pub fn run_inspected(
     if let Some(line) = eng.desk_line() {
         crate::host::say(&line);
     }
-    for line in eng.desk_people_lines() {
+    for line in eng.desk_people_lines().into_iter().chain(eng.desk_owner_line()) {
         crate::host::say(&line);
     }
     if let Some((paths, sink)) = inspect {
