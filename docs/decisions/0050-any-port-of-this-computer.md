@@ -1,6 +1,6 @@
 # Decision record 0050: any port of this computer (2026-12-31)
 
-**Status: decided (Kevin, 2026-12-31): every proposal, as the answers below say. Being built, and stopped at a finding** that the answers did not know of: see the next part. The SPEC is not changed yet.
+**Status: decided (Kevin, 2026-12-31): every proposal, as the answers below say. Built on a branch.** Building it showed that macOS cannot hold one part of it, and Kevin decided what then: see the next part.
 
 ## Found while building: macOS does not hold a listener to this computer (2026-12-31)
 
@@ -13,7 +13,10 @@ a program that itself asks for `127.0.0.1` stays on it. The port is held; the ad
 - Linux does hold it: the supervisor sees the address.
 - An earlier version of this record said that macOS keeps out what does not come from this computer. That check was wrong: its server had stopped after the first connection.
 
-With `localhost:*` it matters more: any test that starts a server without an address, Node's default, is open to the network while it runs, as it is without the hold. **What to do is for Kevin.**
+With `localhost:*` it matters more: any test that starts a server without an address, Node's default, is open to the network while it runs, as it is without the hold. 
+
+**The answer (Kevin, 2026-12-31): allow it on macOS, and say so plainly.** Or the entry is refused there, as 2.9 asked for one that cannot be held, and then no held program on a Mac could be a server. SPEC 2.9
+now lets an engine that cannot tell the addresses apart hold the port alone, and it must say so before it starts such a program. The Rust engine writes one line on stderr.
 
 ## Where the question comes from
 
@@ -110,3 +113,13 @@ Yes to all four, as proposed.
 - **Holding the agents themselves.** On a Mac a held Claude Code does not find its login, and Chrome does not start. That needs a record of its own.
 - **Holding `npm install`**, which runs other people's code and needs the registry. Not tried.
 - **UDP**, and any port of another machine.
+
+## As built (2026-12-31)
+
+- SPEC 2.1.1, 2.4, 2.9 and Appendix C, both schemas, `check`, four fixtures (552), `confine.rs`, `hold.rs`, and `tests/progs/ports.pl`, whose cases are each tried free and held.
+- **On Linux a server that names no address is put on `127.0.0.1`** only by a `localhost:*` grant. With `localhost:8080` it is still refused, as before. A server on `::` that takes both kinds of address gets
+  `127.0.0.1` in its IPv6 form, and one that takes IPv6 only gets `::1`.
+- **A peer from before this refuses the run** before anything starts: tried with v0.24.0 ("'s' may use 'localhost:*', which has no port"). An older engine refuses the file.
+- **For a placed program the line about macOS is on the peer's stderr**, not on that of the run.
+
+Tried on macOS 26.3, arm64, and on Debian 13, kernel 6.12, arm64, emulated, as an ordinary user. Not tried: x86-64, and a second machine reaching a Mac.

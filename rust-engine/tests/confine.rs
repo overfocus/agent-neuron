@@ -383,10 +383,33 @@ fn any_port_of_this_machine_is_what_it_says_and_no_more() {
     }
 }
 
-/// A server that names no address listens on every one. Free, it is reached at
-/// the machine's own network address; held to `localhost:*`, at 127.0.0.1 alone.
+/// macOS cannot hold a listener's address, and says so before it starts one.
+/// Nothing is said on Linux, nor of a program that does not listen.
 #[test]
-fn a_server_that_names_no_address_is_reached_from_this_machine_only() {
+fn a_run_says_when_the_address_of_a_listener_is_not_held() {
+    let temp = Temp::new("says");
+    let words = "macOS holds the port and not the address";
+    for (may, says) in [
+        ("\"listen\": [\"localhost:*\"]", true),
+        ("\"listen\": [\"127.0.0.1:8080\"]", true),
+        ("\"listen\": [\"0.0.0.0:8080\"]", false),
+        ("\"connect\": [\"localhost:*\"]", false),
+    ] {
+        let one = |id| (id, "run", "echo 1", format!("\"may\": {{{may}}}"));
+        let (a, b) = (one("a"), one("b"));
+        let net = network(&[(a.0, a.1, a.2, &a.3), (b.0, b.1, b.2, &b.3)]);
+        let r = run(&temp, &net, Some(&[]), &[]);
+        let want = usize::from(says && cfg!(target_os = "macos"));
+        assert_eq!(r.stderr().matches(words).count(), want, "{may}: {}", r.stderr());
+    }
+}
+
+/// A server that names no address listens on every one. Free, it is reached at
+/// the machine's own network address. Held to `localhost:*` on Linux, at
+/// 127.0.0.1 alone; on macOS still there, which this test keeps in sight: if it
+/// fails, the sandbox has learned to hold an address, and SPEC 2.9 can say so.
+#[test]
+fn a_server_that_names_no_address_is_reached_from_this_machine_only_on_linux() {
     use std::io::Read as _;
     use std::net::{SocketAddr, TcpStream, UdpSocket};
     use std::time::Duration;
@@ -405,7 +428,7 @@ fn a_server_that_names_no_address_is_reached_from_this_machine_only() {
         c.read_exact(&mut got).is_ok() && &got == b"hi"
     };
     for on in ["0.0.0.0", "::"] {
-        for (may, outside) in [(None, true), (Some(", \"listen\": [\"localhost:*\"]"), false)] {
+        for (may, outside) in [(None, true), (Some(", \"listen\": [\"localhost:*\"]"), cfg!(target_os = "macos"))] {
             let port = TcpListener::bind("127.0.0.1:0").expect("bind").local_addr().expect("addr").port();
             let server = std::thread::spawn(move || ports(&format!("{port} {on}"), may));
             let here = (0..100).any(|_| {

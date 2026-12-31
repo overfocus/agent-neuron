@@ -307,8 +307,12 @@ impl Confine {
         }
         for entry in &may.listen {
             let (port, every) = listens(id, entry)?;
-            // `localhost` lets a program open a listener on every address, and
-            // lets in only what comes from this machine.
+            // To this sandbox `localhost` is every address the machine has, so
+            // the port is held and the address is not (decision 0050).
+            if !every {
+                static SAID: std::sync::Once = std::sync::Once::new();
+                SAID.call_once(|| eprintln!("{}", open_to_others(id, entry)));
+            }
             let (local, port) = (if every { "*" } else { "localhost" }, written(port));
             p.push_str(&format!(
                 "(allow network-bind (local tcp \"{l}:{port}\"))(allow network-inbound (local tcp \"{l}:{port}\"))",
@@ -356,6 +360,15 @@ fn number(id: &str, entry: &str, port: &str) -> Result<Option<u16>, String> {
     port.parse()
         .map(Some)
         .map_err(|_| format!("'{id}' may use '{entry}', which has no port"))
+}
+
+/// What a run on macOS is told, once, before the program starts (SPEC 2.9).
+#[cfg(not(target_os = "linux"))]
+fn open_to_others(id: &str, entry: &str) -> String {
+    format!(
+        "neuron-engine: '{id}' may listen '{entry}'. macOS holds the port and not the address: \
+         if a program opens its server on every address, other machines can reach it (decision 0050)"
+    )
 }
 
 /// A port as a profile writes it.
