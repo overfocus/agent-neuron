@@ -11,6 +11,9 @@ What each release speaks is in [docs/VERSIONS.md](docs/VERSIONS.md).
 - **A person can approve a plan** ([decision 0051](docs/decisions/0051-reaching-people.md), step 2). A `human` neuron may stand right before a team: the team takes the text that a yes sends on.
   The desk's page shows the plan as steps, with the helper of each. 549 fixtures.
 
+- **`run --notify <neuron file>`** ([decision 0051](docs/decisions/0051-reaching-people.md), step 3) tells a program or a web address of your choice that a question opened, still waits or closed, and that the
+  run ended. It leaves out what the question says, unless `--notify-text` is given. Two examples are in [examples/notify](examples/notify/README.md).
+
 ## v0.24.0 (2026-12-31)
 
 Specification 1.0; network format 1.1, up from 0.16; trace 1; level 1 protocol 1; peer wire 2. 548 fixtures.

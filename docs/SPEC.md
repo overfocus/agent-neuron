@@ -2270,6 +2270,10 @@ interface to the engine.
   The page shows each person what waits on them and on the others, and the answers taken so far, with who gave them.
   An input with an `options` array of `{id, label, text}` is shown as its title, notes and one button per option (not
   as JSON); choosing one replies with its `text`, else its `id`. A one-line *why* may ride on any answer, for the record only: it is never sent.
+- **Notices ([decision 0051](decisions/0051-reaching-people.md)).** A run may be given a neuron file (2.10) of kind `run` or `http`, outside the network, that is called once for
+  each notice: a question opened (`asked`), waits still (`reminder`) or closed (`closed`), and the run ended (`ended`). A notice names the run, the neuron by its path, who may answer
+  and until when. It has the question's text only when the run was told so, and never the page's address. What the notifier replies is dropped, its failures change nothing in the
+  run, and none of it is in the trace.
 - **Nothing is fetched from elsewhere.** The page uses the system's fonts and runs one inline script under
   a nonce; every value from an input is shown as text, never parsed as HTML.
 

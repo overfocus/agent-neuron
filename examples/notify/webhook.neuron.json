@@ -1,0 +1,8 @@
+{
+  "version": "1.0",
+  "description": "Posts a notice to the webhook in NOTIFY_URL",
+  "run": ["node", "webhook.mjs"],
+  "env": ["NOTIFY_URL"],
+  "timeout": 10000,
+  "retry": { "times": 3, "wait": 5000 }
+}

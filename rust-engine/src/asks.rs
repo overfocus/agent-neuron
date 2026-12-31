@@ -369,6 +369,11 @@ impl Asks {
         self.note(Obj::new().str("k", "closed").str("id", id))
     }
 
+    /// The run's name, which a run file keeps.
+    pub fn run(&self) -> &str {
+        &self.run
+    }
+
     /// The question of `item`, if its neuron takes signed answers.
     pub fn ask(&self, item: &NewItem) -> Option<Ask> {
         if !self.signed.contains(&item.neuron) {
@@ -529,7 +534,7 @@ pub fn network<'a>(file: &Path, composed: impl Iterator<Item = &'a PathBuf>) -> 
 }
 
 /// Seconds since the epoch as `2026-12-24T09:00:00Z` (Hinnant's civil-from-days).
-fn utc(secs: u64) -> String {
+pub fn utc(secs: u64) -> String {
     let (days, s) = ((secs / 86_400) as i64, secs % 86_400);
     let z = days + 719_468;
     let era = z.div_euclid(146_097);
