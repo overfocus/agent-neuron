@@ -8,6 +8,9 @@ What each release speaks is in [docs/VERSIONS.md](docs/VERSIONS.md).
 - **Grants reach inside** ([decision 0051](docs/decisions/0051-reaching-people.md), step 1). `answers` may name a person in a composed file or on a team's list by the path the page shows
   (`box/who`, `team/legal`). A run with grants says on stderr whom nobody was granted (`desk owner:`). A key on such a person does not go with `--run-file` yet.
 
+- **A person can approve a plan** ([decision 0051](docs/decisions/0051-reaching-people.md), step 2). A `human` neuron may stand right before a team: the team takes the text that a yes sends on.
+  The desk's page shows the plan as steps, with the helper of each. 549 fixtures.
+
 ## v0.24.0 (2026-12-31)
 
 Specification 1.0; network format 1.1, up from 0.16; trace 1; level 1 protocol 1; peer wire 2. 548 fixtures.

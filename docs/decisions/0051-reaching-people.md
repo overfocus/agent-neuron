@@ -123,6 +123,13 @@ Each step is useful alone and stops for a yes.
 - **`desk owner: {"neurons": [...]}`** on stderr names every person nobody was granted, the network's own included and not only those inside.
 - A run file with a key on an inside person is refused before the run file is made.
 
+## Step 2, as built
+
+- **Text that is not such JSON is refused as before**, with the same message. So "use fewer helpers" as an edit ends that call with code `plan`; a lead that should hear it needs a link of its own.
+- **The page draws only what it fully knows.** A plan with any other member, a link to nowhere or an id twice is shown as JSON. The team would refuse such a plan, but the person sees it first.
+- **The steps are in the order they can start**, not the order the lead wrote them, and the whole JSON is one click away.
+- **The network format does not change**: no field is new. An engine of v0.24.0 refuses at the team what this one runs.
+
 ## Questions for Kevin
 
 | # | Question | Proposed | Decision |

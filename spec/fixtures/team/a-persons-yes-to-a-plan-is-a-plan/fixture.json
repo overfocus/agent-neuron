@@ -1,0 +1,35 @@
+{
+  "fixture": 0,
+  "description": "Text that holds the JSON of a team's input is that input, so a person can stand right before the team; other text is refused (2.12, 3.4).",
+  "finished": true,
+  "inputs": [
+    {"at":0,"source":"s","payload":{"network":{"neurons":[{"id":"a","helper":"search"}],"links":[],"entry":"a","exit":"a"},"input":1}},
+    {"at":100,"source":"s","payload":{"network":{"neurons":[{"id":"a","helper":"search"}],"links":[],"entry":"a","exit":"a"},"input":2}},
+    {"at":200,"source":"s","payload":{"network":{"neurons":[{"id":"a","helper":"search"}],"links":[],"entry":"a","exit":"a"},"input":3}},
+    {"at":300,"source":"s","payload":{"network":{"neurons":[{"id":"a","helper":"search"}],"links":[],"entry":"a","exit":"a"},"input":4}}
+  ],
+  "script": {
+    "boss": {"calls":[{"when":{"network":{"neurons":[{"id":"a","helper":"search"}],"links":[],"entry":"a","exit":"a"},"input":1},"after":10,"reply":{"answer":"{\"network\":{\"neurons\":[{\"id\":\"a\",\"helper\":\"search\"}],\"links\":[],\"entry\":\"a\",\"exit\":\"a\"},\"input\":1}"}},{"when":{"network":{"neurons":[{"id":"a","helper":"search"}],"links":[],"entry":"a","exit":"a"},"input":2},"after":10,"reply":{"answer":"{\"network\":{\"neurons\":[{\"id\":\"a\",\"helper\":\"shell\"}],\"links\":[],\"entry\":\"a\",\"exit\":\"a\"},\"input\":2}"}},{"when":{"network":{"neurons":[{"id":"a","helper":"search"}],"links":[],"entry":"a","exit":"a"},"input":3},"after":10,"reply":{"answer":"use fewer helpers"}},{"when":{"network":{"neurons":[{"id":"a","helper":"search"}],"links":[],"entry":"a","exit":"a"},"input":4},"after":10,"reply":{"quiet":true}}]},
+    "team/search": {"calls":[{"when":1,"after":5,"reply":{"answer":"found"}}]}
+  },
+  "expect": [
+    {"type":"signal","t":0,"id":"#1","from":"s","to":["boss"],"trace":"#1","hops":0,"payload":{"type":"json","data":{"network":{"neurons":[{"id":"a","helper":"search"}],"links":[],"entry":"a","exit":"a"},"input":1}}},
+    {"type":"answer","t":10,"id":"#2","from":"boss","to":["s"],"trace":"#1","replyTo":"#1","hops":1,"payload":{"type":"text","text":"{\"network\":{\"neurons\":[{\"id\":\"a\",\"helper\":\"search\"}],\"links\":[],\"entry\":\"a\",\"exit\":\"a\"},\"input\":1}"}},
+    {"type":"signal","t":10,"id":"#3","from":"boss","to":["team"],"trace":"#1","cause":"#2","hops":2,"payload":{"type":"text","text":"{\"network\":{\"neurons\":[{\"id\":\"a\",\"helper\":\"search\"}],\"links\":[],\"entry\":\"a\",\"exit\":\"a\"},\"input\":1}"}},
+    {"type":"answer","t":15,"id":"#4","from":"team","to":["boss"],"trace":"#1","replyTo":"#3","hops":3,"payload":{"type":"text","text":"found"}},
+    {"type":"finished","t":15,"trace":"#1","status":"done"},
+    {"type":"signal","t":100,"id":"#5","from":"s","to":["boss"],"trace":"#5","hops":0,"payload":{"type":"json","data":{"network":{"neurons":[{"id":"a","helper":"search"}],"links":[],"entry":"a","exit":"a"},"input":2}}},
+    {"type":"answer","t":110,"id":"#6","from":"boss","to":["s"],"trace":"#5","replyTo":"#5","hops":1,"payload":{"type":"text","text":"{\"network\":{\"neurons\":[{\"id\":\"a\",\"helper\":\"shell\"}],\"links\":[],\"entry\":\"a\",\"exit\":\"a\"},\"input\":2}"}},
+    {"type":"signal","t":110,"id":"#7","from":"boss","to":["team"],"trace":"#5","cause":"#6","hops":2,"payload":{"type":"text","text":"{\"network\":{\"neurons\":[{\"id\":\"a\",\"helper\":\"shell\"}],\"links\":[],\"entry\":\"a\",\"exit\":\"a\"},\"input\":2}"}},
+    {"type":"error","t":110,"id":"#7","from":"boss","to":["team"],"trace":"#5","cause":"#6","hops":2,"neuron":"team","message":"'a' names 'shell', which is not on the approved list","code":"plan","payload":{"type":"text","text":"{\"network\":{\"neurons\":[{\"id\":\"a\",\"helper\":\"shell\"}],\"links\":[],\"entry\":\"a\",\"exit\":\"a\"},\"input\":2}"}},
+    {"type":"finished","t":110,"trace":"#5","status":"done"},
+    {"type":"signal","t":200,"id":"#8","from":"s","to":["boss"],"trace":"#8","hops":0,"payload":{"type":"json","data":{"network":{"neurons":[{"id":"a","helper":"search"}],"links":[],"entry":"a","exit":"a"},"input":3}}},
+    {"type":"answer","t":210,"id":"#9","from":"boss","to":["s"],"trace":"#8","replyTo":"#8","hops":1,"payload":{"type":"text","text":"use fewer helpers"}},
+    {"type":"signal","t":210,"id":"#10","from":"boss","to":["team"],"trace":"#8","cause":"#9","hops":2,"payload":{"type":"text","text":"use fewer helpers"}},
+    {"type":"error","t":210,"id":"#10","from":"boss","to":["team"],"trace":"#8","cause":"#9","hops":2,"neuron":"team","message":"the input of a team is an object with network and input","code":"plan","payload":{"type":"text","text":"use fewer helpers"}},
+    {"type":"finished","t":210,"trace":"#8","status":"done"},
+    {"type":"signal","t":300,"id":"#11","from":"s","to":["boss"],"trace":"#11","hops":0,"payload":{"type":"json","data":{"network":{"neurons":[{"id":"a","helper":"search"}],"links":[],"entry":"a","exit":"a"},"input":4}}},
+    {"type":"quiet","t":310,"id":"#12","from":"boss","to":["s"],"trace":"#11","replyTo":"#11","hops":1},
+    {"type":"finished","t":310,"trace":"#11","status":"done"}
+  ]
+}
