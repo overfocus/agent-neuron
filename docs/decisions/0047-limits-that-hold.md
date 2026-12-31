@@ -154,3 +154,25 @@ A graph peer that places neurons on further peers asks them when it starts, and 
 **A review found a way around it before this was merged.** The peer read each call's `may` through symbolic links again. A program that may write a folder could put a
 link in its place, and the next call's grant followed the link to wherever it led. A local run resolves each path once, before anything runs; a peer now
 keeps where each path led when it first saw it.
+
+## Step 3 as built (2026-12-31)
+
+As part C says. What it left open, and how it was read:
+
+- **`claims` is only `true`**, on a `run` or `serve` neuron, on the network's entry and never in a neuron's own file, and it needs a `cost`. It is the
+  seventeenth option and format minor 0.17.
+- **A claim is judged whole.** One bad unit makes it no claim. A unit it leaves out stands as reserved, so forgetting one never makes a call cheaper.
+- **Descriptor 3 is open only with `claims`**, takes at most 4096 bytes, and is read when the program has ended. The engine waits for nobody the program left behind.
+  It works from `sh`, Python and Node, for a confined program, and over a peer: the call says that the program may claim, and the outcome brings what it said.
+- **A late reply still counts.** Part C says a timeout costs the whole reservation. It does for a `run` program. A `serve` neuron that answers for a cancelled call may
+  say what the work cost until then, as the reply is what frees its slot.
+- **A composed neuron is measured** only if its file has a `budget`, all its inside is over, and no call in it that reserved anything was estimated. One that runs
+  whole on a peer stays estimated: the peer sends an answer, not its books.
+- **A debt is remembered.** Part C says "down to 0". The pool shows 0, but the engine keeps what is owed: otherwise a call running beside the one that overspent
+  would give its unused rest to calls that nobody can pay for.
+- **A peer from before this is refused.** Its programs would have no descriptor 3, and one that writes there fails. The call fails at once and says to update the peer's engine.
+- **A call refused before the money came back stays refused.**
+
+A review found the debt, the older peer, and that a program writing more than a pipe holds to descriptor 3 stopped until its timeout; the engine now reads along.
+
+Found on the way: the last call inside a composed neuron, its `exit`'s, never wrote its `commit`. Nobody could see it, since the inside is sealed, except in the stream of a graph peer.

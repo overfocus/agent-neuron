@@ -1,0 +1,20 @@
+{
+  "fixture": 0,
+  "description": "A level 1 call that timed out commits when the neuron answers for it, and at what that reply says it used (3.2, 10.4).",
+  "notes": true,
+  "finished": true,
+  "inputs": [
+    {"at":0,"source":"s","payload":1}
+  ],
+  "script": {
+    "a": {"calls":[{"after":500,"reply":{"answer":2},"onCancel":{"after":50,"reply":{"quiet":true,"used":{"credits":1}}}}]}
+  },
+  "expect": [
+    {"type":"signal","t":0,"id":"#1","from":"s","to":["a"],"trace":"#1","hops":0,"payload":{"type":"json","data":1}},
+    {"type":"note","t":0,"neuron":"a","what":"reserve","units":{"credits":6}},
+    {"type":"error","t":100,"id":"#1","from":"s","to":["a"],"trace":"#1","hops":0,"neuron":"a","message":"timed out after 100 ms","code":"timeout","payload":{"type":"json","data":1}},
+    {"type":"note","t":100,"neuron":"a","what":"cancel"},
+    {"type":"note","t":150,"neuron":"a","what":"commit","units":{"credits":1},"ms":150,"basis":"measured"},
+    {"type":"finished","t":150,"trace":"#1","status":"done","remaining":{"credits":9}}
+  ]
+}

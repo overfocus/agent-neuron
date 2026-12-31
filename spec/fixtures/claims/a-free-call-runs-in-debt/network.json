@@ -1,0 +1,43 @@
+{
+  "version": "0.17",
+  "name": "a-free-call-runs-in-debt",
+  "description": "A pool that owes reads as 0, and a call that costs 0 starts (10.3, 10.4).",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "a",
+      "run": [
+        "neuron-a"
+      ],
+      "cost": {
+        "credits": 2
+      },
+      "claims": true
+    },
+    {
+      "id": "b",
+      "run": [
+        "neuron-b"
+      ],
+      "cost": {
+        "credits": 0
+      }
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "a"
+    },
+    {
+      "from": "a",
+      "to": "b"
+    }
+  ],
+  "budget": {
+    "credits": 10
+  }
+}

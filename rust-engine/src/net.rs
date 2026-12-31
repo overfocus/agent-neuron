@@ -52,6 +52,8 @@ pub struct Opts {
     pub env: Vec<String>,
     pub effect: bool,
     pub cost: Option<Units>,
+    /// What the program says a call used is believed (SPEC 10.4, decision 0047).
+    pub claims: bool,
     pub cwd: Option<String>,
     /// What the program is allowed to touch (SPEC 2.4, decision 0016).
     /// Checked, not yet enforced: nothing that runs a program reads it.
@@ -1192,6 +1194,7 @@ fn neuron_of_file(
                 | "count"
                 | "maxHops"
                 | "cost"
+                | "claims"
                 | "timeout"
                 | "silence"
                 | "env"
@@ -1707,6 +1710,7 @@ fn neuron(nv: &Value, i: usize, dir: Option<&Path>, scan: &Scan, span: Span, out
             "threshold" | "within" => !is_network,
             "maxHops" | "timeout" | "cost" => true,
             "silence" => matches!(kind, Kind::Serve(_)),
+            "claims" => is_command,
             "effect" => true,
             "env" | "cwd" => is_command,
             "may" => is_command || is_network,
@@ -1899,6 +1903,23 @@ fn neuron(nv: &Value, i: usize, dir: Option<&Path>, scan: &Scan, span: Span, out
     if let Some(x) = nv.get("cost") {
         let (cost_anchor, cost_probe) = crate::net::anchor_point(scan, (span.0, span.1.min(scan.len())), "cost");
         opts.cost = units(x, &format!("{}: cost", what), scan, cost_anchor, cost_probe, "cost", out);
+    }
+    if let Some(x) = nv.get("claims") {
+        opts.claims = x == &Value::Bool(true);
+        if !opts.claims {
+            push(span, scan, "claims", &format!("{}: claims is true or left out", what), out);
+        } else if !nv.has("cost") {
+            push(
+                span,
+                scan,
+                "claims",
+                &format!(
+                    "{}: claims needs a cost: what a call says it used is taken from what it reserved (10.4)",
+                    what
+                ),
+                out,
+            );
+        }
     }
     // `count` (2.11, decision 0031): copies of this entry, from 1 to 100,000.
     // A refused `count` (a bad value, or on a kind that has none) is

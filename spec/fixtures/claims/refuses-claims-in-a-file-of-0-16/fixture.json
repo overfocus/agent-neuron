@@ -1,0 +1,9 @@
+{
+  "fixture": 0,
+  "description": "`claims` came with 0.17 (2.1.1).",
+  "refuses": true,
+  "inputs": [
+    {"at":0,"source":"s","payload":1}
+  ],
+  "expect": []
+}

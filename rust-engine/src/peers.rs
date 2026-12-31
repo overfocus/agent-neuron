@@ -79,6 +79,20 @@ fn too_long(reply: &Value, req: &CallReq) -> Option<String> {
         )
     })
 }
+
+/// Why a call that may say what it used cannot go to this peer, if it cannot:
+/// an engine from before decision 0047 gives the program no descriptor 3, and
+/// one that writes there would fail (SPEC 3.1).
+fn deaf(reply: &Value, req: &CallReq) -> Option<String> {
+    let hears = reply.get("claims").and_then(Value::as_bool) == Some(true);
+    (req.claims && !hears).then(|| {
+        format!(
+            "its engine does not know `claims`, and '{}' may say what it used: update the peer's engine",
+            req.node
+        )
+    })
+}
+
 /// Why a call or a start of a confined run cannot go to this peer, if it
 /// cannot: every connection's own hello is looked at, for a peer may have been
 /// started again, without `--confine`, since the run asked it (SPEC 2.9).
@@ -275,6 +289,8 @@ pub struct CallReq {
     /// What the driver expects the peer to be: `false` a program worker,
     /// `true` a peer that is one neuron. The handshake must agree.
     pub graph: bool,
+    /// The program may say what it used (SPEC 10.4).
+    pub claims: bool,
     /// What the program may touch, for a peer that confines.
     pub may: Option<May>,
     /// The run is confined: a peer that is not gets no call.
@@ -1161,7 +1177,7 @@ fn open_conn(p: &Peer, local: &str, v: i64, read_ms: u64, watch: bool, register:
 /// read, a malformed reply — is genuinely ambiguous. The peer's own `done`
 /// message narrows that: a program call whose spawn was refused carries
 /// `started: false` though the call was written (finding 8, 0014).
-fn dispatch(p: &Peer, local: &str, req: &CallReq, call: &Call, pre: Option<Opened>) -> (L0Out, bool, bool) {
+fn dispatch(p: &Peer, local: &str, req: &CallReq, call: &Call, pre: Option<Opened>, used: &mut Option<Value>) -> (L0Out, bool, bool) {
     // `false` says the peer never answered: the call failed to start, or the
     // wire broke — not a program's outcome. `began` turns true when the call
     // line has gone out: from there the outcome is ambiguous, not unstarted.
@@ -1211,7 +1227,10 @@ fn dispatch(p: &Peer, local: &str, req: &CallReq, call: &Call, pre: Option<Opene
             p.name, mode, want
         ));
     }
-    if let Some(why) = too_long(&reply, req).or_else(|| unheld(&reply, req.confined, &req.node)) {
+    if let Some(why) = too_long(&reply, req)
+        .or_else(|| deaf(&reply, req))
+        .or_else(|| unheld(&reply, req.confined, &req.node))
+    {
         return fail(why);
     }
     // The call goes out only if no cancel for it is already in: `cancel` marks
@@ -1238,7 +1257,10 @@ fn dispatch(p: &Peer, local: &str, req: &CallReq, call: &Call, pre: Option<Opene
     let peer_started = done.get("started").and_then(Value::as_bool).unwrap_or(true);
     match done.get("out") {
         Some(out) => match outcome_of_json(out) {
-            Ok(o) => (o, true, began.get() && peer_started),
+            Ok(o) => {
+                *used = done.get("used").cloned();
+                (o, true, began.get() && peer_started)
+            }
             Err(why) => fail(format!("the outcome is malformed ({})", why)),
         },
         None => fail("the outcome carries no `out`".into()),
@@ -1264,6 +1286,9 @@ fn target_fields(req: &CallReq) -> Vec<(&'static str, Value)> {
     }
     f.push(("env", strs(&req.env)));
     f.push(("timeout", Value::Int(req.timeout as i64)));
+    if req.claims {
+        f.push(("claims", Value::Bool(true)));
+    }
     if let Some(may) = &req.may {
         f.push(("may", may_value(may)));
     }
@@ -1298,11 +1323,20 @@ impl LinkCall {
     /// The call's end, posted as `L0Done`: unless the call was cut and the peer
     /// never answered (the grace owns its end then, 6.2 rule 6).
     fn report(&self, out: L0Out, answered: bool, started: bool) {
+        self.report_used(out, answered, started, None);
+    }
+
+    fn report_used(&self, out: L0Out, answered: bool, started: bool, used: Option<Value>) {
         if self.call.cancelled.load(Ordering::SeqCst) && !answered {
             return;
         }
         self.call.done.store(true, Ordering::SeqCst);
-        self.post.post(host::Ev::L0Done { l0: self.l0, out, started });
+        self.post.post(host::Ev::L0Done {
+            l0: self.l0,
+            out,
+            started,
+            used,
+        });
     }
 }
 
@@ -1421,7 +1455,10 @@ impl Link {
                     c.report(exit_127(&self.p.name, &why), false, false);
                     continue;
                 }
-                if let Some(why) = too_long(&m.hello, &c.req).or_else(|| unheld(&m.hello, c.req.confined, &c.req.node)) {
+                if let Some(why) = too_long(&m.hello, &c.req)
+                    .or_else(|| deaf(&m.hello, &c.req))
+                    .or_else(|| unheld(&m.hello, c.req.confined, &c.req.node))
+                {
                     c.report(exit_127(&self.p.name, &why), false, false);
                     continue;
                 }
@@ -1505,7 +1542,8 @@ impl Link {
         // the call with it, is gone).
         let (call, post, l0) = (c.call.handle(), c.post.clone(), c.l0);
         let spawned = host::spawn_thread("peer-call", move || {
-            let (out, answered, started) = dispatch(&p, &local, &c.req, &c.call, pre);
+            let mut used = None;
+            let (out, answered, started) = dispatch(&p, &local, &c.req, &c.call, pre, &mut used);
             if c.call.cancelled.load(Ordering::SeqCst) && !answered {
                 // The socket went away under us: nothing to report, and the
                 // grace owns the call's end (6.2 rule 6).
@@ -1515,7 +1553,12 @@ impl Link {
             if let Some(s) = c.call.sock.lock().ok().and_then(|mut g| g.take()) {
                 let _ = s.shutdown(std::net::Shutdown::Both);
             }
-            c.post.post(host::Ev::L0Done { l0: c.l0, out, started });
+            c.post.post(host::Ev::L0Done {
+                l0: c.l0,
+                out,
+                started,
+                used,
+            });
         });
         if let Err(why) = spawned {
             if !call.cancelled.load(Ordering::SeqCst) {
@@ -1524,6 +1567,7 @@ impl Link {
                     l0,
                     out: exit_127(&self.p.name, &why),
                     started: false,
+                    used: None,
                 });
             }
         }
@@ -1599,7 +1643,7 @@ impl Link {
         };
         let peer_started = msg.get("started").and_then(Value::as_bool).unwrap_or(true);
         match msg.get("out").map(outcome_of_json) {
-            Some(Ok(out)) => c.report(out, true, peer_started),
+            Some(Ok(out)) => c.report_used(out, true, peer_started, msg.get("used").cloned()),
             Some(Err(why)) => c.report(exit_127(&self.p.name, &format!("the outcome is malformed ({})", why)), false, true),
             None => c.report(exit_127(&self.p.name, "the outcome carries no `out`"), false, true),
         }
@@ -2191,6 +2235,7 @@ fn handshake(stream: TcpStream, token: &str, name: &str, mode: &str, max: Option
         .str("mode", mode.to_string())
         .set("ok", Value::Bool(true))
         .int("longest", LONGEST_MS as i64)
+        .set("claims", Value::Bool(true))
         .set_if("confines", CONFINE.get().map(|_| Value::Bool(true)))
         .set_if("maxInflight", max.filter(|_| v == 2).map(|m| Value::Int(m as i64)))
         .build();
@@ -2817,7 +2862,7 @@ fn execute_program(call: &Value, name: &str, cancels: &Mutex<HashSet<i64>>, dead
         },
     };
     let mut host = host::Host::new();
-    let held = held_here(call, argv, cwd.as_deref());
+    let held = held_here(call, argv, cwd.as_deref()).map(|held| held.claiming(call.get("claims").and_then(Value::as_bool) == Some(true)));
     let begun = held
         .as_ref()
         .map_err(String::clone)
@@ -2831,10 +2876,12 @@ fn execute_program(call: &Value, name: &str, cancels: &Mutex<HashSet<i64>>, dead
     // The pump's cap is the cancel's poll: a 50 ms tick is the worst delay
     // between the driver's `cancel` and the program's SIGTERM.
     let mut cancelled = false;
+    let mut used = None;
     let out = loop {
         let tick = host::clock_ms().saturating_add(50).min(due);
         if let Some(m) = host.pump(Some(tick)) {
-            if let host::Ev::L0Done { out, .. } = m.ev {
+            if let host::Ev::L0Done { out, used: said, .. } = m.ev {
+                used = said;
                 break Some(out);
             }
             continue;
@@ -2869,7 +2916,11 @@ fn execute_program(call: &Value, name: &str, cancels: &Mutex<HashSet<i64>>, dead
     if let Some(gid) = host.l0_gid(0) {
         host::kill_group(gid);
     }
-    reply(outcome_json(&out), true)
+    let mut done = reply(outcome_json(&out), true);
+    if let (Value::Obj(fields), Some(used)) = (&mut done, used) {
+        fields.push(("used".into(), used));
+    }
+    done
 }
 
 /// Answer one wire call for the hosted graph (finding 3, 0014): the wire's

@@ -1,0 +1,30 @@
+{
+  "version": "0.16",
+  "name": "refuses-claims-in-a-file-of-0-16",
+  "description": "`claims` came with 0.17 (2.1.1).",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "a",
+      "run": [
+        "neuron-a"
+      ],
+      "cost": {
+        "credits": 1
+      },
+      "claims": true
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "a"
+    }
+  ],
+  "budget": {
+    "credits": 10
+  }
+}

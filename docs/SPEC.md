@@ -206,7 +206,7 @@ whole number written without leading zeros. The number `0` (written `0` or `0.0`
 names no minor: the file may use every field the engine knows. A string names the minor the file needs:
 the file may use only the fields of minors 0 to N, and an engine MUST refuse a field of a higher minor
 (`retry needs version "0.11" or later; the file says "0.9"`) and a file whose N is above the highest it
-reads (`this engine reads up to version "0.16"; the file says "0.17"`). A file SHOULD name the oldest minor
+reads (`this engine reads up to version "0.17"; the file says "0.18"`). A file SHOULD name the oldest minor
 it needs. Each field has the minor of the step that added it; a new field takes the next minor, in the
 same commit as its text here:
 
@@ -229,6 +229,7 @@ same commit as its text here:
 | 0.14 | `count`; a link's `group` | 0031 |
 | 0.15 | `share`, in a neuron file | 0030 |
 | 0.16 | `silence` | 0042 |
+| 0.17 | `claims` | 0047 |
 
 A field's minor is the same in a network file and a neuron file; `effect` alone has two, by the kind of
 neuron that carries it. A range raised later (a `human` timeout of
@@ -278,7 +279,8 @@ program's working directory.
 | `silence` | integer ms | none: `timeout` stands for it, and a busy neuron is not pinged | serve | longest the neuron's process may leave the engine without an answer (3.2): to say `ready`, to answer a `ping`, to answer a `cancel`. With it the neuron is pinged while it works too. At most 3600000 (below) |
 | `env` | array of unique names | `[]` | run, serve | environment variables passed through: names only |
 | `cwd` | path | the directory of the file that declares the neuron | run, serve | working directory |
-| `cost` | units (10.1) | none | all but source | what one call reserves, and the most it may consume (10) |
+| `cost` | units (10.1) | none | all but source | what one call reserves, and what it consumes unless it says otherwise (10) |
+| `claims` | `true` | none: not believed | run, serve | what the program says a call used is believed: the commit takes it, and the rest of the `cost` goes back (10.4). Needs a `cost` |
 | `effect` | `true` | none | run, serve, http, human, network | a started call is never cut by staleness; its failures are `unknown` (11). On `network` it says that the file has an effect neuron, and it is required exactly then (11.5) |
 | `may` | object (below) | none: nothing | run, serve, network | what the neuron's program is allowed to touch |
 | `maxInflight` | integer, at least 1 | none: no limit | run, http, network | at most this many calls of the neuron at once; the rest wait in the order they arrived (below) |
@@ -531,7 +533,8 @@ given one does not read the file of a `network` neuron the placement puts on a g
 key that closes it (error); a cycle in which no neuron has `maxHops` (error); a `budget`
 or `cost` amount that is not a whole number from 0 to 2^53 - 1, a `cost` naming a unit the
 file's `budget` lacks, an empty `budget` or `cost`, or a non-source neuron with no `cost` in a file that
-has a `budget` (10.1) (errors); a `network` neuron that does not state `effect` and whose file contains a neuron with `effect`, or one that states it and whose file contains none (11.5) (errors); a `cost` above the file's ceiling in some unit (the neuron can never run),
+has a `budget` (10.1) (errors); a `claims` that is not `true`, one on a neuron that is not a `run` or `serve` neuron, one without a `cost`, or one in a
+neuron's own file (2.4) (errors); a `network` neuron that does not state `effect` and whose file contains a neuron with `effect`, or one that states it and whose file contains none (11.5) (errors); a `cost` above the file's ceiling in some unit (the neuron can never run),
 or a `network` neuron whose file has neurons costing a unit its `cost` does not name (those calls are always
 refused, 10.5) (warnings); an executable that cannot be found (warning); a `network` neuron whose `may` does not cover what the
 neurons of its file declare (2.4) (error); for an entry that names a neuron's file (2.10): a file that is
@@ -590,7 +593,8 @@ is how a program is run, which is the engine's to hold (as `maxInflight` is), an
 call carries. It is written in the neuron's file, where the program's other own facts are, and an entry never
 carries it. `silence` is the sixteenth, by [decision 0042](decisions/0042-work-that-takes-longer-than-an-hour.md):
 how long a process may say nothing before it is taken for hung is the engine's to apply, as `timeout` is, since a hung
-program cannot report that it hangs.
+program cannot report that it hangs. `claims` is the seventeenth, by [decision 0047](decisions/0047-limits-that-hold.md): whom the
+books believe is a rule of the books, and the program it is about must not be the one to set it.
 
 ### 2.9 Confinement (normative)
 
@@ -690,7 +694,7 @@ written on the entry.
 | the kind and its command or URL; `cwd`; `effect`; `each`; `share` (a `serve` file only) | yes | never |
 | `may`, `env`, `timeout`, `silence` (a `serve` file only), `maxInflight`, `retry` | yes | to narrow only |
 | `description` | yes | yes; the entry's is the neuron's when both have one |
-| `id`, `at`, `threshold`, `within`, `gather`, `count`, `maxHops`, `cost` | never | yes |
+| `id`, `at`, `threshold`, `within`, `gather`, `count`, `maxHops`, `cost`, `claims` | never | yes |
 | `args` | never | yes, where the file is a `run` or `serve` neuron: added to its command |
 
 Each option is allowed only where it is on an inline neuron of the file's kind (2.4). An option on the
@@ -807,6 +811,9 @@ to stdin and closes it, ignoring write errors (a program need not read stdin).
   one JSON value (whitespace around allowed): an answer. A level 0 program has
   no envelope: the answer goes to all outgoing links with the inherited key.
   With `each` (2.4) the value MUST be a JSON array, and each item goes on as a forward of its own (4.4).
+- **What it used:** a neuron with `claims` (2.4) has its **file descriptor 3** open for writing. The program MAY write
+  one JSON object there of at most 4096 bytes, units to whole numbers: `echo '{"cents":127}' >&3`. The engine reads along while the program
+  runs and judges what it said when it has ended, whatever its exit code (10.4). More than 4096 bytes is no claim and does no other harm. What a process that the program left behind writes later is not read. Without `claims` the engine opens nothing there.
 - **Failures:** see 6.1 (non-zero exit, killed by signal, not JSON, over 1 MiB).
 - **Cancel:** SIGTERM to the process group; SIGKILL to it 2 seconds later if
   anything remains. Later output is discarded.
@@ -846,9 +853,9 @@ Neuron to engine:
 | `type` | Fields | Meaning |
 |---|---|---|
 | `ready` | `v` (1), `maxInflight` optional integer at least 1, default 1 | MUST be the first line |
-| `answer` | `re`, `payload`; optional `replaces` (string, or `null` to clear), optional `to` (array of ids), optional `itemsTo` (with `each`: an array of `to`s or `null`, one per item) | an answer |
-| `quiet` | `re` | quiet |
-| `error` | `re`, `message`; without `re`, the process itself failed | failure |
+| `answer` | `re`, `payload`; optional `replaces` (string, or `null` to clear), optional `to` (array of ids), optional `itemsTo` (with `each`: an array of `to`s or `null`, one per item), optional `used` (what the call used, 10.4) | an answer |
+| `quiet` | `re`; optional `used` | quiet |
+| `error` | `re`, `message`; optional `used`; without `re`, the process itself failed | failure |
 | `pong` | `n` | reply to `ping` |
 
 Unknown fields are ignored; a neuron's message of an unknown `type` is ignored.
@@ -1481,8 +1488,8 @@ v1 readers, which ignore what they do not know, are unaffected):
   measured by the engine from its `reserve` to the end of its program (virtual in fixtures; it is
   always a measurement, so `ms` carries no label); `basis`, which says how the `units` were
   found: `estimated` when the engine took the reservation because the real figure is unknown,
-  which is every commit in version 0.1 (a neuron cannot report usage yet). A later version adds
-  `measured` for amounts a neuron or the engine measured.
+  and `measured` when they are what the neuron's program said it used, or what the calls inside a
+  composed neuron said (10.4, 10.5).
 - `finished`: `{"type":"finished","t":T,"trace":ID,"status":S}` and, when the network has a
   `budget`, `"remaining"`: what is left of the trace's pool in every unit of the budget. It is
   written once for every trace of the outer network, with a budget or without, when the trace
@@ -1544,7 +1551,7 @@ A directory with a network file (and the composed files it names) and `fixture.j
   program's input value (3.1) is used (no `when` matches anything); no match is a harness
   failure. `after` is the latency in ms from the call's start. `reply` is
   `{"answer": P, "replaces"?: K or null, "to"?: [ids]}`, `{"quiet": true}`, `{"error": "message"}`,
-  `{"junk": "text"}`, `{"crash": true}` (or `{"crash": "SIGUSR1"}`: killed by that named signal), `{"hang": true}` or `{"overlong": true}`; a level 1
+  `{"junk": "text"}`, `{"crash": true}` (or `{"crash": "SIGUSR1"}`: killed by that named signal), `{"hang": true}` or `{"overlong": true}`, the first three with an optional `used` (10.4); a level 1
   neuron also has `starts` (ready latency, `maxInflight`, pong, when the process ends) and
   `onCancel`. The script stands in for the process layer, so fixtures test what the engine does
   with an outcome, not byte parsing.
@@ -1601,7 +1608,8 @@ and `share` (`share/`: two entries that are one process and each see their own `
 file without `share` as before, and each refusal a network file can show; entries placed apart need a peers file,
 which is the engine's own test), and `silence` (`silence/`: a busy neuron that does not pong fails every open call, one that
 pongs runs on, a message that puts the hang off, a late `ready` and an unanswered `cancel` measured by it, calls longer than an
-hour and a day, narrowing from a neuron's file, and each refusal).
+hour and a day, narrowing from a neuron's file, and each refusal), and `claims` (`claims/`: what goes back to the pool and what is taken beyond it, each kind of
+claim that is none, each kind of reply, a late reply, a crash, a composed neuron measured and estimated, and each refusal; descriptor 3 itself is the engine's own test).
 
 ### 8.5 The observer rule
 
@@ -1714,7 +1722,7 @@ as the stream is.
 ## 10. Budgets (normative)
 
 A budget limits what one trace may spend. The engine, not a program, keeps the books: a
-program cannot raise, hide or skip its own cost. The reasons are in
+program cannot raise, hide or skip its own cost, and is believed about it only where the network file says so (`claims`, 10.4). The reasons are in
 [decision 0006](decisions/0006-budgets.md).
 
 ### 10.1 Declaring
@@ -1723,7 +1731,7 @@ program cannot raise, hide or skip its own cost. The reasons are in
 unit is a name matching the id pattern of 2.2; the engine gives units no meaning, so
 they may stand for money, model calls, seconds or anything a person counts. `cost` (a neuron option,
 every kind but `source`) is an object of units to amounts: what one call of the neuron reserves
-(10.3) and the most it may consume (10.4). Both are literals, and both need at least one unit.
+(10.3), and what it consumes unless its program is believed about what it used (10.4). Both are literals, and both need at least one unit.
 
 Every amount is a **whole number from 0 to 2^53 - 1** (9007199254740991), a JSON integer: the
 largest value every JSON reader holds exactly. A larger or fractional amount is an error in
@@ -1766,18 +1774,33 @@ nothing from the pool but is still recorded, which is how a free neuron is meter
 
 Several targets of one signal draw from the pool in the order of `to`, the order of delivery
 (4.2, 6.2): with 10 left and `a` and `b` costing 6 each, the first listed runs and the second is
-refused. A pool is never refilled in version 0.1.
+refused. A pool gets back only what a commit did not use (10.4); a call already refused is not tried again for it.
 
 
 ### 10.4 Committing
 
 A call that reserved **consumes** what it reserved on every outcome: an answer, quiet, a
 failure, a timeout, a cut (stale), a crash. The engine writes a `commit` note when the
-program is over (6.3). The amount is the lesser of what the program claims and the reservation;
-in version 0.1 a program cannot claim, so the commit is the reservation, with `basis`
-`estimated`. A cost is therefore both what is held at the start and the most a call can ever
-consume. Nothing is returned to the pool by a failure or a cut: the work was started and
+program is over (6.3), with `basis` `estimated`. Nothing is returned to the pool by a failure or a cut as such: the work was started and
 cannot be taken back. `ms` is the engine's measurement of the call's wall time.
+
+**A claim** ([decision 0047](decisions/0047-limits-that-hold.md)) replaces that amount for a neuron with `claims` (2.4). Its program says what the call
+used: a `serve` neuron with `used` on its `answer`, `quiet` or `error` (3.2), a `run` neuron on file descriptor 3 (3.1).
+
+- **A valid claim** is a JSON object with at least one unit, each a unit of the neuron's `cost`, each amount a whole number from 0 to
+  2^53 - 1. A unit of the `cost` that it leaves out stands as reserved. Anything else, one bad unit included, is no claim: the
+  commit is the reservation, `estimated`, and the call's outcome is what it would have been.
+- **The commit** has the claimed amounts and `basis` `measured`. What was reserved and not used goes back to the pool before anything else
+  happens, so the call that this answer starts can use it.
+- **More than the reservation** is committed too: it is spent, whatever was reserved. The excess comes out of the pool, and
+  the note carries the whole claim. A pool that owes more than it has reads as 0 everywhere (a refusal's message, `remaining`), and what later commits give back pays the
+  debt first. Later calls are refused sooner; a call that costs 0 still starts, and calls that are running are not touched.
+- **When there is none.** A level 0 program that was cut, timed out, was killed by a signal or wrote too much, a level 1 process that crashed or hung, and a reply that is a protocol
+  error commit the reservation. A level 1 neuron that still replies to a call that was cut or timed out may put `used` on that reply: the reply is
+  discarded (3.2), and the claim is not, unless the line would have been a protocol error.
+
+A claim makes the books right; it does not stop a program from spending. A neuron that claims 0 is never stopped by the pool, which is why the network file, and
+not the program, says who is believed.
 
 ### 10.5 Composed neurons
 
@@ -1793,19 +1816,22 @@ raise the other:
 - A unit the inner budget has that the cost lacks is **not in the pool**: the cost grants nothing in
   it, so an inner neuron costing it is always refused (`check` warns, 2.7).
 - With a `cost` and no inner budget: the pool is the cost.
+- A composed neuron's commit is what its inside committed, `measured`, when the inner file has a `budget`, every call inside is over, at least one of them was
+  measured, and none that reserved more than 0 was estimated. A unit that the inner budget lacks stands as reserved. Otherwise it is the `cost`,
+  `estimated`: also when a call inside was cut and is not over yet, and for a network that runs whole on a peer. It has no `claims` of its own.
 - With no `cost` (possible only when the outer network has no budget, 10.1): the pool is the inner
   `budget`, as it stands. With neither, the inside is not metered, as in version 0.
 
 The inner neurons reserve from that pool as in 10.3. The inside's reservations, refusals and notes stay
 inside (2.6): an inner refusal is only an inner failure (code `inner`, 6.1), and one total, the composed
-neuron's `cost` (or nothing, without one), crosses the boundary. A trace's `finished` status therefore
+neuron's commit (or nothing, without a `cost`), crosses the boundary. A trace's `finished` status therefore
 speaks for its own level: a refusal sealed inside a composed neuron shows as `done` outside.
 
 ### 10.6 Loops
 
 A budget does not replace `maxHops`: a cycle with no `maxHops` is still an error in `check`.
 A loop whose neurons cost something ends when the pool cannot cover the next call; a free
-loop ends at `maxHops`, with the pool untouched.
+loop ends at `maxHops`, with the pool untouched, and so may one whose neurons claim less than they cost.
 
 ### 10.7 Without a budget
 
@@ -1816,7 +1842,7 @@ still ends with `finished`. A composed neuron in it may still be bounded by its 
 
 ### 10.8 Not in version 0.1
 
-Usage claims from a neuron (so that a commit can be below the reservation), amounts owed to
+Amounts owed to
 another party, spend per source or per time window, settlement, and anything that moves value
 outside the trace. A trace explains what was spent; it does not prove it to anyone else.
 
@@ -2260,7 +2286,8 @@ wrapper: the same four global things below recur at every boundary, one level do
 | 10.2 | One pool per trace; a forward draws from its trace's pool | global | G1. |
 | 10.3 | Reserving; a refusal; targets of one signal draw in `to` order | global | G1; the draw order is also G3. |
 | 10.3 | A held input reserves nothing; a queued call reserves when its slot frees | local | When the wrapper asks. |
-| 10.4 | Committing: the reservation on every outcome, `ms`, `basis` | local | In version 0.1 a commit returns nothing to the pool, so it writes nothing shared. A usage claim below the reservation (10.8) would make it G1. |
+| 10.4 | Committing: the reservation on every outcome, `ms`, `basis` | local | It returns nothing to the pool, so it writes nothing shared. |
+| 10.4 | Committing a claim: the rest goes back, an excess is taken | global | G1. |
 | 10.5 | The pool of a composed call's inner trace | local | Held at the boundary: the composed neuron's wrapper is the owner. |
 | 10.6 | A loop ends at the pool or at `maxHops` | global, local | G1; 5.3. |
 | 11.1 to 11.3 | An effect call is not cut; its answer is recorded; `unknown` | local | The wrapper's own call. |

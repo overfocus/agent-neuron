@@ -1,0 +1,31 @@
+{
+  "version": "0.17",
+  "name": "a-late-reply-says-what-the-cut-call-used",
+  "description": "A level 1 call that timed out commits when the neuron answers for it, and at what that reply says it used (3.2, 10.4).",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "a",
+      "serve": [
+        "neuron-a"
+      ],
+      "cost": {
+        "credits": 6
+      },
+      "claims": true,
+      "timeout": 100
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "a"
+    }
+  ],
+  "budget": {
+    "credits": 10
+  }
+}

@@ -1,0 +1,27 @@
+{
+  "version": "0.17",
+  "name": "refuses-claims-in-a-neurons-own-file",
+  "description": "Whom to believe is the network's to say: a neuron's own file has no `claims` (2.10).",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "a",
+      "neuron": "a.neuron.json",
+      "cost": {
+        "credits": 1
+      }
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "a"
+    }
+  ],
+  "budget": {
+    "credits": 10
+  }
+}

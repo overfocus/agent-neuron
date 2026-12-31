@@ -1,0 +1,32 @@
+{
+  "version": "0.17",
+  "name": "a-unit-the-claim-leaves-out-stands-as-reserved",
+  "description": "A claim that names one of the cost's two units: that one is measured, and the other is consumed as reserved (10.4).",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "a",
+      "run": [
+        "neuron-a"
+      ],
+      "cost": {
+        "credits": 4,
+        "calls": 2
+      },
+      "claims": true
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "a"
+    }
+  ],
+  "budget": {
+    "credits": 10,
+    "calls": 5
+  }
+}

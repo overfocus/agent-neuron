@@ -211,6 +211,8 @@ At level 0 (a program that reads stdin once):
 | `{"overlong": true}` | prints more than 1 MiB |
 | `{"spawnFails": true}` | cannot be started (no such executable): the engine's start fails at once |
 
+Any of the first three may carry `"used": U`: the program writes the JSON value `U` to descriptor 3 before it ends (SPEC 3.1).
+
 At level 1 (a neuron on the protocol of SPEC 3.2) the neuron writes, at `after`:
 
 | `reply` | Lines |
@@ -222,6 +224,7 @@ At level 1 (a neuron on the protocol of SPEC 3.2) the neuron writes, at `after`:
 | `{"crash": true}` | nothing; the process exits with status 1 |
 | `{"hang": true}` | nothing, ever (a `cancel` may still be answered through `onCancel`) |
 | `{"overlong": true}` | one line over 1 MiB |
+| any of the first three with `"used": U` | the same line with `"used":U`, as given |
 | `{"send": {obj}}` | the line `{"re":R, ...obj}` (obj may override `re` or `type`: for protocol errors) |
 
 Any level 1 reply may carry `"also": [ ... ]`, written first: an object becomes the line

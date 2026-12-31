@@ -546,5 +546,153 @@
         "filter(|_| false)?;"
       ]
     ]
+  },
+  {
+    "name": "a claim believed without `claims` (SPEC 10.4)",
+    "file": "src/engine.rs",
+    "edits": [
+      [
+        "if let (true, Some(said), Some(cost)) = (node.claims, said, &node.cost)",
+        "if let (true, Some(said), Some(cost)) = (true, said, &node.cost)"
+      ]
+    ]
+  },
+  {
+    "name": "a claim that returns nothing to the pool",
+    "file": "src/engine.rs",
+    "edits": [
+      [
+        "entry.1 = (entry.1 + held).saturating_sub(*amt);",
+        "entry.1 = entry.1.saturating_add((held - amt).min(0));"
+      ]
+    ]
+  },
+  {
+    "name": "a claim's excess left in the pool",
+    "file": "src/engine.rs",
+    "edits": [
+      [
+        "entry.1 = (entry.1 + held).saturating_sub(*amt);",
+        "entry.1 = entry.1.saturating_add((held - amt).max(0));"
+      ]
+    ]
+  },
+  {
+    "name": "a claim's debt forgotten (SPEC 10.4)",
+    "file": "src/engine.rs",
+    "edits": [
+      [
+        "entry.1 = (entry.1 + held).saturating_sub(*amt);",
+        "entry.1 = (entry.1 + held).saturating_sub(*amt).max(0);"
+      ]
+    ]
+  },
+  {
+    "name": "a claim with one bad unit believed",
+    "file": "src/engine.rs",
+    "edits": [
+      [
+        "if fields.is_empty() || !fields.iter().all(ok) {",
+        "if !fields.iter().any(ok) {"
+      ]
+    ]
+  },
+  {
+    "name": "a composed call measured over a call with no claim (SPEC 10.5)",
+    "file": "src/engine.rs",
+    "edits": [
+      [
+        "if books.open > 0 || !books.measured || books.estimated {",
+        "if books.open > 0 || !books.measured {"
+      ]
+    ]
+  },
+  {
+    "name": "a protocol error's claim believed",
+    "file": "src/engine.rs",
+    "edits": [
+      [
+        "        // Not a reply, and what it says of its cost is no better.\n        self.works[work].used = None;\n",
+        ""
+      ]
+    ]
+  },
+  {
+    "name": "a late reply's claim not read",
+    "file": "src/engine.rs",
+    "edits": [
+      [
+        "            if self.is_reply(work, &value) {\n                self.claim(work, value.get(\"used\"));\n            }\n",
+        ""
+      ]
+    ]
+  },
+  {
+    "name": "a killed program's claim believed (SPEC 3.1)",
+    "file": "src/engine.rs",
+    "edits": [
+      [
+        "!matches!(out, L0Out::Overlong) && !killed {",
+        "!matches!(out, L0Out::Overlong) {"
+      ]
+    ],
+    "test": [
+      "real",
+      "what_is_no_claim"
+    ]
+  },
+  {
+    "name": "a late line that is no reply, its claim believed",
+    "file": "src/engine.rs",
+    "edits": [
+      [
+        "if self.is_reply(work, &value) {",
+        "if true {"
+      ]
+    ]
+  },
+  {
+    "name": "a composed call's claim summed before its inside is over (SPEC 10.5)",
+    "file": "src/engine.rs",
+    "edits": [
+      [
+        "if books.open > 0 || !books.measured || books.estimated {",
+        "if !books.measured || books.estimated {"
+      ]
+    ]
+  },
+  {
+    "name": "a unit the inside lacks claimed as 0 (SPEC 10.5)",
+    "file": "src/engine.rs",
+    "edits": [
+      [
+        "            None => held,\n        };\n        Some(cost.iter()",
+        "            None => 0 * held,\n        };\n        Some(cost.iter()"
+      ]
+    ]
+  },
+  {
+    "name": "a free call inside spoils the claims beside it (SPEC 10.5)",
+    "file": "src/engine.rs",
+    "edits": [
+      [
+        "books.estimated |= !measured && cost.iter().any(|(_, held)| *held > 0);",
+        "books.estimated |= !measured;"
+      ]
+    ]
+  },
+  {
+    "name": "a claiming call sent to a peer that knows no `claims`",
+    "file": "src/peers.rs",
+    "edits": [
+      [
+        "(req.claims && !hears).then(|| {",
+        "(req.claims && !hears && false).then(|| {"
+      ]
+    ],
+    "test": [
+      "peers",
+      "may_claim_is_not_sent"
+    ]
   }
 ]

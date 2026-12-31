@@ -1,0 +1,24 @@
+{
+  "fixture": 0,
+  "description": "A program killed by a signal, and a level 1 process that dies during its call, commit what they reserved, whatever was said (10.4).",
+  "notes": true,
+  "finished": true,
+  "inputs": [
+    {"at":0,"source":"s","payload":1}
+  ],
+  "script": {
+    "a": {"calls":[{"after":10,"reply":{"crash":true,"used":{"credits":1}}}]},
+    "b": {"calls":[{"after":20,"reply":{"crash":true}}]}
+  },
+  "expect": [
+    {"type":"signal","t":0,"id":"#1","from":"s","to":["a","b"],"trace":"#1","hops":0,"payload":{"type":"json","data":1}},
+    {"type":"note","t":0,"neuron":"a","what":"reserve","units":{"credits":3}},
+    {"type":"note","t":0,"neuron":"b","what":"reserve","units":{"credits":3}},
+    {"type":"note","t":10,"neuron":"a","what":"commit","units":{"credits":3},"ms":10,"basis":"estimated"},
+    {"type":"error","t":10,"id":"#1","from":"s","to":["a","b"],"trace":"#1","hops":0,"neuron":"a","message":"signal SIGKILL: ","code":"exit","payload":{"type":"json","data":1}},
+    {"type":"note","t":20,"neuron":"b","what":"commit","units":{"credits":3},"ms":20,"basis":"estimated"},
+    {"type":"error","t":20,"id":"#1","from":"s","to":["a","b"],"trace":"#1","hops":0,"neuron":"b","message":"process failed","code":"crash","payload":{"type":"json","data":1}},
+    {"type":"note","t":20,"neuron":"b","what":"term"},
+    {"type":"finished","t":20,"trace":"#1","status":"done","remaining":{"credits":4}}
+  ]
+}

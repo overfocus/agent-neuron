@@ -1,0 +1,51 @@
+{
+  "version": "0.17",
+  "entry": "e",
+  "exit": "x",
+  "neurons": [
+    {
+      "id": "e",
+      "run": [
+        "neuron-e"
+      ],
+      "cost": {
+        "credits": 2
+      },
+      "claims": true
+    },
+    {
+      "id": "x",
+      "run": [
+        "neuron-x"
+      ],
+      "cost": {
+        "credits": 2
+      },
+      "claims": true
+    },
+    {
+      "id": "y",
+      "serve": [
+        "neuron-y"
+      ],
+      "cost": {
+        "credits": 2
+      },
+      "claims": true,
+      "timeout": 5000
+    }
+  ],
+  "links": [
+    {
+      "from": "e",
+      "to": "x"
+    },
+    {
+      "from": "e",
+      "to": "y"
+    }
+  ],
+  "budget": {
+    "credits": 9
+  }
+}

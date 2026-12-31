@@ -1,0 +1,30 @@
+{
+  "version": "0.17",
+  "name": "refuses-a-claims-of-false",
+  "description": "`claims` is true or left out (2.4).",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "a",
+      "run": [
+        "neuron-a"
+      ],
+      "cost": {
+        "credits": 1
+      },
+      "claims": false
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "a"
+    }
+  ],
+  "budget": {
+    "credits": 10
+  }
+}

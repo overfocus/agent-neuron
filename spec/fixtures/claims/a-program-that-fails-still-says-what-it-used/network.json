@@ -1,0 +1,30 @@
+{
+  "version": "0.17",
+  "name": "a-program-that-fails-still-says-what-it-used",
+  "description": "A level 0 program that exits with an error and said what it used commits that, measured, just before the error (10.4).",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "a",
+      "run": [
+        "neuron-a"
+      ],
+      "cost": {
+        "credits": 6
+      },
+      "claims": true
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "a"
+    }
+  ],
+  "budget": {
+    "credits": 10
+  }
+}

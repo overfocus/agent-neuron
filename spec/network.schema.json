@@ -166,6 +166,10 @@
       "const": true,
       "description": "What the neurons each answer of this neuron went to send back to it is held, and given to it as one call: when every one of them has ended its call, or at `within` (SPEC 2.4, 5.5, decision 0031). Absent: each return is an input of its own."
     },
+    "claims": {
+      "const": true,
+      "description": "What the program says a call used is believed: the commit takes it, and the rest of the cost goes back to the pool (SPEC 10.4, decision 0047). Needs a cost."
+    },
     "count": {
       "type": "integer",
       "minimum": 1,
@@ -255,6 +259,11 @@
               }
             }
           },
+          "dependentRequired": {
+            "claims": [
+              "cost"
+            ]
+          },
           "properties": {
             "id": {
               "$ref": "#/$defs/id"
@@ -298,6 +307,9 @@
             },
             "cost": {
               "$ref": "#/$defs/units"
+            },
+            "claims": {
+              "$ref": "#/$defs/claims"
             },
             "effect": {
               "const": true
@@ -363,6 +375,11 @@
               }
             }
           },
+          "dependentRequired": {
+            "claims": [
+              "cost"
+            ]
+          },
           "properties": {
             "id": {
               "$ref": "#/$defs/id"
@@ -406,6 +423,9 @@
             },
             "cost": {
               "$ref": "#/$defs/units"
+            },
+            "claims": {
+              "$ref": "#/$defs/claims"
             },
             "effect": {
               "const": true
@@ -638,6 +658,11 @@
               }
             }
           },
+          "dependentRequired": {
+            "claims": [
+              "cost"
+            ]
+          },
           "properties": {
             "id": {
               "$ref": "#/$defs/id"
@@ -689,6 +714,9 @@
             },
             "cost": {
               "$ref": "#/$defs/units"
+            },
+            "claims": {
+              "$ref": "#/$defs/claims"
             },
             "may": {
               "$ref": "#/$defs/may"

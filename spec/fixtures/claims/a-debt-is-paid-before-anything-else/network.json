@@ -1,0 +1,57 @@
+{
+  "version": "0.17",
+  "name": "a-debt-is-paid-before-anything-else",
+  "description": "`a` reserved 5 and used 20 of a pool of 10: what `b` gives back pays that first, so 0 is left and `c` is refused (10.4).",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "a",
+      "run": [
+        "neuron-a"
+      ],
+      "cost": {
+        "credits": 5
+      },
+      "claims": true
+    },
+    {
+      "id": "b",
+      "run": [
+        "neuron-b"
+      ],
+      "cost": {
+        "credits": 5
+      },
+      "claims": true
+    },
+    {
+      "id": "c",
+      "run": [
+        "neuron-c"
+      ],
+      "cost": {
+        "credits": 5
+      }
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "a"
+    },
+    {
+      "from": "s",
+      "to": "b"
+    },
+    {
+      "from": "b",
+      "to": "c"
+    }
+  ],
+  "budget": {
+    "credits": 10
+  }
+}
