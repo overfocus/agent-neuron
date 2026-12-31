@@ -2261,7 +2261,8 @@ interface to the engine.
   says it is no longer waiting, and an answer to it is refused.
 - **A table of people (the reference engine, [decision 0010](decisions/0010-the-desk-at-a-table.md)).** A run may be
   given grants: the people who may answer, each with their own address, the roles they hold and the human neurons
-  whose items they may answer; an ask's `answerable_by` field, a role or a list of roles, narrows an item further.
+  whose items they may answer, one inside a composed neuron or a team by the path its item shows (`box/who`, `team/legal`:
+  [decision 0051](decisions/0051-reaching-people.md)); an ask's `answerable_by` field, a role or a list of roles, narrows an item further.
   The page shows each person what waits on them and on the others, and the answers taken so far, with who gave them.
   An input with an `options` array of `{id, label, text}` is shown as its title, notes and one button per option (not
   as JSON); choosing one replies with its `text`, else its `id`. A one-line *why* may ride on any answer, for the record only: it is never sent.
@@ -2448,6 +2449,7 @@ After it, the question is asked anew, with `again`, so no answer lets something 
 answer in the run that can lead to it, another trace's included: that person may be asked once more after a restart.
 So with a run file only `human` neurons may stand between a signed answer and an effect, and the engine refuses the run
 when anything else that is not an effect can follow one ([decision 0046](decisions/0046-an-approval-that-outlives-a-restart.md)).
+It also refuses a run file with a signed answer inside a composed neuron or a team, for now: what such an answer leads to is partly in another file.
 
 **A neuron granted to anyone with `keys` takes signed answers only.** Its items are on the page to read, and no address
 answers them, the owner's included.

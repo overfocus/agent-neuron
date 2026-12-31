@@ -117,6 +117,12 @@ Each step is useful alone and stops for a yes.
    is slow.
 4. **`desk --notify`**, and the Workshop on the same file.
 
+## Step 1, as built
+
+- `net::is_person` follows a path file by file. The refusal names the form: "one inside is named by its path, as in 'box/who'".
+- **`desk owner: {"neurons": [...]}`** on stderr names every person nobody was granted, the network's own included and not only those inside.
+- A run file with a key on an inside person is refused before the run file is made.
+
 ## Questions for Kevin
 
 | # | Question | Proposed | Decision |

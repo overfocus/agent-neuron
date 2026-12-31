@@ -99,6 +99,14 @@ pub type Uses = HashMap<String, Vec<String>>;
 pub fn uses(net: &Network, signed: &[String]) -> Result<Uses, String> {
     let mut uses = Uses::new();
     for from in signed {
+        // What an answer inside lets happen is partly in another file, and
+        // this looks at one (decision 0051).
+        if from.contains('/') {
+            return Err(format!(
+                "'{from}' takes signed answers only and is inside another neuron, and --run-file cannot tell yet what such an \
+                 answer is used up by. Run without --run-file, or grant '{from}' to people without keys"
+            ));
+        }
         let mut seen: Vec<String> = vec![from.clone()];
         let mut i = 0;
         while i < seen.len() {

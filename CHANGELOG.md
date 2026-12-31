@@ -3,6 +3,11 @@
 One section per release (a tag `v0.N.P` on `main`, [decision 0029](docs/decisions/0029-release-identity.md)).
 What each release speaks is in [docs/VERSIONS.md](docs/VERSIONS.md).
 
+## Not released yet
+
+- **Grants reach inside** ([decision 0051](docs/decisions/0051-reaching-people.md), step 1). `answers` may name a person in a composed file or on a team's list by the path the page shows
+  (`box/who`, `team/legal`). A run with grants says on stderr whom nobody was granted (`desk owner:`). A key on such a person does not go with `--run-file` yet.
+
 ## v0.24.0 (2026-12-31)
 
 Specification 1.0; network format 1.1, up from 0.16; trace 1; level 1 protocol 1; peer wire 2. 548 fixtures.

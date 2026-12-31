@@ -46,6 +46,6 @@ It is an added field, so format 1.1 once the spec is 1.0 (decision 0048).
 
 ## Left open
 
-- **Grants (Appendix D) cannot name a person inside a composed network**, and so cannot name one on a team. A run without `--grants` asks them on its page.
+- **Grants (Appendix D) cannot name a person inside a composed network**, and so cannot name one on a team. A run without `--grants` asks them on its page. *(They can since [decision 0051](0051-reaching-people.md), step 1.)*
 - **A person who approves a plan** answers in their own words, so a small program has to hold the plan until they do. Nothing in the engine does that yet.
 - **What a finished call used stays in memory** until the run ends: about as much as the same neurons written in the file. A run that makes very many teams grows with them.

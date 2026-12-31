@@ -257,6 +257,32 @@ pub struct NetFile {
 /// (2.6). Symlinks are deliberately not collapsed.
 pub type NetFiles = HashMap<PathBuf, NetFile>;
 
+/// Is `path` a person of the run, named as the desk names one (Appendix D): a
+/// human neuron of `net`, one inside a composed file (`box/who`), or one on the
+/// approved list of a team (`team/legal`)? What is placed on a peer is not
+/// read by this run, so nobody in it is.
+pub fn is_person(net: &Network, dir: &Path, files: &NetFiles, placed: &dyn Fn(&str) -> bool, path: &str) -> bool {
+    let (mut net, mut dir) = (net, dir);
+    let mut from = 0;
+    loop {
+        let end = path[from..].find('/').map(|i| from + i);
+        let Some(node) = net.node(&path[from..end.unwrap_or(path.len())]) else {
+            return false;
+        };
+        match (&node.kind, end) {
+            (Kind::Human, None) => return true,
+            (Kind::Team(team), Some(end)) => return team.helpers.iter().any(|h| h.id == path[end + 1..] && h.kind == Kind::Human),
+            (Kind::Network(file), Some(end)) if !placed(&path[..end]) => {
+                let Some(inside) = files.get(&composed_path(dir, file)) else {
+                    return false;
+                };
+                (net, dir, from) = (&inside.net, &inside.dir, end + 1);
+            }
+            _ => return false,
+        }
+    }
+}
+
 /// Normalize a path lexically, without resolving its symlinks (SPEC 2.6).
 pub fn normalized_path(path: &Path) -> PathBuf {
     let absolute = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
