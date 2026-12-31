@@ -1,0 +1,6 @@
+{
+  "version": "1.0",
+  "description": "Shows a notice as a notification of macOS",
+  "run": ["node", "mac.mjs"],
+  "timeout": 10000
+}

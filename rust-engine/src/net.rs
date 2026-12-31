@@ -17,7 +17,7 @@
 // only in the parsed value) falls back to the span's own start. Columns count
 // characters, not bytes or graphemes.
 use crate::fixture::Units;
-use crate::json::{parse, Value};
+use crate::json::{parse, Obj, Value};
 use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 
@@ -256,6 +256,28 @@ pub struct NetFile {
 /// relative spelling is not an identity: two parents may declare the same one
 /// (2.6). Symlinks are deliberately not collapsed.
 pub type NetFiles = HashMap<PathBuf, NetFile>;
+
+/// The person at `path`, named as the desk names one (Appendix D): a
+/// human neuron of `net`, one inside a composed file (`box/who`), or one on the
+/// approved list of a team (`team/legal`). What is placed on a peer is not
+/// read by this run, so nobody in it is.
+pub fn person<'a>(net: &'a Network, dir: &'a Path, files: &'a NetFiles, placed: &dyn Fn(&str) -> bool, path: &str) -> Option<&'a Node> {
+    let (mut net, mut dir) = (net, dir);
+    let mut from = 0;
+    loop {
+        let end = path[from..].find('/').map(|i| from + i);
+        let node = net.node(&path[from..end.unwrap_or(path.len())])?;
+        match (&node.kind, end) {
+            (Kind::Human, None) => return Some(node),
+            (Kind::Team(team), Some(end)) => return team.helpers.iter().find(|h| h.id == path[end + 1..] && h.kind == Kind::Human),
+            (Kind::Network(file), Some(end)) if !placed(&path[..end]) => {
+                let inside = files.get(&composed_path(dir, file))?;
+                (net, dir, from) = (&inside.net, &inside.dir, end + 1);
+            }
+            _ => return None,
+        }
+    }
+}
 
 /// Normalize a path lexically, without resolving its symlinks (SPEC 2.6).
 pub fn normalized_path(path: &Path) -> PathBuf {
@@ -644,6 +666,26 @@ pub fn check_text(text: &str, dir: Option<&Path>, used_as_composed: bool, diags:
         }
     };
     check_value(&v, dir, used_as_composed, &Scan::new(text), diags)
+}
+
+/// The neuron of a file (2.10) behind a source called `run`: the network of a
+/// notifier (decision 0051).
+pub fn around_neuron(file: &str, dir: &Path) -> Result<Network, String> {
+    let text = |s: &str| Value::Str(s.into());
+    let source = Obj::new().str("id", "run").set("source", Value::Bool(true)).build();
+    let tells = Obj::new().str("id", "notify").set("neuron", text(file)).build();
+    let link = Obj::new().str("from", "run").str("to", "notify").build();
+    let v = Obj::new()
+        .set("version", text(&crate::format::highest()))
+        .set("neurons", Value::Arr(vec![source, tells]))
+        .set("links", Value::Arr(vec![link]))
+        .build();
+    let mut found = Vec::new();
+    let net = check_value(&v, Some(dir), false, &Scan::new(""), &mut found);
+    match found.into_iter().find(|d| d.error) {
+        Some(d) => Err(d.message),
+        None => Ok(net),
+    }
 }
 
 /// `check_text` of a value that is parsed already; `scan` is of its text.
@@ -2159,6 +2201,10 @@ fn judged(team: &Team, input: &Value) -> Result<Plan, String> {
         Some(k) => Err(format!("{who} may not say '{k}'")),
         None => Ok(()),
     };
+    // A person's yes to a plan comes as text (3.4), so text that holds the same
+    // JSON is the same input (decision 0051).
+    let read = input.as_str().and_then(|text| crate::json::parse(text).ok());
+    let input = read.as_ref().unwrap_or(input);
     let (Value::Obj(_), Some(said), Some(given)) = (input, input.get("network"), input.get("input")) else {
         return Err("the input of a team is an object with network and input".into());
     };

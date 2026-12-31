@@ -837,7 +837,8 @@ id (2.2), to a closed object:
 
 An engine MUST read the list and every file it names before the run starts, and MUST NOT read them again during it. `check` reports what is wrong with them as errors.
 
-**The input** of a team is a JSON object of exactly `network`, the plan, and `input`, any value. **A plan** is a network file used as a composed one (2.6): it has `entry` and `exit`, no `source` and no
+**The input** of a team is a JSON object of exactly `network`, the plan, and `input`, any value. A text that holds the JSON of such an object is the same input: a person's yes is a text (3.4), so a
+`human` neuron can stand right before a team and approve its plan ([decision 0051](decisions/0051-reaching-people.md)). **A plan** is a network file used as a composed one (2.6): it has `entry` and `exit`, no `source` and no
 loop without `maxHops`. It may say only `neurons`, `links`, `entry`, `exit`, `version`, `name`, `description` and `$schema`; `version` may be left out. A neuron of a plan may say only:
 
 - `id`, required, and `helper`, required: a name on the list. Two neurons may be the same helper.
@@ -2257,14 +2258,22 @@ interface to the engine.
   a passage's id) and `notes`, an array of strings, is listed under the diff (what the person should know before
   answering, such as the checks the proposal passed). They are shown, never sent: Approve still sends `proposal`.
   Other fields are not shown.
+- **A plan.** An input that is a team's (2.12) is shown as steps: each neuron's id and helper, what it comes after, and
+  the input. Approve sends the whole of it on. A plan that says anything the page does not know is shown as JSON, so
+  that nothing is approved unseen.
 - **Withdrawn.** A call cancelled by staleness (5.4), `timeout` or the end of the run takes its item down: the page
   says it is no longer waiting, and an answer to it is refused.
 - **A table of people (the reference engine, [decision 0010](decisions/0010-the-desk-at-a-table.md)).** A run may be
   given grants: the people who may answer, each with their own address, the roles they hold and the human neurons
-  whose items they may answer; an ask's `answerable_by` field, a role or a list of roles, narrows an item further.
+  whose items they may answer, one inside a composed neuron or a team by the path its item shows (`box/who`, `team/legal`:
+  [decision 0051](decisions/0051-reaching-people.md)); an ask's `answerable_by` field, a role or a list of roles, narrows an item further.
   The page shows each person what waits on them and on the others, and the answers taken so far, with who gave them.
   An input with an `options` array of `{id, label, text}` is shown as its title, notes and one button per option (not
   as JSON); choosing one replies with its `text`, else its `id`. A one-line *why* may ride on any answer, for the record only: it is never sent.
+- **Notices ([decision 0051](decisions/0051-reaching-people.md)).** A run may be given a neuron file (2.10) of kind `run` or `http`, outside the network, that is called once for
+  each notice: a question opened (`asked`), waits still (`reminder`) or closed (`closed`), and the run ended (`ended`). A notice names the run, the neuron by its path, who may answer
+  and until when. It has the question's text only when the run was told so, and never the page's address. What the notifier replies is dropped, its failures change nothing in the
+  run, and none of it is in the trace. An approver's own page (Appendix F) may be given one too, for the questions that wait for that person.
 - **Nothing is fetched from elsewhere.** The page uses the system's fonts and runs one inline script under
   a nonce; every value from an input is shown as text, never parsed as HTML.
 
@@ -2448,6 +2457,7 @@ After it, the question is asked anew, with `again`, so no answer lets something 
 answer in the run that can lead to it, another trace's included: that person may be asked once more after a restart.
 So with a run file only `human` neurons may stand between a signed answer and an effect, and the engine refuses the run
 when anything else that is not an effect can follow one ([decision 0046](decisions/0046-an-approval-that-outlives-a-restart.md)).
+It also refuses a run file with a signed answer inside a composed neuron or a team, for now: what such an answer leads to is partly in another file.
 
 **A neuron granted to anyone with `keys` takes signed answers only.** Its items are on the page to read, and no address
 answers them, the owner's included.

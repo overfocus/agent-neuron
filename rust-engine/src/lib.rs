@@ -26,6 +26,7 @@ pub mod mcp;
 pub mod mcp_neuron;
 pub mod mounts;
 pub mod net;
+pub mod notify;
 pub mod peers;
 pub mod proxy;
 pub mod result;

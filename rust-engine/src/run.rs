@@ -32,6 +32,9 @@ pub struct RunResult {
     pub result: Option<(Value, bool)>,
     /// The places a carried ground gave the run (the trace header's `carried`).
     pub carried: usize,
+    /// Who is still to be told that the run ended, and whether it ended well:
+    /// for the caller, once the answers and the trace are written.
+    pub notifier: Option<(crate::notify::Notifier, bool)>,
 }
 
 pub struct RunOpts {
@@ -59,6 +62,10 @@ pub struct RunOpts {
     /// A journal file (decision 0035, SPEC 4.5.2): the run starts from the ground it
     /// holds and writes its deposits to it. Absent: the ground lives for the run.
     pub journal: Option<String>,
+    /// A neuron file that is told when the run needs somebody (decision 0051).
+    pub notify: Option<String>,
+    /// Whether it is told what a question says, too.
+    pub notify_text: bool,
 }
 
 /// The inputs file: JSONL entries `{ at, source, payload, replaces?, budget? }`
@@ -155,15 +162,13 @@ pub fn run_inspected(
     if opts.run_file.is_some() && opts.asks.is_none() {
         return Err("cannot run: --run-file keeps the questions of --asks, and there is no --asks folder".into());
     }
+    let mut run_name = None;
     if let Some(g) = &opts.grants {
         let grants = crate::desk::Grants::load(g).map_err(|e| format!("cannot run: the grants {e}"))?;
-        let humans: Vec<String> = outer
-            .nodes
-            .iter()
-            .filter(|n| matches!(n.kind, crate::net::Kind::Human))
-            .map(|n| n.id.clone())
-            .collect();
-        grants.check_against(&humans).map_err(|e| format!("cannot run: {e}"))?;
+        let placed = |path: &str| peers.as_ref().is_some_and(|p| p.place(path, false).is_some());
+        grants
+            .check_against(|path| crate::net::person(&outer, &base, &files, &placed, path).is_some())
+            .map_err(|e| format!("cannot run: {e}"))?;
         let signed = grants.signed().map_err(|e| format!("cannot run: {e}"))?;
         match &opts.asks {
             Some(_) if signed.is_empty() => return Err("cannot run: --asks, and the grants list no key to sign an answer with".into()),
@@ -188,13 +193,37 @@ pub fn run_inspected(
                     Some(_) => crate::asks::uses(&outer, &signed).map_err(|e| format!("cannot run: {e}"))?,
                     None => Default::default(),
                 };
-                eng.set_asks(
-                    crate::asks::Asks::open(folder, network, signed, grants.people.clone(), opts.run_file.as_deref(), uses)
-                        .map_err(|e| format!("cannot run: {e}"))?,
-                );
+                let asks = crate::asks::Asks::open(folder, network, signed, grants.people.clone(), opts.run_file.as_deref(), uses)
+                    .map_err(|e| format!("cannot run: {e}"))?;
+                run_name = Some(asks.run().to_string());
+                eng.set_asks(asks);
             }
         }
         eng.set_grants(grants);
+    }
+    let name = if outer.name.is_empty() {
+        path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default()
+    } else {
+        outer.name.clone()
+    };
+    let notifier = match &opts.notify {
+        None => None,
+        Some(file) => {
+            let (net, dir, files) = (outer.clone(), base.clone(), files.clone());
+            let about = crate::notify::About {
+                run: Some(run_name.unwrap_or_else(|| format!("run-{}", crate::desk::random_hex(16)))),
+                network: Some(name.clone()),
+                text: opts.notify_text,
+                describe: Box::new(move |path| crate::net::person(&net, &dir, &files, &|_| false, path).map(|n| n.desc.clone())),
+            };
+            // Held as the run's programs are, to what its own file lets it touch.
+            let confine = opts.confine.as_deref().map(crate::confine::Confine::load).transpose();
+            let confine = confine.map_err(|e| format!("cannot run: {e}"))?;
+            Some(crate::notify::Notifier::start(file, about, confine).map_err(|e| format!("cannot run: the notifier {e}"))?)
+        }
+    };
+    if let Some(n) = &notifier {
+        eng.set_news(n.news());
     }
     if let Some(peers) = peers {
         eng.set_peers(peers);
@@ -217,7 +246,7 @@ pub fn run_inspected(
     if let Some(line) = eng.desk_line() {
         crate::host::say(&line);
     }
-    for line in eng.desk_people_lines() {
+    for line in eng.desk_people_lines().into_iter().chain(eng.desk_owner_line()) {
         crate::host::say(&line);
     }
     if let Some((paths, sink)) = inspect {
@@ -225,7 +254,7 @@ pub fn run_inspected(
     }
     // A run-level result (decision 0022) is folded from the events as they
     // are reported, beside the stream: a live run keeps none to read later.
-    let tally = opts.result.then(|| {
+    let tally = (opts.result || notifier.is_some()).then(|| {
         let leaves = outer
             .nodes
             .iter()
@@ -274,18 +303,15 @@ pub fn run_inspected(
     if let Some(why) = &outcome.refused {
         return Err(format!("the engine refused the run: {}", why));
     }
-    let name = if outer.name.is_empty() {
-        path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default()
-    } else {
-        outer.name.clone()
-    };
     let result = tally.and_then(|t| {
         let mut t = t.lock().ok()?;
         t.fill(&outcome.whole_answers());
         Some((t.to_value(&name), t.ok()))
     });
+    let ended_well = result.as_ref().is_some_and(|(_, ok)| *ok);
     Ok(RunResult {
-        result,
+        notifier: notifier.map(|n| (n, ended_well)),
+        result: result.filter(|_| opts.result),
         answers: outcome.printed_answers(),
         event_count: outcome.event_count,
         events: outcome.events,

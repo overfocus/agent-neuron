@@ -293,7 +293,9 @@ end-to-end one.
 
 - `run … --grants <grants.json>`: `{"version": 0, "people": [{id, name?,
   roles?, answers}]}`, closed; every `answers` entry must be a human neuron
-  of the network, or the run is refused before the desk opens. Each person
+  of the network, or the run is refused before the desk opens. One inside is
+  named by its path, `box/who` or `team/legal` (decision 0051). A line `desk
+  owner: {neurons}` names those nobody was granted. Each person
   gets a token of their own, printed as `desk person: {id, name, roles,
   url}` after the `desk:` line; the run's token stays the owner's.
 - The POST checks the grants: the item's neuron must be granted and the
@@ -311,6 +313,13 @@ end-to-end one.
   buttons, a why line, other people's items read-only ("waiting on …"), the
   record, and the viewer's waiting count in its title.
 - Covered by `tests/desk.rs` (4 more, 16 in all).
+
+### Notices: `run --notify <neuron file> [--notify-text]` (decision 0051)
+
+- `src/notify.rs`: a clerk that turns the desk's news into notices, and a second live engine with the notifier in it. `drop_replies` lets that neuron answer with
+  anything. A notice that no attempt took is one `notify failed: {what, item, why}` line.
+- `desk --notify` is the same on the approver's machine: `src/approver.rs` tells the clerk when a question in the folder starts or stops waiting for that person.
+- Covered by `tests/notify.rs` and `tests/asks.rs`, and the reminder by the unit tests: its shortest wait is 10 minutes.
 
 ### A signed answer: `approval verify` (decision 0040, step 1)
 

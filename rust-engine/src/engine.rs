@@ -1071,6 +1071,10 @@ pub struct Engine {
     grants: Option<crate::desk::Grants>,
     /// Where the questions that need a signed answer go (decision 0040).
     asks: Option<crate::asks::Asks>,
+    /// Where the desk puts its news (decision 0051).
+    news: Option<std::sync::mpsc::Sender<crate::notify::News>>,
+    /// What a neuron replies is nobody's, so it need not be JSON (a notifier).
+    drops_replies: bool,
     /// The ground of the network that declared one, if any (SPEC 4.5,
     /// decision 0012): 4.5 refuses a ground in a composed file, so only the
     /// outer network's — instance 0 — can ever sit here.
@@ -1212,6 +1216,8 @@ impl Engine {
             wants_desk: true,
             grants: None,
             asks: None,
+            news: None,
+            drops_replies: false,
             ground: None,
             carry_in: None,
             journal: None,
@@ -1444,6 +1450,15 @@ impl Engine {
     /// the human neurons each may answer. Set before the plant.
     pub fn set_grants(&mut self, grants: crate::desk::Grants) {
         self.grants = Some(grants);
+    }
+
+    /// Who is told of the questions (decision 0051). Set before the plant.
+    pub fn set_news(&mut self, news: std::sync::mpsc::Sender<crate::notify::News>) {
+        self.news = Some(news);
+    }
+
+    pub fn drop_replies(&mut self) {
+        self.drops_replies = true;
     }
 
     /// The folder for questions that need a signed answer (decision 0040). Set
@@ -1850,6 +1865,7 @@ impl Engine {
                 std::sync::Arc::new(move || post.post(host::Ev::Desk)),
                 self.grants.take(),
                 self.asks.take(),
+                self.news.take(),
             ) {
                 Ok(desk) => self.desk = Some(desk),
                 Err(why) => {
@@ -4679,7 +4695,10 @@ impl Engine {
         }
         if still_running && !self.works[work].done {
             let killed = matches!(out, host::L0Out::Signal { .. });
-            let out = l0_out_of(out);
+            let out = match out {
+                host::L0Out::Junk(_) if self.drops_replies => L0Out::Quiet,
+                out => l0_out_of(out),
+            };
             // The peer was never reached, the handshake was refused, or the
             // peer refused the program's own start: nothing ran there, and
             // the failure is an error whatever the effect says (11.3's
@@ -4734,7 +4753,8 @@ impl Engine {
             crate::http::HttpOut::Answer(v) => L0Out::Answer { payload: payload_of(v) },
             crate::http::HttpOut::Quiet => L0Out::Quiet,
             crate::http::HttpOut::OverCap => L0Out::Overlong,
-            crate::http::HttpOut::Err(msg) => L0Out::Fail { code: "http", msg },
+            crate::http::HttpOut::NotJson(_) if self.drops_replies => L0Out::Quiet,
+            crate::http::HttpOut::NotJson(msg) | crate::http::HttpOut::Err(msg) => L0Out::Fail { code: "http", msg },
         };
         self.l0_finished(work, out);
         self.finish_check(None);
@@ -4922,6 +4942,29 @@ impl Engine {
     /// One line per person of the grants: `desk person: {id, name, roles, url}`.
     pub fn desk_people_lines(&self) -> Vec<String> {
         self.desk.as_ref().map(|d| d.people_lines()).unwrap_or_default()
+    }
+
+    /// The people whom the grants let nobody answer for: `desk owner: {neurons}`.
+    /// Only the run's own address answers their questions.
+    pub fn desk_owner_line(&self) -> Option<String> {
+        let desk = self.desk.as_ref()?;
+        let mut left: Vec<&str> = Vec::new();
+        for n in self
+            .nodes
+            .iter()
+            .filter(|n| matches!(n.kind, Kind::Human) && !desk.granted(&n.prog))
+        {
+            if !left.contains(&n.prog.as_str()) {
+                left.push(&n.prog);
+            }
+        }
+        let names = left.iter().map(|n| Value::Str(n.to_string())).collect();
+        (!left.is_empty()).then(|| {
+            format!(
+                "desk owner: {}",
+                json::write(&json::Obj::new().set("neurons", Value::Arr(names)).build())
+            )
+        })
     }
 
     // -- The reply step (SPEC 4.3, 4.4) -------------------------------------
