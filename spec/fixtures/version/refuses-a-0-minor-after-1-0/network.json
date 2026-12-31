@@ -1,0 +1,33 @@
+{
+  "version": "0.18",
+  "name": "refuses-a-0-minor-after-1-0",
+  "description": "The minors before 1.0 end at 0.17 (2.1.1).",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "a",
+      "run": [
+        "neuron-a"
+      ]
+    },
+    {
+      "id": "b",
+      "run": [
+        "neuron-b"
+      ]
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "a"
+    },
+    {
+      "from": "a",
+      "to": "b"
+    }
+  ]
+}

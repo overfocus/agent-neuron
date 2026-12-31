@@ -1,0 +1,13 @@
+{
+  "fixture": 0,
+  "description": "The file says \"0.18\", which never was: the minors before 1.0 end at 0.17, and the next field is 1.1 (2.1.1).",
+  "refuses": true,
+  "inputs": [
+    {
+      "at": 0,
+      "source": "s",
+      "payload": 1
+    }
+  ],
+  "expect": []
+}

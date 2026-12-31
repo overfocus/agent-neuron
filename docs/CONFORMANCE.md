@@ -308,8 +308,8 @@ trace, so those caused by an injected trace's work cannot be told apart).
 
 A fixture with `pending` is written but not yet implementable: it is part of a later
 specification version. A runner reports it as pending, with the reason, does not run it and
-does not count it as failed. None is pending today: the `budget/` fixtures that were the plan for
-version 0.1 pin its budget (SPEC 10) and the `finished` event.
+does not count it as failed. None is pending today: the `budget/` fixtures, once pending,
+pin the budget (SPEC 10) and the `finished` event.
 
 ## 8. The command-line contract
 

@@ -54,7 +54,7 @@ pub fn identity() -> Value {
         .str("engine", "neuron-engine")
         .str("version", env!("CARGO_PKG_VERSION"))
         .str("commit", env!("NEURON_ENGINE_COMMIT"))
-        .str("format", format!("0.{}", crate::format::HIGHEST))
+        .str("format", crate::format::highest())
         .int("trace", TRACE_VERSION)
         .int("level1", LEVEL1_VERSION)
         .int("wire", WIRE_VERSION)

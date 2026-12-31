@@ -1617,17 +1617,28 @@ fn check_refuses_a_version_or_a_field_beyond_it_where_it_is() {
         ),
         (
             "version/refuses-a-minor-the-engine-does-not-read",
-            "this engine reads up to version \"0.17\"; the file says \"0.18\"",
+            "this engine reads up to version \"1.0\"; the file says \"1.1\"",
             2,
             3,
         ),
         (
             "version/refuses-a-minor-with-a-leading-zero",
-            "version \"0.01\" is not \"0.N\"",
+            "version \"0.01\" is not \"1.N\", or \"0.N\" from before 1.0",
             2,
             3,
         ),
-        ("version/refuses-a-version-of-1", "version must be 0 or a string \"0.N\"", 2, 3),
+        (
+            "version/refuses-a-0-minor-after-1-0",
+            "there is no version \"0.18\": the last before 1.0 is \"0.17\"",
+            2,
+            3,
+        ),
+        (
+            "version/refuses-a-version-of-1",
+            "version must be 0 or a string: \"1.N\", or \"0.N\" from before 1.0",
+            2,
+            3,
+        ),
         (
             "neuronfile/refuses-a-neuron-file-older-than-the-neuron-file",
             "the neuron file 'a.neuron.json': a neuron file needs version \"0.6\" or later; the file says \"0.5\"",
