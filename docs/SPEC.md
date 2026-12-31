@@ -1,10 +1,20 @@
-# agent-neuron specification, version 0.1
+# agent-neuron specification, version 1.0
 
-Status: draft. Version 0.1 is version 0 plus budgets and the `finished` event
-(section 10), effects with the `unknown` outcome (section 11), the live trace stream (9.1) and its tallies (9.2), the `may`
-declaration (2.4), what confining a program to it means (2.9) and a neuron described in a file of its own (2.10); a network file's `version` may stay `0`, and since [decision 0029](decisions/0029-release-identity.md) it may
-name the minor of the fields it uses (2.1.1). The spec may change in any way until it is called 1; a change
-is one commit to this file, `spec/network.schema.json` and the fixtures
+Status: stable since 2026-12-31 ([decision 0048](decisions/0048-version-1-0.md)). What 1.0 promises, for every version 1.N:
+
+- **A file that is valid stays valid and means the same.** That holds for a network file and a neuron file of `"1.0"`, and of `0` or
+  `"0.N"` from before it (2.1.1).
+- **A program that keeps to section 3 keeps working.** Later versions may send it fields and message types it does not know, which it
+  ignores, and may ask nothing new of it unless its file does.
+- **A trace stays readable.** Later versions may add event types and fields, which a reader ignores if it does not know them (7).
+- **An engine is held to the fixtures.** A 1.N engine passes those of 1.0, except one that a correction below changed.
+
+A version 1.N adds: a field, a value a field may take, a kind of neuron, an event. Two other changes are allowed, each with a decision record and
+named in the changelog: correcting a rule that contradicts another or that no engine could keep, and making a confined program's hold tighter where a program could get
+around its `may` (2.9). Anything else is version 2.
+
+The promise covers the normative sections, the schemas and the fixtures. It does not cover the appendices, the wire between peers ([P2P.md](P2P.md), which has
+a version of its own), or an engine's commands and messages. A change is one commit to this file, the schemas and the fixtures
 together. MUST, MUST NOT, SHOULD and MAY are used as in RFC 2119. Each section
 is marked **normative** (rules) or **informative** (no rules). If they
 disagree, the normative one wins. Reasons for the decisions are in
@@ -25,7 +35,7 @@ Contents
 10. Budgets (normative)
 11. Effects (normative)
 
-Appendices (informative): A. Walk-through: one alert. B. Out of version 0.1.
+Appendices (informative): A. Walk-through: one alert. B. Out of version 1.0.
 C. The engine in this repository. D. A page for `human` neurons. E. Where each rule lives.
 
 ## 0. Quick start for neuron authors (informative)
@@ -191,7 +201,7 @@ it was written; it may become a URL later.
 | Field | Type | Default | Meaning |
 |---|---|---|---|
 | `$schema` | string | none | For editors; ignored. |
-| `version` | `0` or `"0.N"` | required | Format version (2.1.1). |
+| `version` | `"1.N"`, `"0.N"` or `0` | required | Format version (2.1.1). |
 | `name` | string, 1 to 64 | none | A name for the network (written to the trace as `demo`). |
 | `description` | string | none | Prose; JSON has no comments. |
 | `neurons` | array, at least 1 | required | 2.2. |
@@ -201,13 +211,13 @@ it was written; it may become a URL later.
 
 #### 2.1.1 The format's minor version (normative)
 
-[Decision 0029](decisions/0029-release-identity.md). `version` is the number `0` or a string `"0.N"`, N a
-whole number written without leading zeros. The number `0` (written `0` or `0.0`, the same JSON number)
+Decisions [0029](decisions/0029-release-identity.md) and [0048](decisions/0048-version-1-0.md). `version` is a string `"1.N"` or, from before 1.0, a string `"0.N"` or the number `0`; N is a
+whole number written without leading zeros. `"1.0"` has exactly the fields of `"0.17"`, the last minor before it; a version between the two (`"0.18"`) is an error. The number `0` (written `0` or `0.0`, the same JSON number)
 names no minor: the file may use every field the engine knows. A string names the minor the file needs:
-the file may use only the fields of minors 0 to N, and an engine MUST refuse a field of a higher minor
-(`retry needs version "0.11" or later; the file says "0.9"`) and a file whose N is above the highest it
-reads (`this engine reads up to version "0.17"; the file says "0.18"`). A file SHOULD name the oldest minor
-it needs. Each field has the minor of the step that added it; a new field takes the next minor, in the
+the file may use only the fields of the minors up to it, and an engine MUST refuse a field of a higher minor
+(`retry needs version "0.11" or later; the file says "0.9"`) and a file whose version is above the highest it
+reads (`this engine reads up to version "1.0"; the file says "1.1"`). A new file SHOULD say `"1.0"`, or the oldest later minor it needs; one that must also
+run on an engine from before 1.0 names a minor that engine reads. The minors before 1.0 stay readable in every 1.N. Each field has the minor of the step that added it; a new field takes the next minor, in the
 same commit as its text here:
 
 | Minor | Fields | Decision |
@@ -230,6 +240,7 @@ same commit as its text here:
 | 0.15 | `share`, in a neuron file | 0030 |
 | 0.16 | `silence` | 0042 |
 | 0.17 | `claims` | 0047 |
+| 1.0 | none: the fields of 0.17 | 0048 |
 
 A field's minor is the same in a network file and a neuron file; `effect` alone has two, by the kind of
 neuron that carries it. A range raised later (a `human` timeout of
@@ -677,7 +688,7 @@ header included: the neuron appears with the kind its file gives it, and nothing
 named by a file.
 
 **The neuron file** is one UTF-8 JSON object with a closed schema of its own
-([spec/neuron.schema.json](../spec/neuron.schema.json)): `version` (`0`, or `"0.N"` with N at least 6, the
+([spec/neuron.schema.json](../spec/neuron.schema.json)): `version` (`"1.N"`, `0`, or `"0.N"` with N at least 6, the
 minor the neuron file arrived at: 2.1.1), `description`, exactly one of
 `run`, `serve`, `http` and `human`, and the options that are the neuron's own (below). It has no `id`,
 and it is never a `source`, a `network` or another `neuron`: a neuron whose inside is other neurons is
@@ -1590,7 +1601,7 @@ after 10; `b` is quiet after 5. Expected (this is `spec/fixtures/routing/chain-f
 The fixtures cover routing, threshold, staleness (issue 17 included, and a newer signal sent elsewhere than the older one), `maxHops`, composed
 neurons and sealing, every row of the 6.1 table that an engine can reach, the 6.2 order, the
 end of a run, level 1 (handshake, queueing, cancel, ping, restart), observers and
-the version 0.1 budget (`budget/`: reserve, commit, refusal, the pool of a trace, a composed cap, `finished`),
+the budget (`budget/`: reserve, commit, refusal, the pool of a trace, a composed cap, `finished`),
 effects (`effect/`: a call staleness does not cut, an answer recorded and not forwarded, `unknown` after a crash, a hang or a timeout, cost committed, and an effect inside a composed neuron: the two refusals, the cut before and after the effect starts, the failures, the timeout, and `exit` replying first) and
 the live stream (`stream/`), `may` (`may/`: the shape, the kinds it is allowed on, a composed neuron that
 covers its inside and two that do not) and a neuron named by its own file (`neuronfile/`: the same events as
@@ -1840,7 +1851,7 @@ A network with no `budget` writes no `reserve` or `commit` note, no `remaining` 
 still ends with `finished`. A composed neuron in it may still be bounded by its inner file's own `budget`
 (10.5); that stays inside.
 
-### 10.8 Not in version 0.1
+### 10.8 Not in version 1.0
 
 Amounts owed to
 another party, spend per source or per time window, settlement, and anything that moves value
@@ -2006,7 +2017,7 @@ expire; an engine's idle wait may do the same (6.2). The file hard-codes
 Where each piece of the demo's caller code went, and what could not be
 expressed, is in [decisions/0002](decisions/0002-alert-storm-mapping.md).
 
-## Appendix B. Out of version 0.1 (informative)
+## Appendix B. Out of version 1.0 (informative)
 
 - Strength: a state file keyed by instance path, adjusted by the caller. Until
   then every sender counts 1. (The in-run half is built: `ground`, decision
@@ -2028,7 +2039,7 @@ expressed, is in [decisions/0002](decisions/0002-alert-storm-mapping.md).
   the network format; parameters beyond the `args` of 2.10 ([decision 0022](decisions/0022-what-a-swarm-needs.md)):
   for a composed file, and a value that reaches a program from the payload other than as its input.
 - Confinement, later ([decision 0018](decisions/0018-confining-a-program-to-its-may.md)): confinement as the
-  default; a program placed on another machine; a named host for a program that does not speak HTTP; a path
+  default (as an option: 1.N may not change what a file already means); a limit in a peer's own file on what its programs may touch; a named host for a program that does not speak HTTP; a path
   that reaches a program through a variable named in `env`.
 - A limit on calls at once, later ([decision 0021](decisions/0021-a-limit-on-calls-at-once.md)): a bound on
   how many calls may wait or for how long, at level 1 as well; a cap on connections to a peer; limits by
@@ -2047,7 +2058,7 @@ expressed, is in [decisions/0002](decisions/0002-alert-storm-mapping.md).
   depends on the failure's code, and a limit on retries across a trace.
 - Effects, later: an engine-held `unknown` that blocks a key until reconciled, and a report
   to the outside of what an effect inside a composed call did after `exit` had replied (11.5).
-- Budgets, later: usage claims in level 1 replies, an owed ledger, spend per source or per time
+- Budgets, later: an owed ledger, spend per source or per time
   window, settlement (10.8).
 - Ignore conditions: a neuron told to ignore input from a link while some other condition holds.
 - A network that rewires itself: links added or removed during a run.

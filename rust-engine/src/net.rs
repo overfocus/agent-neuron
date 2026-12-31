@@ -826,7 +826,7 @@ fn from_json(v: &Value, dir: Option<&Path>, scan: &Scan, out: &mut Vec<Diag>) ->
     if matches!(v.get("$schema"), Some(x) if x.as_str().is_none()) {
         push(FILE_SPAN, scan, "$schema", "$schema must be a string", out);
     }
-    // The format's version (2.1, decision 0029): 0, or "0.N" for the fields
+    // The format's version (2.1, decision 0029): 0, or "0.N" or "1.N" for the fields
     // of minors up to N.
     let declared = match v.get("version") {
         None => {

@@ -88,7 +88,7 @@ run" has no answer but a commit hash, and `--version` gives one only for a build
 
 ## Not decided here
 
-- Whether a minor may ever be removed, or the major raised to 1. The spec is still a draft.
+- Whether a minor may ever be removed, or the major raised to 1. The spec is still a draft. (Decided since: [decision 0048](0048-version-1-0.md).)
 - Trace, level 1 and wire versions keep their own numbers (each `1`); they gain a minor only when one of them
   gains a field. Their minors would follow this pattern.
 - Publishing the engine binary (Appendix B's distribution).

@@ -110,7 +110,7 @@ Every flag is in [rust-engine/README.md](rust-engine/README.md).
 
 | Area | Where | Tests |
 |---|---|---|
-| The specification, version 0.1 ([docs/SPEC.md](docs/SPEC.md)), its decisions (`docs/decisions/`) and the closed schemas (`spec/network.schema.json`, `spec/neuron.schema.json`) | `docs/`, `spec/` | the fixtures; `rust-engine/tests/check.rs` (`check` over the schema's rules and the examples) |
+| The specification, version 1.0 ([docs/SPEC.md](docs/SPEC.md)), its decisions (`docs/decisions/`) and the closed schemas (`spec/network.schema.json`, `spec/neuron.schema.json`) | `docs/`, `spec/` | the fixtures; `rust-engine/tests/check.rs` (`check` over the schema's rules and the examples) |
 | The conformance fixtures, SPEC section 8 ([docs/CONFORMANCE.md](docs/CONFORMANCE.md)): one directory each, network file, scripted inputs and replies, expected events | `spec/fixtures/` | `neuron-engine conform spec/fixtures` |
 | The probes: ten more fixtures, written while the Python engine was built from the text, kept apart from the contract | `spec/probes/` | `neuron-engine conform spec/probes` |
 | The engine: `engine.rs` (the simulation: routing, threshold, staleness, levels 0 and 1, composed neurons, budgets, effects), `runner.rs` and `fixture.rs` (the conformance runner), `host.rs` and `run.rs` (real processes, `run`), `net.rs` and `check.rs` (loading and validating), `settings.rs`, `trace.rs`, `result.rs`, `http.rs`, `desk.rs` (the page for `human` neurons), `mcp.rs` (the server), `mcp_neuron.rs` (the client, a neuron), `peers.rs`, `confine.rs` and `proxy.rs`, `json.rs`, `gzip.rs` (the `.gz` of `--trace` and `--stream`: its own writer and reader, no dependency), `journal.rs` (a carried ground, the journal file; its compaction is a function of the text, which the page host calls too, decision 0036), `main.rs` (the CLI) | `rust-engine/src/` | `rust-engine/tests/` (real processes, ports and pages; helper programs in `tests/progs/`) |
@@ -191,9 +191,10 @@ by them.
   link or `#anchor` in tracked Markdown that does not resolve to a tracked file
   (`rust-engine/tests/layout.rs`). It reads git's list of tracked files, so `git
   add` a new or renamed document before the test can pass on links to it.
+- The specification is 1.0. A change that makes a valid file invalid, or mean something else, is version 2 (SPEC's opening, decision 0048).
 - A new field in the network file needs a decision record in `docs/decisions/`
   that says what it costs against the field budget. It takes the next format
-  minor (SPEC 2.1.1, decision 0029): a row in SPEC's table, `HIGHEST` and the
+  minor, 1.1 after 1.0 (SPEC 2.1.1, decisions 0029 and 0048): a row in SPEC's table, `HIGHEST` and the
   field's case in `rust-engine/src/format.rs`; `tests/format.rs` fails on a
   schema field with no minor.
 - The engine's version (`rust-engine/Cargo.toml`) is the release's: it is in a

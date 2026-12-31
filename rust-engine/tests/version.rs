@@ -45,7 +45,7 @@ fn version_contract_names_the_contract_the_binary_embeds() {
     let s = |k: &str| v.get(k).and_then(|x| x.as_str()).map(str::to_string);
     assert_eq!(s("engine").as_deref(), Some("neuron-engine"));
     assert_eq!(s("version").as_deref(), Some(env!("CARGO_PKG_VERSION")));
-    assert_eq!(s("format"), Some(format!("0.{}", rust_engine::format::HIGHEST)));
+    assert_eq!(s("format"), Some(rust_engine::format::highest()));
     for k in ["trace", "level1"] {
         assert_eq!(v.get(k).and_then(|x| x.as_i64()), Some(1), "{k}");
     }
