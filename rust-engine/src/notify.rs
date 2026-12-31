@@ -2,7 +2,7 @@
 // file>`. The engine knows when somebody is needed and nothing about the app
 // that tells them. It gives each notice to a `run` or `http` neuron the run was
 // given, outside the network: nothing of it is in the trace, and it cannot hold
-// the run up or fail it.
+// the run up or fail it. `desk --notify` does the same on an approver's own machine.
 //
 // The notifier is an engine of its own, live, with that one neuron in it. So its
 // `timeout`, `retry`, `env` and `may` are what they are anywhere else.
@@ -31,7 +31,10 @@ pub struct Asked {
     pub neuron: String,
     /// Who may answer, by their id in the grants; `None` without grants.
     pub to: Option<Vec<String>>,
-    /// How long it waits from now, in ms.
+    /// The run that asks, where the notifier is not one run's own.
+    pub run: Option<String>,
+    /// When it was asked, in ms since the epoch, and how long it waits from then.
+    pub at: u64,
     pub waits: u64,
     pub title: Option<String>,
     pub text: String,
@@ -57,10 +60,11 @@ pub enum News {
 
 pub type Describe = Box<dyn Fn(&str) -> Option<String> + Send>;
 
-/// What every notice of the run says, and whether one may carry the question.
+/// What every notice says, and whether one may carry the question. The run and
+/// the name of its network, for a run's own notifier.
 pub struct About {
-    pub run: String,
-    pub network: String,
+    pub run: Option<String>,
+    pub network: Option<String>,
     pub text: bool,
     /// The `description` of the neuron at a path.
     pub describe: Describe,
@@ -85,18 +89,21 @@ impl Clerk {
         let mut all = vec![
             ("notice".to_string(), Value::Int(NOTICE)),
             ("what".to_string(), Value::Str(what.into())),
-            ("run".to_string(), Value::Str(self.about.run.clone())),
-            ("network".to_string(), Value::Str(self.about.network.clone())),
         ];
+        for (key, is) in [("run", &self.about.run), ("network", &self.about.network)] {
+            all.extend(is.clone().map(|is| (key.to_string(), Value::Str(is))));
+        }
         all.extend(says.iter().cloned());
         Value::Obj(all)
     }
 
-    fn take(&mut self, news: News, now: u64) -> Option<Value> {
+    fn take(&mut self, news: News) -> Option<Value> {
         match news {
             News::Asked(q) => {
                 let list = |ids: Vec<String>| Value::Arr(ids.into_iter().map(Value::Str).collect());
+                let until = q.at + q.waits;
                 let mut says = Obj::new()
+                    .set_if("run", q.run.map(Value::Str))
                     .str("item", &q.item)
                     .str("neuron", &q.neuron)
                     .set_if(
@@ -104,7 +111,7 @@ impl Clerk {
                         (self.about.describe)(&q.neuron).filter(|d| !d.is_empty()).map(Value::Str),
                     )
                     .set_if("to", q.to.map(list))
-                    .str("until", utc((now + q.waits) / 1000));
+                    .str("until", utc(until / 1000));
                 if self.about.text {
                     says = says.set_if("title", q.title.map(|t| Value::Str(cut(&t)))).str("text", cut(&q.text));
                 }
@@ -113,7 +120,7 @@ impl Clerk {
                 self.open.push(Open {
                     item: q.item,
                     says,
-                    remind: (q.waits >= REMIND_FROM_MS).then(|| now + q.waits - q.waits / 4),
+                    remind: (q.waits >= REMIND_FROM_MS).then(|| until - q.waits / 4),
                 });
                 Some(notice)
             }
@@ -206,7 +213,7 @@ impl Clerk {
                     self.open.clear();
                     *over = true;
                 }
-                queue.extend(self.take(news, now_ms()));
+                queue.extend(self.take(news));
             }
         }
     }
@@ -320,8 +327,8 @@ mod tests {
     fn clerk(text: bool) -> Clerk {
         Clerk {
             about: About {
-                run: "r".into(),
-                network: "n".into(),
+                run: Some("r".into()),
+                network: Some("n".into()),
                 text,
                 describe: Box::new(|path| (path == "team/legal").then(|| "Reads the text".into())),
             },
@@ -333,6 +340,8 @@ mod tests {
             item: item.into(),
             neuron: "team/legal".into(),
             to: Some(vec!["ann".into()]),
+            run: None,
+            at: 0,
             waits,
             title: Some("Terms".into()),
             text: "x".repeat(TEXT_CAP + 5),
@@ -341,12 +350,12 @@ mod tests {
 
     #[test]
     fn a_notice_holds_the_question_only_when_asked_to() {
-        let said = json::write(&clerk(false).take(asked("i-1", 60_000), 0).unwrap());
+        let said = json::write(&clerk(false).take(asked("i-1", 60_000)).unwrap());
         assert_eq!(
             said,
             r#"{"notice":1,"what":"asked","run":"r","network":"n","item":"i-1","neuron":"team/legal","description":"Reads the text","to":["ann"],"until":"1970-01-01T00:01:00Z"}"#
         );
-        let whole = clerk(true).take(asked("i-1", 60_000), 0).unwrap();
+        let whole = clerk(true).take(asked("i-1", 60_000)).unwrap();
         assert_eq!(whole.get("title").and_then(Value::as_str), Some("Terms"));
         assert_eq!(whole.get("text").and_then(Value::as_str).unwrap().len(), TEXT_CAP);
     }
@@ -354,16 +363,16 @@ mod tests {
     #[test]
     fn a_long_wait_has_one_reminder_and_a_closed_question_none() {
         let mut c = clerk(false);
-        c.take(asked("short", REMIND_FROM_MS - 1), 0);
+        c.take(asked("short", REMIND_FROM_MS - 1));
         assert_eq!(c.next(), None);
-        c.take(asked("long", 1_000_000), 0);
-        c.take(asked("closed", 1_000_000), 0);
+        c.take(asked("long", 1_000_000));
+        c.take(asked("closed", 1_000_000));
         let closed = News::Closed {
             item: "closed".into(),
             status: "answered",
             by: Some("ann".into()),
         };
-        let said = json::write(&c.take(closed, 5).unwrap());
+        let said = json::write(&c.take(closed).unwrap());
         assert!(
             said.contains(r#""what":"closed""#) && said.ends_with(r#""status":"answered","by":"ann"}"#),
             "{said}"
@@ -384,6 +393,6 @@ mod tests {
             status: "withdrawn",
             by: None,
         };
-        assert!(clerk(false).take(gone, 0).is_none());
+        assert!(clerk(false).take(gone).is_none());
     }
 }

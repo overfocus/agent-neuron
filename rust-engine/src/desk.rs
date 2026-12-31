@@ -51,7 +51,7 @@ pub enum Status {
 }
 
 impl Status {
-    fn name(self) -> &'static str {
+    pub(crate) fn name(self) -> &'static str {
         match self {
             Status::Waiting => "waiting",
             Status::Withdrawn => "withdrawn",
@@ -746,6 +746,8 @@ impl Desk {
                 item: String::new(),
                 neuron: item.neuron.clone(),
                 to: (!people.is_empty()).then(|| may.map(|p| p.id.clone()).collect()),
+                run: None,
+                at: crate::asks::now_ms(),
                 waits,
                 title: item.title.clone(),
                 text: approve_text_of(&item.payload),

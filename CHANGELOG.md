@@ -13,6 +13,7 @@ What each release speaks is in [docs/VERSIONS.md](docs/VERSIONS.md).
 
 - **`run --notify <neuron file>`** ([decision 0051](docs/decisions/0051-reaching-people.md), step 3) tells a program or a web address of your choice that a question opened, still waits or closed, and that the
   run ended. It leaves out what the question says, unless `--notify-text` is given. Two examples are in [examples/notify](examples/notify/README.md).
+- **`desk --notify <neuron file>`** ([decision 0051](docs/decisions/0051-reaching-people.md), step 4) does the same for an approver on their own computer, for each question in the folder that waits for them.
 
 ## v0.24.0 (2026-12-31)
 

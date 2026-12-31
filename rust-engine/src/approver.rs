@@ -7,10 +7,14 @@
 // Nothing in the folder is trusted: a question is shown as text and signed as
 // the bytes that were shown, and what the run is said to have answered only
 // changes what the page says.
+//
+// With `--notify <neuron file>` the person is told of each question here
+// (decision 0051): when it waits for them, and when it no longer does.
 use crate::approval::{self, No};
 use crate::asks::{self, Ask};
 use crate::desk::{is_grant_id, Desk, NewItem, Said, Status};
 use crate::json::{self, Value};
+use crate::notify::{About, News, Notifier};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -44,28 +48,38 @@ impl Signer {
 }
 
 fn usage() -> ! {
-    eprintln!("usage: neuron-engine desk --asks <folder> --as <person> --key <ssh key file>");
+    eprintln!("usage: neuron-engine desk --asks <folder> --as <person> --key <ssh key file> [--notify <neuron file> [--notify-text]]");
     std::process::exit(2)
 }
 
 pub fn main(args: &[String]) {
     let mut named: HashMap<&str, &String> = HashMap::new();
-    for pair in args.chunks(2) {
-        let [flag, value] = pair else { usage() };
-        if !matches!(flag.as_str(), "--asks" | "--as" | "--key") || named.insert(flag, value).is_some() {
+    let mut args = args.iter();
+    while let Some(flag) = args.next() {
+        let value = match flag.as_str() {
+            "--asks" | "--as" | "--key" | "--notify" => args.next().unwrap_or_else(|| usage()),
+            "--notify-text" => flag,
+            _ => usage(),
+        };
+        if named.insert(flag, value).is_some() {
             usage();
         }
+    }
+    let notify = named.get("--notify").map(|f| f.as_str());
+    let text = named.contains_key("--notify-text");
+    if text && notify.is_none() {
+        usage();
     }
     let (Some(folder), Some(me), Some(key)) = (named.get("--asks"), named.get("--as"), named.get("--key")) else {
         usage()
     };
-    if let Err(e) = serve(Path::new(folder), me, Path::new(key)) {
+    if let Err(e) = serve(Path::new(folder), me, Path::new(key), notify, text) {
         eprintln!("cannot open the desk: {e}");
         std::process::exit(2);
     }
 }
 
-fn serve(folder: &Path, me: &str, key: &Path) -> Result<(), String> {
+fn serve(folder: &Path, me: &str, key: &Path, notify: Option<&str>, text: bool) -> Result<(), String> {
     if !is_grant_id(me) {
         return Err(format!("'{me}' is not a person's id in a grants file"));
     }
@@ -81,12 +95,27 @@ fn serve(folder: &Path, me: &str, key: &Path) -> Result<(), String> {
         folder: folder.to_path_buf(),
         key: key.to_path_buf(),
     };
+    // The signed question has the digest of its network and no name, and says
+    // nothing of what its neuron is for.
+    let about = About {
+        run: None,
+        network: None,
+        text,
+        describe: Box::new(|_| None),
+    };
+    if notify.is_some() {
+        crate::host::install_signal_teardown();
+    }
+    let notifier = notify.map(|file| Notifier::start(file, about, None)).transpose();
+    let notifier = notifier.map_err(|e| format!("the notifier {e}"))?;
     let desk = Desk::for_approver(signer(folder))?;
     crate::host::say(&format!("desk: {}", desk.url()));
     let mut folder = Folder {
         signer: signer(folder),
         shown: HashMap::new(),
         passed: HashSet::new(),
+        notifier,
+        told: HashSet::new(),
     };
     loop {
         folder.look(&desk);
@@ -101,6 +130,9 @@ struct Folder {
     shown: HashMap<String, (String, String)>,
     /// The questions not to look at again: closed by the run, for others, or not one.
     passed: HashSet<String>,
+    /// Who tells the person, and the questions they were told of that wait.
+    notifier: Option<Notifier>,
+    told: HashSet<String>,
 }
 
 impl Folder {
@@ -114,7 +146,9 @@ impl Folder {
                 self.passed.insert(id);
                 continue;
             }
-            if self.update(desk, &id) {
+            let over = self.update(desk, &id);
+            self.notify(desk, &id);
+            if over {
                 self.shown.remove(&id);
                 self.passed.insert(id);
             }
@@ -154,6 +188,57 @@ impl Folder {
         }
         self.shown.insert(id.to_string(), (item, asked.expires));
         true
+    }
+
+    /// Tells the person that a question waits for them, or no longer does. One
+    /// whose answer the run refused waits for them again.
+    fn notify(&mut self, desk: &Desk, id: &str) {
+        let (Some(notifier), Some((item, _))) = (&self.notifier, self.shown.get(id)) else {
+            return;
+        };
+        let Some(status) = desk.status(item) else { return };
+        let news = match (status, self.told.contains(id)) {
+            (Status::Waiting, false) => {
+                let Some(asked) = self.asked(id) else { return };
+                self.told.insert(id.to_string());
+                News::Asked(asked)
+            }
+            (Status::Waiting, true) | (_, false) => return,
+            (_, true) => {
+                let by = match self.status(id) {
+                    Some(t) if t.closed.is_some() => t.by,
+                    // Being signed, which can fail and leave it waiting.
+                    _ if status == Status::Answered && self.answered(id).is_none() => return,
+                    _ => (status == Status::Answered).then(|| self.signer.me.clone()),
+                };
+                self.told.remove(id);
+                News::Closed {
+                    item: id.to_string(),
+                    status: status.name(),
+                    by,
+                }
+            }
+        };
+        let _ = notifier.news().send(news);
+    }
+
+    /// The question as a notice has it. It is named by its id in the folder,
+    /// which is the same when the page is opened again.
+    fn asked(&self, id: &str) -> Option<crate::notify::Asked> {
+        let bytes = approval::read(&self.signer.folder.join(format!("{id}.ask.json"))).ok()?;
+        let asked = approval::asked(&bytes).ok()?;
+        let at = asks::now_ms();
+        let item = NewItem::of(asked.neuron, asked.input, 0, 0);
+        Some(crate::notify::Asked {
+            item: id.to_string(),
+            neuron: item.neuron,
+            to: asked.to,
+            run: Some(asked.run),
+            at,
+            waits: asks::utc_ms(&asked.expires)?.saturating_sub(at),
+            title: item.title,
+            text: crate::desk::approve_text_of(&item.payload),
+        })
     }
 
     /// The digest of the answer given here, once it is in the folder whole.
@@ -210,6 +295,8 @@ impl Folder {
 /// What a run says of a question (`<id>.status.json`).
 struct Told {
     closed: Option<(Status, String)>,
+    /// Whose answer it took.
+    by: Option<String>,
     /// The digest of each refused answer, and why.
     refused: Vec<(String, String)>,
 }
@@ -229,6 +316,7 @@ impl Told {
         let refused = v.get("refused").and_then(|r| r.as_arr()).unwrap_or(&[]);
         Some(Told {
             closed,
+            by: text(v, "by"),
             refused: refused.iter().filter_map(|r| Some((text(r, "answer")?, text(r, "why")?))).collect(),
         })
     }

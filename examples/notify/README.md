@@ -29,6 +29,9 @@ second example, which keeps the address out of the file.
 `what` is `asked`, `reminder` (once, when a quarter of a wait of 10 minutes or more is left), `closed` (with `status`,
 and `by` in a run with grants) or `ended` (with `ok`, and nothing of a question).
 
+- **On the approver's own computer**, `desk --asks <folder> --as ann --key <file> --notify <neuron file>` tells her of the
+  questions a run on any machine wrote to a folder. Those notices have no `network`, no `description` and no `ended`,
+  because the folder does not say. `item` is the question's id in the folder.
 - **It does not say what the question is.** With `--notify-text` it has `title` and `text` as well, and whoever carries
   the notice can read them. The address of the page that answers is never in it.
 - **It goes one way.** You answer on the engine's page, or with a signed file.

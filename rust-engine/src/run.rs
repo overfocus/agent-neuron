@@ -211,8 +211,8 @@ pub fn run_inspected(
         Some(file) => {
             let (net, dir, files) = (outer.clone(), base.clone(), files.clone());
             let about = crate::notify::About {
-                run: run_name.unwrap_or_else(|| format!("run-{}", crate::desk::random_hex(16))),
-                network: name.clone(),
+                run: Some(run_name.unwrap_or_else(|| format!("run-{}", crate::desk::random_hex(16)))),
+                network: Some(name.clone()),
                 text: opts.notify_text,
                 describe: Box::new(move |path| crate::net::person(&net, &dir, &files, &|_| false, path).map(|n| n.desc.clone())),
             };
