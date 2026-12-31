@@ -43,6 +43,7 @@ struct Network {
 
 // Reads and checks a network file. Throws Invalid, Unsupported or ParseError.
 Network load_network(const std::string& path);
-Network check_network(const Json& file);
+// `dir` is the directory of the file, against which a neuron file's path is read (SPEC 2.10).
+Network check_network(const Json& file, const std::string& dir);
 
 }  // namespace neuron

@@ -1,10 +1,13 @@
 #include "network.hpp"
 
 #include <algorithm>
+#include <filesystem>
 #include <functional>
 #include <map>
 #include <regex>
 #include <set>
+
+namespace fs = std::filesystem;
 
 namespace neuron {
 
@@ -30,19 +33,22 @@ struct Version {
     std::string text() const { return std::to_string(major) + "." + std::to_string(minor); }
 };
 
-Version read_version(const Json* v) {
-    if (!v) throw Invalid("version is required");
+// `lowest` is the minor a file of this sort arrived at: 0.0 for a network file, 0.6 for a
+// neuron's own file (SPEC 2.10).
+Version read_version(const Json* v, int lowest, const std::string& what) {
+    if (!v) throw Invalid(what + ": version is required");
     if (v->is_number()) {
         if (v->as_number() == 0) return Version{0, 0, true};
-        throw Invalid("version: a number must be 0");
+        throw Invalid(what + ": version: a number must be 0");
     }
-    if (!v->is_string()) throw Invalid("version must be 0 or a string \"1.N\"");
+    if (!v->is_string()) throw Invalid(what + ": version must be 0 or a string \"1.N\"");
     static const std::regex shape(R"(^(0|1)\.(0|[1-9][0-9]*)$)");
     std::smatch m;
     const std::string& s = v->as_string();
-    if (!std::regex_match(s, m, shape)) throw Invalid("version \"" + s + "\" is not \"1.N\" or \"0.N\"");
+    if (!std::regex_match(s, m, shape)) throw Invalid(what + ": version \"" + s + "\" is not \"1.N\" or \"0.N\"");
     Version r{std::stoi(m[1]), std::stoi(m[2]), false};
-    if (r.major == 0 && r.minor > 17) throw Invalid("version \"" + s + "\" does not exist: \"0.17\" is followed by \"1.0\"");
+    if (r.major == 0 && r.minor > 17) throw Invalid(what + ": version \"" + s + "\" does not exist: \"0.17\" is followed by \"1.0\"");
+    if (r.major == 0 && r.minor < lowest) throw Invalid(what + ": version \"" + s + "\" is older than this kind of file");
     if (r.major == 1 && r.minor > 1) throw Invalid("this engine reads up to version \"1.1\"; the file says \"" + s + "\"");
     return r;
 }
@@ -78,11 +84,223 @@ void check_at(const Json& at, const std::string& where) {
             throw Invalid(where + ": at must be three numbers from -1000000 to 1000000");
 }
 
-// Fields the schema knows that this engine does not run yet.
-const std::set<std::string> kLaterKinds = {"http", "human", "network", "neuron"};
-const std::set<std::string> kLaterOptions = {"maxInflight", "cost", "claims", "effect", "each", "gather", "count", "may", "retry", "args"};
+std::vector<std::string> literals(const Json& v, const std::string& what) {
+    if (!v.is_array() || v.items().empty()) throw Invalid(what + " must be a non-empty array of strings");
+    std::vector<std::string> out;
+    for (const auto& a : v.items()) {
+        if (!is_literal(a)) throw Invalid(what + " must hold literal strings");
+        out.push_back(a.as_string());
+    }
+    return out;
+}
 
-Neuron read_neuron(const Json& n, const Version& version, size_t at) {
+// SPEC 2.4 `may`: a closed object of four members, each an array of unique literal strings.
+void check_may(const Json& may, const std::string& where) {
+    static const std::regex host_port(
+        R"(^([a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?:([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])|(localhost|127\.0\.0\.1):\*)$)");
+    if (!may.is_object()) throw Invalid(where + ": may must be an object");
+    for (const auto& [k, v] : may.members()) {
+        bool address = k == "connect" || k == "listen";
+        if (!address && k != "read" && k != "write") throw Invalid(where + ": may has no " + k);
+        if (!v.is_array()) throw Invalid(where + ": may." + k + " must be an array");
+        std::set<std::string> seen;
+        for (const auto& e : v.items()) {
+            if (!is_literal(e) || e.as_string().empty()) throw Invalid(where + ": may." + k + " must hold literal strings");
+            if (address && !std::regex_match(e.as_string(), host_port)) throw Invalid(where + ": may." + k + ": " + e.as_string() + " is not host:port");
+            if (!seen.insert(e.as_string()).second) throw Invalid(where + ": may." + k + " names " + e.as_string() + " twice");
+        }
+    }
+}
+
+// Where a neuron's fields are written (SPEC 2.10): inline in the network, in the neuron's own
+// file, or on the entry that names that file.
+enum class Side { Inline, File, Entry };
+
+struct Fields {
+    std::set<std::string> allowed;      // read here
+    std::set<std::string> later;        // valid here, not run by this engine yet
+    std::set<std::string> wrong;        // an error here, whatever the engine runs (2.10)
+};
+
+const std::set<std::string> kKinds = {"source", "run", "serve", "http", "human", "network", "neuron"};
+
+Fields fields_of(Side side, Kind kind) {
+    switch (side) {
+        case Side::Inline: {
+            Fields f{{"id", "description", "at", "threshold", "within", "maxHops", "timeout", "env", "cwd", "may"},
+                     {"maxInflight", "cost", "claims", "effect", "each", "gather", "count", "retry"},
+                     {"args", "share"}};
+            f.allowed.insert(kind == Kind::Serve ? "serve" : "run");
+            if (kind == Kind::Serve) {
+                f.allowed.insert("silence");
+                f.later.erase("maxInflight");  // not allowed on serve: the program says its own
+            }
+            return f;
+        }
+        case Side::File: {
+            Fields f{{"$schema", "version", "description", "timeout", "env", "cwd", "may"}, {"maxInflight", "effect", "each", "retry", "share"}, {}};
+            f.allowed.insert(kind == Kind::Serve ? "serve" : "run");
+            if (kind == Kind::Serve) {
+                f.allowed.insert("silence");
+                f.later.erase("maxInflight");
+            } else {
+                f.later.erase("share");
+            }
+            return f;
+        }
+        case Side::Entry: {
+            Fields f{{"id", "description", "at", "neuron", "threshold", "within", "maxHops", "timeout", "env", "may", "args"},
+                     {"maxInflight", "retry", "gather", "count", "cost", "claims"},
+                     {"cwd", "effect", "each", "share", "source", "run", "serve", "http", "human", "network"}};
+            if (kind == Kind::Serve) f.allowed.insert("silence");
+            return f;
+        }
+    }
+    return {};
+}
+
+// What one side wrote, before the entry is laid over its file.
+struct Written {
+    std::optional<int64_t> timeout, silence;
+    std::optional<std::vector<std::string>> env;
+    std::optional<Json> may;
+    std::vector<std::string> args;
+};
+
+// Reads the fields of one side into `out` and `w`; each value is checked by the rules of 2.4.
+void read_fields(const Json& obj, Side side, Kind kind, const Version& version, const std::string& where, Neuron& out, Written& w) {
+    Fields f = fields_of(side, kind);
+    const std::string kind_name = kind == Kind::Serve ? "serve" : "run";
+    for (const auto& [k, v] : obj.members()) {
+        if (f.later.count(k)) throw Unsupported("the option " + k);
+        if (!f.allowed.count(k)) throw Invalid(where + ": " + k + " is not allowed here");
+        if (k == "id" || k == "neuron" || k == "version") continue;
+        if (k == "$schema") {
+            if (!v.is_string()) throw Invalid(where + ": $schema must be a string");
+        } else if (k == "description") {
+            if (!v.is_string()) throw Invalid(where + ": description must be a string");
+        } else if (k == "at") {
+            need_minor(version, 0, 3, "at");
+            check_at(v, where);
+        } else if (k == kind_name) {
+            out.command = literals(v, where + ": " + kind_name);
+        } else if (k == "threshold") {
+            out.threshold = int_in(v, where + ": threshold", 1, INT64_MAX >> 11);
+        } else if (k == "within") {
+            out.within = int_in(v, where + ": within", 1, 604800000);
+        } else if (k == "maxHops") {
+            out.max_hops = int_in(v, where + ": maxHops", 0, INT64_MAX >> 11);
+        } else if (k == "timeout") {
+            // SPEC 2.4: a day on run; a week on serve with silence, an hour without (checked below).
+            w.timeout = int_in(v, where + ": timeout", 1, kind == Kind::Serve ? 604800000 : 86400000);
+        } else if (k == "silence") {
+            need_minor(version, 0, 16, "silence");
+            w.silence = int_in(v, where + ": silence", 1, 3600000);
+        } else if (k == "env") {
+            static const std::regex name(R"(^[A-Za-z_][A-Za-z0-9_]*$)");
+            if (!v.is_array()) throw Invalid(where + ": env must be an array of names");
+            std::vector<std::string> names;
+            for (const auto& e : v.items()) {
+                if (!e.is_string() || !std::regex_match(e.as_string(), name)) throw Invalid(where + ": env must hold variable names");
+                if (std::find(names.begin(), names.end(), e.as_string()) != names.end()) throw Invalid(where + ": env names " + e.as_string() + " twice");
+                names.push_back(e.as_string());
+            }
+            w.env = names;
+            // The settings file (SPEC 2.4) is read only by an engine that starts programs.
+        } else if (k == "cwd") {
+            if (!is_literal(v)) throw Invalid(where + ": cwd must be a literal string");
+        } else if (k == "may") {
+            need_minor(version, 0, 5, "may");
+            check_may(v, where);
+            w.may = v;
+        } else if (k == "args") {
+            need_minor(version, 0, 10, "args");
+            w.args = literals(v, where + ": args");
+        }
+    }
+    if (obj.has("within") && !obj.has("threshold")) throw Invalid(where + ": within needs threshold");
+    if (kind == Kind::Serve && !w.silence && w.timeout && *w.timeout > 3600000 && side != Side::Entry)
+        throw Invalid(where + ": a serve neuron's timeout is at most 3600000 without silence");
+}
+
+// The kind field of a neuron's own file, if it has exactly one.
+std::optional<std::string> file_kind(const Json& file) {
+    std::optional<std::string> kind;
+    for (const char* k : {"run", "serve", "http", "human"})
+        if (file.has(k)) {
+            if (kind) return std::nullopt;
+            kind = k;
+        }
+    return kind;
+}
+
+std::optional<Json> read_quietly(const fs::path& path) {
+    try {
+        return parse_file(path.string());
+    } catch (...) {
+        return std::nullopt;
+    }
+}
+
+fs::path beside(const fs::path& dir, const Json& rel) { return (dir / rel.as_string()).lexically_normal(); }
+
+// An entry that names a neuron's file (SPEC 2.10): the file by its own rules, the entry by its
+// own, then the entry laid over the file, asking only for less.
+Neuron read_entry(const Json& n, const Version& version, const fs::path& dir, const std::string& where, Neuron out) {
+    need_minor(version, 0, 6, "neuron");
+    const Json& path = *n.find("neuron");
+    if (!is_literal(path) || path.as_string().empty()) throw Invalid(where + ": neuron must be a path");
+    fs::path file_path = beside(dir, path);
+    Json file;
+    try {
+        file = parse_file(file_path.string());
+    } catch (const std::exception& e) {
+        throw Invalid(where + ": its file: " + e.what());
+    }
+    std::string fwhere = path.as_string();
+    if (!file.is_object()) throw Invalid(fwhere + ": a neuron file is one JSON object");
+    Version fversion = read_version(file.find("version"), 6, fwhere);
+    auto kind = file_kind(file);
+    if (!kind) throw Invalid(fwhere + ": a neuron file has exactly one of run, serve, http and human");
+    if (*kind == "http" || *kind == "human") throw Unsupported("the kind " + *kind);
+    Kind k = *kind == "serve" ? Kind::Serve : Kind::Run;
+    out.kind = k;
+
+    Written fw, ew;
+    read_fields(file, Side::File, k, fversion, fwhere, out, fw);
+    read_fields(n, Side::Entry, k, version, where, out, ew);
+
+    // Narrowing: each option the entry restates asks for less.
+    int64_t file_timeout = fw.timeout.value_or(30000);
+    if (ew.timeout && *ew.timeout > file_timeout)
+        throw Invalid(where + ": timeout " + std::to_string(*ew.timeout) + " is wider than its file's " + std::to_string(file_timeout));
+    if (ew.silence) {
+        if (!fw.silence) throw Invalid(where + ": its file states no silence, so the entry may not");
+        if (*ew.silence > *fw.silence) throw Invalid(where + ": silence is wider than its file's");
+    }
+    if (ew.env) {
+        const auto& own = fw.env.value_or(std::vector<std::string>{});
+        for (const auto& e : *ew.env)
+            if (std::find(own.begin(), own.end(), e) == own.end()) throw Invalid(where + ": env names " + e + ", which its file does not");
+    }
+    if (ew.may) {
+        for (const auto& [member, list] : ew.may->members()) {
+            const Json* own = fw.may ? fw.may->find(member) : nullptr;
+            for (const auto& e : list.items()) {
+                bool found = false;
+                if (own)
+                    for (const auto& o : own->items()) found |= o == e;
+                if (!found) throw Invalid(where + ": may." + member + " lists " + e.as_string() + ", which its file does not");
+            }
+        }
+    }
+    out.timeout = ew.timeout.value_or(file_timeout);
+    out.silence = ew.silence ? ew.silence : fw.silence;
+    for (const auto& a : ew.args) out.command.push_back(a);  // appended after the file's own
+    return out;
+}
+
+Neuron read_neuron(const Json& n, const Version& version, const fs::path& dir, size_t at) {
     std::string where = "neurons[" + std::to_string(at) + "]";
     if (!n.is_object()) throw Invalid(where + " must be an object");
     const Json* id = n.find("id");
@@ -94,11 +312,12 @@ Neuron read_neuron(const Json& n, const Version& version, size_t at) {
     int kinds = 0;
     for (const auto& [k, v] : n.members()) {
         (void)v;
-        if (k == "source" || k == "run" || k == "serve" || kLaterKinds.count(k)) kinds++;
+        kinds += kKinds.count(k) > 0;
     }
+    if (n.has("neuron")) return read_entry(n, version, dir, where, out);
     if (kinds != 1) throw Invalid(where + " must have exactly one kind field");
-    for (const auto& k : kLaterKinds)
-        if (n.has(k)) throw Unsupported("the kind " + k);
+    for (const char* k : {"http", "human", "network"})
+        if (n.has(k)) throw Unsupported(std::string("the kind ") + k);
 
     if (n.has("source")) {
         for (const auto& [k, v] : n.members()) {
@@ -119,81 +338,75 @@ Neuron read_neuron(const Json& n, const Version& version, size_t at) {
     }
 
     out.kind = n.has("serve") ? Kind::Serve : Kind::Run;
-    const std::string kind = out.kind == Kind::Serve ? "serve" : "run";
-    for (const auto& [k, v] : n.members()) {
-        if (k == "id") continue;
-        if (kLaterOptions.count(k)) throw Unsupported("the option " + k);
-        if (k == "description") {
-            if (!v.is_string()) throw Invalid(where + ": description must be a string");
-        } else if (k == "at") {
-            need_minor(version, 0, 3, "at");
-            check_at(v, where);
-        } else if (k == kind) {
-            if (!v.is_array() || v.items().empty()) throw Invalid(where + ": " + kind + " must be a non-empty array of strings");
-            for (const auto& a : v.items()) {
-                if (!is_literal(a)) throw Invalid(where + ": " + kind + " must hold literal strings");
-                out.command.push_back(a.as_string());
-            }
-        } else if (k == "threshold") {
-            out.threshold = int_in(v, where + ": threshold", 1, INT64_MAX >> 11);
-        } else if (k == "within") {
-            out.within = int_in(v, where + ": within", 1, 604800000);
-        } else if (k == "maxHops") {
-            out.max_hops = int_in(v, where + ": maxHops", 0, INT64_MAX >> 11);
-        } else if (k == "timeout") {
-            // SPEC 2.4: a day on run; a week on serve with silence, an hour without (checked below).
-            out.timeout = int_in(v, where + ": timeout", 1, out.kind == Kind::Serve ? 604800000 : 86400000);
-        } else if (k == "silence") {
-            if (out.kind != Kind::Serve) throw Invalid(where + ": silence is an option of serve neurons only");
-            need_minor(version, 0, 16, "silence");
-            out.silence = int_in(v, where + ": silence", 1, 3600000);
-        } else if (k == "env") {
-            static const std::regex name(R"(^[A-Za-z_][A-Za-z0-9_]*$)");
-            if (!v.is_array()) throw Invalid(where + ": env must be an array of names");
-            std::set<std::string> seen;
-            for (const auto& e : v.items()) {
-                if (!e.is_string() || !std::regex_match(e.as_string(), name)) throw Invalid(where + ": env must hold variable names");
-                if (!seen.insert(e.as_string()).second) throw Invalid(where + ": env names " + e.as_string() + " twice");
-            }
-            // The settings file (SPEC 2.4) is read only by an engine that starts programs.
-        } else if (k == "cwd") {
-            if (!is_literal(v)) throw Invalid(where + ": cwd must be a literal string");
-        } else {
-            throw Invalid(where + ": a " + kind + " neuron has no " + k);
-        }
-    }
-    if (n.has("within") && !n.has("threshold")) throw Invalid(where + ": within needs threshold");
-    if (out.kind == Kind::Serve && !out.silence && out.timeout > 3600000)
-        throw Invalid(where + ": a serve neuron's timeout is at most 3600000 without silence");
+    Written w;
+    read_fields(n, Side::Inline, out.kind, version, where, out, w);
+    if (w.timeout) out.timeout = *w.timeout;
+    out.silence = w.silence;
     return out;
 }
 
-// Unsupported features are found before any rule is checked, so that a file this engine
-// cannot run is never refused for a reason that only looks right.
-void scan_unsupported(const Json& file) {
+// Errors that hold whatever this engine runs (SPEC 2.10): found before the scan below, since
+// each is a refusal for the fixture's own reason.
+void certain_errors(const Json& file, const fs::path& dir) {
+    const Json* ns = file.find("neurons");
+    if (!ns || !ns->is_array()) return;
+    for (const auto& n : ns->items()) {
+        if (!n.is_object()) continue;
+        std::string where = n.find("id") && n.find("id")->is_string() ? "neuron " + n.find("id")->as_string() : "a neuron";
+        if (!n.has("neuron")) {
+            if (n.has("args")) throw Invalid(where + ": args is only for an entry that names a neuron's file");
+            if (n.has("share")) throw Invalid(where + ": share is only for a serve neuron's own file");
+            continue;
+        }
+        for (const auto& k : fields_of(Side::Entry, Kind::Run).wrong)
+            if (n.has(k)) throw Invalid(where + ": " + k + " is the neuron's own, written in its file");
+        const Json* path = n.find("neuron");
+        if (!path->is_string()) continue;
+        auto f = read_quietly(beside(dir, *path));
+        if (!f || !f->is_object()) continue;
+        auto kind = file_kind(*f);
+        if (n.has("args") && kind && (*kind == "http" || *kind == "human")) throw Invalid(where + ": args adds to a command, and its file has none");
+    }
+}
+
+// Unsupported features are found before any other rule is checked, so that a file this engine
+// cannot run is never refused for a reason that only looks right. Neuron files are read too.
+void scan_unsupported(const Json& file, const fs::path& dir) {
     for (const char* k : {"entry", "exit", "budget", "ground"})
         if (file.has(k)) throw Unsupported(std::string("the field ") + k);
     if (const Json* ns = file.find("neurons"); ns && ns->is_array())
         for (const auto& n : ns->items()) {
-            for (const auto& k : kLaterKinds)
-                if (n.has(k)) throw Unsupported("the kind " + k);
-            for (const auto& k : kLaterOptions)
+            if (!n.is_object()) continue;
+            const Json* path = n.find("neuron");
+            Side side = path ? Side::Entry : Side::Inline;
+            for (const char* k : {"http", "human", "network"})
+                if (n.has(k) && side == Side::Inline) throw Unsupported(std::string("the kind ") + k);
+            Kind kind = n.has("serve") ? Kind::Serve : Kind::Run;
+            if (path && path->is_string())
+                if (auto f = read_quietly(beside(dir, *path)); f && f->is_object()) {
+                    auto fk = file_kind(*f);
+                    if (fk && (*fk == "http" || *fk == "human")) throw Unsupported("the kind " + *fk);
+                    if (fk) kind = *fk == "serve" ? Kind::Serve : Kind::Run;
+                    for (const auto& k : fields_of(Side::File, kind).later)
+                        if (f->has(k)) throw Unsupported("the option " + k);
+                }
+            for (const auto& k : fields_of(side, kind).later)
                 if (n.has(k)) throw Unsupported("the option " + k);
         }
     if (const Json* ls = file.find("links"); ls && ls->is_array())
         for (const auto& l : ls->items())
-            if (l.has("group")) throw Unsupported("a link's group");
+            if (l.is_object() && l.has("group")) throw Unsupported("a link's group");
 }
 
 }  // namespace
 
-Network check_network(const Json& file) {
+Network check_network(const Json& file, const std::string& dir) {
     if (!file.is_object()) throw Invalid("a network file is one JSON object");
-    scan_unsupported(file);
-    Version version = read_version(file.find("version"));
+    certain_errors(file, dir);
+    scan_unsupported(file, dir);
+    Version version = read_version(file.find("version"), 0, "the network");
     for (const auto& [k, v] : file.members()) {
         (void)v;
-        if (k == "entry" || k == "exit" || k == "budget" || k == "ground") throw Unsupported("the field " + k);
         if (k != "$schema" && k != "version" && k != "name" && k != "description" && k != "neurons" && k != "links")
             throw Invalid("unknown field " + k);
     }
@@ -210,7 +423,7 @@ Network check_network(const Json& file) {
     const Json* neurons = file.find("neurons");
     if (!neurons || !neurons->is_array() || neurons->items().empty()) throw Invalid("neurons must be an array of at least one neuron");
     for (size_t i = 0; i < neurons->items().size(); i++) {
-        Neuron n = read_neuron(neurons->items()[i], version, i);
+        Neuron n = read_neuron(neurons->items()[i], version, dir, i);
         if (net.index(n.id)) throw Invalid("the id " + n.id + " is used twice");
         net.neurons.push_back(std::move(n));
     }
@@ -223,7 +436,6 @@ Network check_network(const Json& file) {
             std::string where = "links[" + std::to_string(i) + "]";
             if (!l.is_object()) throw Invalid(where + " must be an object");
             for (const auto& [k, v] : l.members()) {
-                if (k == "group") throw Unsupported("a link's group");
                 if (k == "label") {
                     need_minor(version, 0, 12, "label");
                     if (!v.is_string() || v.as_string().empty()) throw Invalid(where + ": label must be a string of at least one character");
@@ -270,7 +482,7 @@ Network load_network(const std::string& path) {
     } catch (const ParseError& e) {
         throw Invalid(e.what());
     }
-    return check_network(file);
+    return check_network(file, fs::path(path).parent_path().lexically_normal().string());
 }
 
 }  // namespace neuron
