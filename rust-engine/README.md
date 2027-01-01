@@ -592,6 +592,8 @@ of a peers file who it is, runs nothing, and exits 1 if one does not answer.
   - When its input has ended it has 2 s to end, then gets SIGTERM, and 2 s later SIGKILL, with its process group.
   - A machine that freezes, or a link that goes silent, is for the command to notice: that is what `ServerAliveInterval` does. Without it a call fails at its `timeout`.
   - **A peers file with a `through` is a program you run,** outside `--confine`. Do not run one you have not read.
+  - A machine without Rust gets the engine from a release (`install.sh`, in the README). It lands in `~/.local/bin`, which a command over SSH often does not search:
+    write `.local/bin/neuron-engine peer --stdio`.
 - **`peer --token-file <file>`** reads the token from a file. `--token` shows it to everybody on that machine in the process list.
 - **A `serve` is back when its peer is.** A peer is *away* when it cannot be
   reached, when it says nothing to a new connection for 5 s (or the neuron's
