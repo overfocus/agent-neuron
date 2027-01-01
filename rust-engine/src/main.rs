@@ -27,7 +27,8 @@ fn usage() -> ! {
     eprintln!("       neuron-engine mcp [--listen <host:port>]");
     eprintln!("       neuron-engine mcp-neuron --tool <name>... (--url <http url> | --url-env <NAME>) [--bearer-env <NAME>]");
     eprintln!("       neuron-engine mcp-neuron --tool <name>... -- <command> [args]...");
-    eprintln!("       neuron-engine peer --listen <host:port> --token <hex> [--name <name>]");
+    eprintln!("       neuron-engine peer --listen <host:port> --token <hex> | --stdio [--name <name>]");
+    eprintln!("       neuron-engine peers <json>");
     eprintln!("       neuron-engine --version");
     std::process::exit(2);
 }
@@ -74,6 +75,7 @@ fn main() {
         "mcp" => mcp::main(&args[1..]),
         "mcp-neuron" => mcp_neuron::main(&args[1..]),
         "peer" => peers::main(&args[1..]),
+        "peers" => peers::ask_main(&args[1..]),
         // One line of three words, which tools read as such; `--contract`
         // adds the contract the binary embeds, as JSON (decision 0029).
         "--version" if args.get(1).map(String::as_str) == Some("--contract") => {
@@ -399,6 +401,8 @@ fn run(args: &[String]) {
         }
         out.finish()
     });
+    // The commands that carried the peers' wires end with the run.
+    rust_engine::through::end();
     teardown_mounts(std::mem::take(&mut mounts.0));
     for line in [unsaid, untallied, uninspected].into_iter().flatten() {
         host::say(&line);

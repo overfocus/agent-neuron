@@ -1,6 +1,6 @@
 # Decision record 0052: machines (2027-01-01)
 
-**Status: proposed.** Nothing here is built. The questions are at the end.
+**Status: decided (Kevin, 2027-01-01):** yes to all five questions at the end. Step 1 is built.
 
 A run can already place a neuron on another computer ([decision 0013](0013-p2p.md)). Three things keep people from doing it: the link is theirs to protect, each computer is set up by hand, and
 no run can have a computer only for as long as it needs one.
@@ -128,6 +128,28 @@ A machine for each card needs the repository sent there and the branch brought b
 | 6 | The Workshop on a machine that stays on | the machine's price |
 
 Each step is useful without the ones after it.
+
+## Step 1 as built (2027-01-01)
+
+As part A says. What it left open, and how it was read:
+
+- **Nothing in the peer code knows the difference.** The command's input and output are joined to a local socket pair on each side, so the cancels, timeouts, restarts and confinement checks are the ones
+  an address has, and the tests of those pass unchanged.
+- **The command starts in the peers file's folder**, as a neuron's program starts in its network file's.
+- **It has 30 s to answer**, not 5: it may have to log in first.
+- **A command that does not end is ended**, 2 s after its input has, then harder.
+- **The worker's hello says its version**, for `neuron-engine peers`.
+
+Tried over SSH and with `docker exec -i`, on a Linux container on the same Mac:
+
+| Case | What happened |
+|---|---|
+| 1 call, then 20 at once, SSH and its login included | 248 ms, 276 ms |
+| The same with `docker exec` | 240 ms, 219 ms |
+| The run over, or killed in a call | nothing left on the machine |
+| The machine frozen in a call, `ServerAliveInterval=2` | the call failed after about 8 s, and when the machine went on, its program was stopped |
+
+Not tried: a real distance, and a computer that sleeps in a run.
 
 ## Questions
 
