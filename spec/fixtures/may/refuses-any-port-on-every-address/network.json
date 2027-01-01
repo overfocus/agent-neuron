@@ -1,0 +1,28 @@
+{
+  "version": 0,
+  "name": "refuses-any-port-on-every-address",
+  "description": "`*` is a port of this computer only (2.4, decision 0050): `0.0.0.0` is every address, which other machines reach, so check refuses it and the engine does not start.",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "a",
+      "run": [
+        "neuron-a"
+      ],
+      "may": {
+        "listen": [
+          "0.0.0.0:*"
+        ]
+      }
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "a"
+    }
+  ]
+}

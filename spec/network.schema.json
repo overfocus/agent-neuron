@@ -771,13 +771,13 @@
       "maxItems": 3
     },
     "hostPort": {
-      "description": "A host or address and a port, `host:port`: lower-case letters, digits, dots and hyphens, then a port from 1 to 65535. No wildcard.",
+      "description": "A host or address and a port, `host:port`: lower-case letters, digits, dots and hyphens, then a port from 1 to 65535. `localhost:*` and `127.0.0.1:*` are any port of this computer (decision 0050). No other wildcard.",
       "allOf": [
         {
           "$ref": "#/$defs/literal"
         },
         {
-          "pattern": "^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?:([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])$"
+          "pattern": "^([a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?:([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])|(localhost|127\\.0\\.0\\.1):\\*)$"
         }
       ]
     },

@@ -245,7 +245,7 @@ same commit as its text here:
 
 A field's minor is the same in a network file and a neuron file; `effect` alone has two, by the kind of
 neuron that carries it. A range raised later (a `human` timeout of
-a day, a `within` or a `timeout` of a week) is not a field and has no minor of its own. A composed neuron's file (2.6) states its own version.
+a day, a `within` or a `timeout` of a week) is not a field and has no minor of its own, and neither has a new form of a value (the port `*` of a `may`, 2.4). A composed neuron's file (2.6) states its own version.
 
 ### 2.2 A neuron
 
@@ -333,12 +333,15 @@ members, each optional, each an array of unique literal strings:
   that is `[]` all declare the same for what they leave out: none of it.
 - **`host:port`** is a host or address of lower-case letters, digits, dots and hyphens that starts and
   ends with a letter or digit, at most 253 characters, then `:` and a port from 1 to 65535 with no
-  leading zero. There is no wildcard and no bracketed address in this version.
+  leading zero. There is no bracketed address in this version.
+- **Any port of this computer** ([decision 0050](decisions/0050-any-port-of-this-computer.md)): when the host is `localhost` or `127.0.0.1`,
+  the port may be `*`. It is any TCP port, and in `listen` also port 0, by which a program asks for a free one. With any other host `*` is an error, and
+  there is no other wildcard. In `connect` it reaches whatever listens on this computer, another neuron's program included.
 - **A path** is a literal that is not empty, written as the program would name it: relative to the
   neuron's working directory, or absolute.
 - **On a `network` neuron** `may` declares what its inside may touch, and it MUST cover what the
   neurons of its file declare: for each member, every string a neuron of that file lists is listed
-  by the `network` neuron too, compared as written. A composed neuron inside counts by its own
+  by the `network` neuron too, compared as written (`localhost:*` does not cover `localhost:5432`). A composed neuron inside counts by its own
   `may`. `check` reports the first thing it lacks as an error (2.7). It MAY list more.
 - **An engine MUST check `may`, and MAY confine a program to it** (2.9). An engine that does not
   confine, or a run that did not ask it to, MUST NOT be described as confined. `may` changes
@@ -639,6 +642,7 @@ confines. The answer is that engine's word, as its outcomes are. Paths are read 
 - the trees the operator names as holding the machine's interpreters and tools. These are given to
   the engine outside the network file: they differ from one machine to the next;
 - the platform's TLS configuration and trust roots;
+- the machine's own table of names (`/etc/hosts`), without which `localhost` is not found;
 - its working directory as a directory and no deeper: it can learn where it is, it MAY see the names
   beside it (a mechanism that cannot show them without showing what is below does not), and it cannot
   read one of them or look inside a directory below.
@@ -656,7 +660,12 @@ whose mechanism can grant only what is there refuses the run, as above.
 `write` does not include `read`: a neuron that does both declares both.
 
 **Connections.** A confined program can open a connection only to a `host:port` its `connect`
-lists, and accept connections only on an `address:port` its `listen` lists. An engine MAY hold a
+lists, and accept connections only on an `address:port` its `listen` lists. For a `listen` on `localhost` or
+`127.0.0.1`, an engine whose mechanism cannot tell this computer's own address from its others MAY hold the port alone. It MUST then say
+so, outside the trace, before it starts such a program: a server the program opens on every address can be reached from other machines
+([decision 0050](decisions/0050-any-port-of-this-computer.md)). An engine that can tell them apart MUST hold both, and MAY put a listener that names no address on
+`127.0.0.1` instead of refusing it. A `connect` to any port of this computer, or to a port that another neuron's program listens on, lets a program
+talk to that program: what must stay apart below is what a `may` grants, not what a server answers. An engine MAY hold a
 named host through a proxy it runs for that neuron: the program can then reach that proxy and no
 other address, the proxy opens a way out only to what the neuron lists, and the program is told
 where it is in `HTTP_PROXY` and `HTTPS_PROXY` (and their lower-case forms). The proxy URL carries a
@@ -2177,7 +2186,8 @@ to the text, what it leaves out and what it chose where the text is silent. Its 
 - **`may`** (2.4): checked, the fold included. The engine confines (2.9) on macOS, and on Linux from kernel 6.12 on, when a run asks
   (`run --confine`, `rust-engine/README.md`): files by path, loopback ports directly, a named host through a
   proxy of its own, `localhost` and `127.0.0.1` taken as one, and a listen address other than those or
-  `0.0.0.0` refused. On Linux an entry that does not exist yet is refused, and the names in the working directory are not shown
+  `0.0.0.0` refused. On macOS a `listen` on this computer holds the port and not the address, and the run says so on stderr
+  ([decision 0050](decisions/0050-any-port-of-this-computer.md)). On Linux it holds both, and with `localhost:*` a listener that names no address is put on `127.0.0.1`. On Linux an entry that does not exist yet is refused, and the names in the working directory are not shown
   ([decision 0047](decisions/0047-limits-that-hold.md)). On any other platform it refuses a run that asks. A run that does not ask is not confined:
   a program runs with the rights of whoever started it, whatever its `may` says.
 - **Budgets** (section 10): all of it.

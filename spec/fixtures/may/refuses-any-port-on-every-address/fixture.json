@@ -1,0 +1,11 @@
+{
+  "fixture": 0,
+  "description": "`*` is a port of this computer only (2.4, decision 0050): `0.0.0.0` is every address, which other machines reach, so check refuses it and the engine does not start.",
+  "refuses": true,
+  "inputs": [
+    {"at":0,"source":"s","payload":1}
+  ],
+  "expect": [
+
+  ]
+}

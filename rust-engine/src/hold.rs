@@ -35,6 +35,7 @@ extern "C" {
     fn connect(fd: c_int, addr: *const c_void, len: u32) -> c_int;
     fn bind(fd: c_int, addr: *const c_void, len: u32) -> c_int;
     fn listen(fd: c_int, backlog: c_int) -> c_int;
+    fn getsockopt(fd: c_int, level: c_int, name: c_int, value: *mut c_void, len: *mut u32) -> c_int;
     fn getsockname(fd: c_int, addr: *mut c_void, len: *mut u32) -> c_int;
     fn socketpair(domain: c_int, kind: c_int, protocol: c_int, fds: *mut c_int) -> c_int;
     fn poll(fds: *mut PollFd, n: c_ulong, timeout: c_int) -> c_int;
@@ -239,10 +240,10 @@ pub struct Hold {
     pub program: PathBuf,
     pub read: Vec<PathBuf>,
     pub write: Vec<PathBuf>,
-    /// Loopback ports it may connect to.
-    pub connect: Vec<u16>,
-    /// Ports it may listen on, and whether on every address.
-    pub listen: Vec<(u16, bool)>,
+    /// Loopback ports it may connect to; `None` is any (decision 0050).
+    pub connect: Vec<Option<u16>>,
+    /// Ports it may listen on, and whether on every address; `None` is any.
+    pub listen: Vec<(Option<u16>, bool)>,
     /// What its environment gets, besides what the neuron names.
     pub env: Vec<(String, String)>,
 }
@@ -562,8 +563,8 @@ fn of(tid: u32, fd: u64) -> Option<OwnedFd> {
 
 struct Judge {
     write: Vec<PathBuf>,
-    connect: Vec<u16>,
-    listen: Vec<(u16, bool)>,
+    connect: Vec<Option<u16>>,
+    listen: Vec<(Option<u16>, bool)>,
 }
 
 /// How many connections of one program may be waited for at once beside its
@@ -639,17 +640,25 @@ impl Judge {
         let fd = socket.as_raw_fd();
         if n == nr::CONNECT {
             return match address(&addr[..len]) {
-                Some((true, port)) if self.connect.contains(&port) => {
+                Some((true, port)) if self.connect.iter().any(|p| p.is_none_or(|p| p == port)) => {
                     did(unsafe { connect(fd, addr.as_ptr() as *const c_void, len as u32) } as c_long)
                 }
                 _ => Err(EACCES),
             };
         }
+        // Port 0 asks for a free one: that is any port.
+        let any = self.listen.iter().any(|(p, _)| p.is_none());
         let may = |addr: &[u8]| {
-            address(addr)
-                .is_some_and(|(loopback, port)| port != 0 && self.listen.iter().any(|(p, every)| *p == port && (loopback || *every)))
+            address(addr).is_some_and(|(loopback, port)| {
+                (any && loopback) || (port != 0 && self.listen.iter().any(|(p, every)| *p == Some(port) && (loopback || *every)))
+            })
         };
         if n == nr::BIND {
+            // With any port, a listener on every address is put on this
+            // machine's own: most servers name none, and mean that.
+            if any && !may(&addr[..len]) {
+                here(fd, &mut addr[..len]);
+            }
             return match may(&addr[..len]) {
                 true => did(unsafe { bind(fd, addr.as_ptr() as *const c_void, len as u32) } as c_long),
                 false => Err(EACCES),
@@ -659,6 +668,10 @@ impl Judge {
         // address of the machine. What it has cannot change once it has it.
         let mut len = addr.len() as u32;
         did(unsafe { getsockname(fd, addr.as_mut_ptr() as *mut c_void, &mut len) } as c_long)?;
+        let end = (len as usize).min(addr.len());
+        if any && address(&addr[..end]).is_some_and(|(_, port)| port == 0) && here(fd, &mut addr[..end]) {
+            did(unsafe { bind(fd, addr.as_ptr() as *const c_void, len) } as c_long)?;
+        }
         match may(&addr[..(len as usize).min(addr.len())]) {
             true => did(unsafe { listen(fd, call.args[1] as c_int) } as c_long),
             false => Err(EACCES),
@@ -800,6 +813,27 @@ fn address(a: &[u8]) -> Option<(bool, u16)> {
         }
         _ => None,
     }
+}
+
+/// Put an address that is every address of the machine on its loopback, the
+/// port as it is. A socket that takes both kinds of address gets 127.0.0.1,
+/// which is what `localhost` and `127.0.0.1` both reach. Whether it was one.
+fn here(fd: RawFd, a: &mut [u8]) -> bool {
+    match (a.len(), a.first_chunk().map(|f| u16::from_ne_bytes(*f))) {
+        (8.., Some(2)) if a[4..8] == [0; 4] => a[4..8].copy_from_slice(&[127, 0, 0, 1]),
+        (24.., Some(10)) if a[8..24] == [0; 16] => {
+            let (mut only, mut len) = (1 as c_int, 4u32);
+            // IPPROTO_IPV6, IPV6_V6ONLY
+            let r = unsafe { getsockopt(fd, 41, 26, &mut only as *mut c_int as *mut c_void, &mut len) };
+            let to = match r == 0 && only == 0 {
+                true => std::net::Ipv4Addr::LOCALHOST.to_ipv6_mapped(),
+                false => std::net::Ipv6Addr::LOCALHOST,
+            };
+            a[8..24].copy_from_slice(&to.octets());
+        }
+        _ => return false,
+    }
+    true
 }
 
 #[cfg(test)]

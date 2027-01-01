@@ -890,13 +890,16 @@ groups and the 6.1 failures are untouched.
   confined program may read them.
 - **The baseline** every confined program has: the system's base profile, starting processes and
   signalling the ones it started, metadata of any path, the `tools` trees, the system's TLS
-  configuration and trust roots, and its working directory as a directory and no deeper (it sees
+  configuration and trust roots, `/etc/hosts`, and its working directory as a directory and no deeper (it sees
   the names beside it, never their contents).
 - **`read` and `write`** entries grant the file or the whole tree they name, relative to the
   neuron's working directory, resolved through symbolic links at the plant. `write` does not
   include `read`.
 - **`connect`** to `localhost:P` or `127.0.0.1:P`, and **`listen`** on those or `0.0.0.0:P`, are
-  held by port. Any other listen address is refused: the sandbox cannot tell one from another.
+  held by port. Any other listen address is refused: the sandbox cannot tell one from another. The port may be `*` with `localhost` and
+  `127.0.0.1`: any port of this computer ([decision 0050](../docs/decisions/0050-any-port-of-this-computer.md)). A test that starts a server on a free port and calls it needs it in
+  both. **On macOS a `listen` on `localhost` holds the port and not the address**: a server that the program opens on every address, as many do when told none,
+  can be reached from other machines. The engine says so on stderr, once for each such neuron, and a peer on its own stderr. On Linux the address is held too.
 - **`connect` to a named host** goes through a proxy the engine runs, one loopback listener per
   neuron. The sandbox lets the neuron reach its own proxy and no other port; the proxy opens a way
   out only to a `host:port` the neuron's `may` lists (a `CONNECT` tunnel, so TLS passes through
@@ -926,7 +929,7 @@ groups and the 6.1 failures are untouched.
   `exit 127`, the refusals, and the proxy (a listed host both ways a program asks, an unlisted one,
   a program that ignores the proxy, another neuron's proxy without and with a direct loopback grant,
   fresh per-neuron credentials, wrong and borrowed credentials, and credentials absent from traces
-  and refusal logs). Its programs are inline `/bin/sh` scripts, so the tests name no path of the
+  and refusal logs), and any port of this computer (`tests/progs/ports.pl`, free and held). Most of its programs are inline `/bin/sh` scripts, so the tests name no path of the
   machine they run on.
 
 ## A neuron's own settings — `.env` beside the file that declares it (decision 0022, S6)
