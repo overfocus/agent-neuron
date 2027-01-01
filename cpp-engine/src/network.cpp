@@ -125,6 +125,9 @@ struct Fields {
 const std::set<std::string> kKinds = {"source", "run", "serve", "http", "human", "network", "neuron"};
 
 Fields fields_of(Side side, Kind kind) {
+    // SPEC 2.4: a composed neuron's options; `threshold` and `within` are not allowed on it.
+    if (kind == Kind::Network)
+        return Fields{{"id", "description", "at", "network", "maxHops", "timeout", "effect", "may", "maxInflight", "each", "retry"}, {"cost"}, {}};
     switch (side) {
         case Side::Inline: {
             Fields f{{"id", "description", "at", "threshold", "within", "maxHops", "timeout", "env", "cwd", "may", "count", "retry", "effect", "gather", "each"},
@@ -181,11 +184,11 @@ struct Shaping {
 // Reads the fields of one side into `out` and `w`; each value is checked by the rules of 2.4.
 void read_fields(const Json& obj, Side side, Kind kind, const Version& version, const std::string& where, Neuron& out, Written& w) {
     Fields f = fields_of(side, kind);
-    const std::string kind_name = kind == Kind::Serve ? "serve" : "run";
+    const std::string kind_name = kind == Kind::Serve ? "serve" : kind == Kind::Network ? "network" : "run";
     for (const auto& [k, v] : obj.members()) {
         if (f.later.count(k)) throw Unsupported("the option " + k);
         if (!f.allowed.count(k)) throw Invalid(where + ": " + k + " is not allowed here");
-        if (k == "id" || k == "neuron" || k == "version") continue;
+        if (k == "id" || k == "neuron" || k == "version" || k == "network") continue;
         if (k == "$schema") {
             if (!v.is_string()) throw Invalid(where + ": $schema must be a string");
         } else if (k == "description") {
@@ -203,7 +206,8 @@ void read_fields(const Json& obj, Side side, Kind kind, const Version& version, 
             out.max_hops = int_in(v, where + ": maxHops", 0, INT64_MAX >> 11);
         } else if (k == "timeout") {
             // SPEC 2.4: a day on run; a week on serve with silence, an hour without (checked below).
-            w.timeout = int_in(v, where + ": timeout", 1, kind == Kind::Serve ? 604800000 : 86400000);
+            // On network, the whole composed call: at most a week.
+            w.timeout = int_in(v, where + ": timeout", 1, kind == Kind::Run ? 86400000 : 604800000);
         } else if (k == "silence") {
             need_minor(version, 0, 16, "silence");
             w.silence = int_in(v, where + ": silence", 1, 3600000);
@@ -294,6 +298,23 @@ std::optional<Json> read_quietly(const fs::path& path) {
 
 fs::path beside(const fs::path& dir, const Json& rel) { return (dir / rel.as_string()).lexically_normal(); }
 
+// A `may` as sets, a member left out being [] (SPEC 2.4).
+std::map<std::string, std::set<std::string>> may_of(const std::optional<Json>& may) {
+    std::map<std::string, std::set<std::string>> out;
+    if (may)
+        for (const auto& [member, list] : may->members())
+            for (const auto& e : list.items()) out[member].insert(e.as_string());
+    return out;
+}
+
+// SPEC 2.6: a composed path's identity is its absolute lexical path.
+std::string lexical(const fs::path& dir, const Json& rel) { return fs::absolute(beside(dir, rel)).lexically_normal().string(); }
+
+// The composed files being read, outermost first: one that names one of them closes a cycle (2.6).
+std::vector<std::string> g_composing;
+
+Network check_file(const Json& file, const fs::path& dir, bool composed);
+
 // An entry that names a neuron's file (SPEC 2.10): the file by its own rules, the entry by its
 // own, then the entry laid over the file, asking only for less.
 Neuron read_entry(const Json& n, const Version& version, const fs::path& dir, const std::string& where, Neuron out,
@@ -359,6 +380,7 @@ Neuron read_entry(const Json& n, const Version& version, const fs::path& dir, co
     out.retry_wait = fw.retry_wait;
     out.timeout = ew.timeout.value_or(file_timeout);
     out.silence = ew.silence ? ew.silence : fw.silence;
+    out.may = may_of(ew.may ? ew.may : fw.may);
     if (fw.share && out.count)
         for (const auto& c : out.command)
             if (c.find("{i}") != std::string::npos)
@@ -400,8 +422,45 @@ Neuron read_neuron(const Json& n, const Version& version, const fs::path& dir, s
     }
     if (n.has("neuron")) return read_entry(n, version, dir, where, out, shaping);
     if (kinds != 1) throw Invalid(where + " must have exactly one kind field");
-    for (const char* k : {"http", "human", "network"})
+    for (const char* k : {"http", "human"})
         if (n.has(k)) throw Unsupported(std::string("the kind ") + k);
+    if (const Json* inside = n.find("network")) {
+        // SPEC 2.6: that whole network is one neuron.
+        if (inside->is_object()) throw Unsupported("a team (2.12)");
+        if (!is_literal(*inside) || inside->as_string().empty()) throw Invalid(where + ": network must be a path");
+        out.kind = Kind::Network;
+        Written w;
+        read_fields(n, Side::Inline, Kind::Network, version, where, out, w);
+        if (w.timeout) out.timeout = *w.timeout;
+        out.max_inflight = w.max_inflight;
+        out.retry_times = w.retry_times.value_or(0);
+        out.retry_wait = w.retry_wait;
+        out.may = may_of(w.may);
+        std::string path = lexical(dir, *inside);
+        if (std::find(g_composing.begin(), g_composing.end(), path) != g_composing.end())
+            throw Invalid(where + ": network: " + inside->as_string() + " closes a cycle of composed files");
+        Json file;
+        try {
+            file = parse_file(path);
+        } catch (const std::exception& e) {
+            throw Invalid(where + ": network: " + inside->as_string() + ": " + e.what());
+        }
+        g_composing.push_back(path);
+        auto sub = std::make_shared<Network>(check_file(file, fs::path(path).parent_path(), true));
+        g_composing.pop_back();
+        // SPEC 11.5: it states effect exactly when its file has an effect neuron (a composed one by its own).
+        bool inner_effect = std::any_of(sub->neurons.begin(), sub->neurons.end(), [](const Neuron& i) { return i.effect; });
+        if (inner_effect && !out.effect) throw Invalid(where + ": its file has an effect neuron, so it states effect");
+        if (!inner_effect && out.effect) throw Invalid(where + ": states effect, and its file has no effect neuron");
+        // SPEC 2.4: its may covers what every neuron of its file may touch, compared as written.
+        for (const auto& i : sub->neurons)
+            for (const auto& [member, list] : i.may)
+                for (const auto& e : list)
+                    if (!out.may.count(member) || !out.may.at(member).count(e))
+                        throw Invalid(where + ": its may does not cover " + member + " " + e + ", which " + i.id + " inside may");
+        out.sub = std::move(sub);
+        return out;
+    }
 
     if (n.has("source")) {
         for (const auto& [k, v] : n.members()) {
@@ -429,6 +488,7 @@ Neuron read_neuron(const Json& n, const Version& version, const fs::path& dir, s
     out.retry_times = w.retry_times.value_or(0);
     out.retry_wait = w.retry_wait;
     out.silence = w.silence;
+    out.may = may_of(w.may);
     return out;
 }
 
@@ -470,16 +530,17 @@ void certain_errors(const Json& file, const fs::path& dir) {
 // Unsupported features are found before any other rule is checked, so that a file this engine
 // cannot run is never refused for a reason that only looks right. Neuron files are read too.
 void scan_unsupported(const Json& file, const fs::path& dir) {
-    for (const char* k : {"entry", "exit", "budget", "ground"})
+    for (const char* k : {"budget", "ground"})
         if (file.has(k)) throw Unsupported(std::string("the field ") + k);
     if (const Json* ns = file.find("neurons"); ns && ns->is_array())
         for (const auto& n : ns->items()) {
             if (!n.is_object()) continue;
             const Json* path = n.find("neuron");
             Side side = path ? Side::Entry : Side::Inline;
-            for (const char* k : {"http", "human", "network"})
+            for (const char* k : {"http", "human"})
                 if (n.has(k) && side == Side::Inline) throw Unsupported(std::string("the kind ") + k);
-            Kind kind = n.has("serve") ? Kind::Serve : Kind::Run;
+            if (const Json* v = n.find("network"); v && v->is_object()) throw Unsupported("a team (2.12)");
+            Kind kind = n.has("serve") ? Kind::Serve : n.has("network") ? Kind::Network : Kind::Run;
             if (path && path->is_string())
                 if (auto f = read_quietly(beside(dir, *path)); f && f->is_object()) {
                     auto fk = file_kind(*f);
@@ -493,16 +554,29 @@ void scan_unsupported(const Json& file, const fs::path& dir) {
         }
 }
 
-}  // namespace
+// Calls fn on the file and on every composed file it names, each once (a cycle is reported later).
+void walk(const Json& file, const fs::path& dir, const std::function<void(const Json&, const fs::path&)>& fn, std::set<std::string>& seen) {
+    fn(file, dir);
+    const Json* ns = file.find("neurons");
+    if (!ns || !ns->is_array()) return;
+    for (const auto& n : ns->items()) {
+        const Json* v = n.is_object() ? n.find("network") : nullptr;
+        if (!v || !v->is_string() || v->as_string().empty()) continue;
+        std::string path = lexical(dir, *v);
+        if (!seen.insert(path).second) continue;
+        if (auto f = read_quietly(path); f && f->is_object()) walk(*f, fs::path(path).parent_path(), fn, seen);
+    }
+}
 
-Network check_network(const Json& file, const std::string& dir) {
+Network check_file(const Json& file, const fs::path& dir_, bool composed) {
+    const std::string dir = dir_.string();
     if (!file.is_object()) throw Invalid("a network file is one JSON object");
-    certain_errors(file, dir);
-    scan_unsupported(file, dir);
-    Version version = read_version(file.find("version"), 0, "the network");
+    std::string what = composed ? "a composed file" : "the network";
+    Version version = read_version(file.find("version"), 0, what);
     for (const auto& [k, v] : file.members()) {
         (void)v;
-        if (k != "$schema" && k != "version" && k != "name" && k != "description" && k != "neurons" && k != "links")
+        if (k != "$schema" && k != "version" && k != "name" && k != "description" && k != "neurons" && k != "links" && k != "entry" &&
+            k != "exit")
             throw Invalid("unknown field " + k);
     }
     Network net;
@@ -622,6 +696,26 @@ Network check_network(const Json& file, const std::string& dir) {
         }
     }
 
+    // SPEC 2.6: entry and exit, both or neither; a composed file has them, no source, and an exit
+    // with no outgoing links.
+    if (file.has("entry") != file.has("exit")) throw Invalid(what + ": entry and exit go together");
+    if (composed && !file.has("entry")) throw Invalid("a composed file needs entry and exit");
+    for (const char* k : {"entry", "exit"}) {
+        const Json* v = file.find(k);
+        if (!v) continue;
+        if (!is_id(*v)) throw Invalid(what + ": " + k + " must be a neuron id");
+        const std::string& id = v->as_string();
+        if (counted.count(id)) throw Invalid(what + ": " + k + " names the counted entry " + id);
+        auto at = net.index(id);
+        if (!at) throw Invalid(what + ": " + k + " names no neuron " + id);
+        (std::string(k) == "entry" ? net.entry : net.exit) = *at;
+    }
+    if (composed) {
+        for (const auto& n : net.neurons)
+            if (n.kind == Kind::Source) throw Invalid("a composed file has no source, and " + n.id + " is one");
+        if (!net.neurons[*net.exit].out.empty()) throw Invalid("a composed file's exit has no outgoing links");
+    }
+
     // A cycle in which no neuron has maxHops (SPEC 2.7): a cycle survives the removal of every
     // neuron that has one.
     size_t n = net.neurons.size();
@@ -639,6 +733,18 @@ Network check_network(const Json& file, const std::string& dir) {
     for (size_t u = 0; u < n; u++)
         if (!net.neurons[u].max_hops && state[u] == 0 && cyclic(u)) throw Invalid("a cycle in which no neuron has maxHops");
     return net;
+}
+
+}  // namespace
+
+Network check_network(const Json& file, const std::string& dir) {
+    if (!file.is_object()) throw Invalid("a network file is one JSON object");
+    std::set<std::string> seen;
+    walk(file, dir, [](const Json& f, const fs::path& d) { certain_errors(f, d); }, seen);
+    seen.clear();
+    walk(file, dir, [](const Json& f, const fs::path& d) { scan_unsupported(f, d); }, seen);
+    g_composing.clear();
+    return check_file(file, dir, false);
 }
 
 Network load_network(const std::string& path) {

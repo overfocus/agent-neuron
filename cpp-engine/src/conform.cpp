@@ -60,7 +60,6 @@ Script read_script(const Json* s) {
     if (!s) return out;
     if (!s->is_object()) throw HarnessFailure("script must be an object");
     for (const auto& [path, prog] : s->members()) {
-        if (path.find('/') != std::string::npos) throw Unsupported("a script inside a composed neuron");
         auto& program = out[path];
         auto& calls = program.calls;
         if (const Json* st = prog.find("starts")) {

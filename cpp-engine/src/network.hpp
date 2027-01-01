@@ -3,7 +3,10 @@
 
 #include "json.hpp"
 
+#include <map>
+#include <memory>
 #include <optional>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -21,7 +24,9 @@ struct Unsupported : std::runtime_error {
     explicit Unsupported(const std::string& what) : std::runtime_error("unsupported: " + what) {}
 };
 
-enum class Kind { Source, Run, Serve };
+enum class Kind { Source, Run, Serve, Network };
+
+struct Network;
 
 struct Neuron {
     std::string id;
@@ -48,11 +53,16 @@ struct Neuron {
     bool effect = false;
     bool gather = false;
     bool each = false;  // SPEC 2.4: its answer is an array, each item a forward of its own
+    // SPEC 2.4 `may` as it stands after narrowing (a member left out is []), for the fold of 2.7.
+    std::map<std::string, std::set<std::string>> may;
+    // SPEC 2.6: a network neuron's inside.
+    std::shared_ptr<const Network> sub;
 };
 
 struct Network {
     std::string name;
     std::vector<Neuron> neurons;
+    std::optional<size_t> entry, exit;  // SPEC 2.6: required of a composed file
     std::optional<size_t> index(const std::string& id) const;
 };
 

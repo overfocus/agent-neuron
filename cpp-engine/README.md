@@ -76,6 +76,16 @@ Flat networks of `source`, `run` and `serve` neurons on the virtual clock of CON
   answer is reported), and each item is a forward of its own, in the array's order, to its
   `itemsTo` entry (level 1) or the reply's `to`. The items of one answer are one emission: none
   makes another stale, and one gather waits for all of them.
+- **Composed neurons** (2.6, 11.5): a `network` neuron's file is checked as a network with
+  `entry` and `exit`, no source and an exit without links; its `may` must cover what its inside
+  may touch, and it states `effect` exactly when its file has an effect neuron; a cycle of
+  composed files is refused. Each composed neuron is one shared instance on the run's one clock,
+  its `serve` programs started with the others. A call is a new root signal of its own inner
+  trace at `entry`; the first reply of `exit` is the call's, with its `replaces`, and cancels the
+  rest silently; with nothing left and no reply the call is quiet, or an `inner` error. Staleness
+  inside is scoped to one call; an outer cut or timeout cancels the inside. Once an effect inside
+  has started the call is not cut by staleness, its failures are `unknown`, and effect calls
+  still running after `exit` replied keep the outer trace open. Nothing inside is reported.
 - A level 0 junk failure's message is `not JSON: ` and what the program printed, as the Rust
   engine writes it (the SPEC's table says only that it starts `not JSON`).
 - **Events:** the event order of 6.2, the process notes of 6.3, `finished` events (7.2) and the
@@ -84,7 +94,7 @@ Flat networks of `source`, `run` and `serve` neurons on the virtual clock of CON
 `check` reads the JSON strictly (SPEC 2: no repeated name, no `01`, UTF-8) and applies the schema's
 rules and those of 2.7 that these kinds need, the format's minor (2.1.1) included.
 
-**348 of the 553 fixtures pass, and none of those it runs fails; so do 5 of the 10 probes.** The other 205 use something it
+**404 of the 553 fixtures pass, and none of those it runs fails; so do 6 of the 10 probes.** The other 149 use something it
 does not run yet. The engine says so, `unsupported: <feature>`, and never passes such a fixture,
 not even one that expects a refusal: a refusal must be for the fixture's reason. It looks for
 unsupported features in the whole file before it checks a rule, so a refusal can't pass for a
@@ -94,10 +104,9 @@ it the to-do list:
 | Feature | Fixtures |
 |---|---|
 | `claims` | 1 |
-| composed neurons (`network`, a script under `outer/inner`) | 76 |
-| budgets (`budget`, `cost`, an injection's budget) | 69 |
-| the ground and its journal | 41 |
-| `human` neurons | 10 |
+| budgets (`budget`, `cost`, an injection's budget) | 85 |
+| the ground and its journal | 44 |
+| `human` neurons | 11 |
 | observers | 7 |
 | a level 0 reply with `to`, which CONFORMANCE 5.2 does not have | 1 |
 
@@ -109,7 +118,7 @@ These figures move as features land.
 |---|---|
 | `src/json.cpp` | RFC 8259, strictly, as SPEC 2 reads it; objects keep the order they were written in |
 | `src/network.cpp` | loading and checking a network file |
-| `src/sim.cpp` | the virtual run: wake-ups, routing, holds, level 0 calls, level 1 processes, staleness, notes |
+| `src/sim.cpp` | the virtual run: one clock, the outer network and one instance per composed neuron; wake-ups, routing, holds, level 0 calls, level 1 processes, staleness, notes |
 | `src/conform.cpp` | the fixture runner: discovery, normalisation, comparison, the report |
 | `probe/probe.cpp` | what FTLC gives a Linux engine: headers, processes, raw kernel calls (Landlock, seccomp), sockets, threads, the C++ library |
 | `build.sh` | the build: FTLC on `PATH` or in `~/.ftlc/bin`, or `CXX` |

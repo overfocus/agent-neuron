@@ -6,6 +6,7 @@
 #include <deque>
 #include <memory>
 #include <set>
+#include <tuple>
 
 namespace neuron {
 namespace {
@@ -50,6 +51,7 @@ struct Work {
     bool gathered = false;             // a call made of a gather's returns (SPEC 5.5)
     std::vector<size_t> gathers;       // the gathers it is a target call of
     std::optional<size_t> held_in;     // the gather that holds it, for a held return
+    std::string inner;                 // a composed call's inner trace (SPEC 2.6)
     // level 0
     bool alive = false;  // the program's process
     bool left = false;   // a member it left in its group (CONFORMANCE 5.4, `leaves`)
@@ -118,10 +120,33 @@ struct Line {
     std::string text;
 };
 
-class Run {
+// What every instance of the run shares (SPEC 2.6): one clock, one id counter, the run's
+// events, the script, and the counts that keep the run open.
+struct Clock {
+    Clock(Script s, const Sink& k, RunOptions o) : script(std::move(s)), sink(k), options(o) {}
+    Script script;
+    const Sink& sink;
+    RunOptions options;
+    int64_t now = 0;
+    uint64_t order = 0;
+    uint64_t first_order = 0;  // injections go before every wake-up the run sets itself
+    uint64_t ids = 0;
+    int injections = 0;  // still to come
+    int graces = 0;      // kill graces of level 1 groups under way (SPEC 6.2 rule 6)
+    int64_t open_total = 0;
+    std::map<WakeKey, std::function<void()>> wakes;
+    std::vector<Json> events;
+};
+
+// One network: the outer one, or the shared inside of one composed neuron (SPEC 2.6).
+class Inst {
 public:
-    Run(const Network& net, Script script, const Sink& sink, RunOptions options)
-        : net_(net), script_(std::move(script)), sink_(sink), options_(options) {}
+    Inst(const Network& net, Clock& c, std::string prefix = "", Inst* parent = nullptr, std::string self = "")
+        : net_(net), c_(c), prefix_(std::move(prefix)), parent_(parent), self_(std::move(self)) {
+        for (size_t n = 0; n < net_.neurons.size(); n++)
+            if (net_.neurons[n].kind == Kind::Network)
+                children_[n] = std::make_unique<Inst>(*net_.neurons[n].sub, c_, prefix_ + net_.neurons[n].id + "/", this, net_.neurons[n].id);
+    }
 
     std::vector<Json> go(const std::vector<Injection>& inputs) {
         // SPEC 4.1 and 4.3: an injection the engine refuses to the producer refuses the run.
@@ -131,50 +156,57 @@ public:
             if (in.replaces && in.replaces->size() > 256) throw Refused("a replaces key over 256 bytes");
             if (in.at < 0) throw Refused("an injection before the start");
         }
-        start_up();
+        // CONFORMANCE 4.2: every serve program, in every composed instance, starts first.
+        std::vector<std::tuple<Inst*, Proc*, int64_t>> started;
+        int64_t zero = 0;
+        start_procs(started, zero);
+        for (auto [in, p, after] : started) in->became_ready(*p, after - zero);
         // CONFORMANCE 4.1: injections are set first, in the order listed.
         for (const auto& in : inputs) {
             Injection copy = in;
-            injections_++;
+            c_.injections++;
             schedule_first(in.at, [this, copy] {
-                injections_--;
+                c_.injections--;
                 inject(copy);
             });
         }
         size_t steps = 0;
-        while (!wakes_.empty() && !over()) {
-            auto it = wakes_.begin();
-            now_ = it->first.first;
+        while (!c_.wakes.empty() && !over()) {
+            auto it = c_.wakes.begin();
+            c_.now = it->first.first;
             auto fn = std::move(it->second);
-            wakes_.erase(it);
+            c_.wakes.erase(it);
             fn();
             end_of_step();
             if (++steps > 10'000'000) throw std::runtime_error("the run does not end");
         }
         // SPEC 6.2 rule 6: the engine then stops its programs silently.
-        return std::move(events_);
+        return std::move(c_.events);
     }
 
 private:
     const Network& net_;
-    Script script_;
-    const Sink& sink_;
-    RunOptions options_;
-    int64_t now_ = 0;
-    uint64_t order_ = 0;
-    uint64_t first_order_ = 0;  // injections go before every wake-up the run sets itself
-    uint64_t ids_ = 0;
-    int injections_ = 0;  // still to come
-    int graces_ = 0;      // kill graces of level 1 groups under way (SPEC 6.2 rule 6)
-    int64_t open_total_ = 0;
-    std::map<WakeKey, std::function<void()>> wakes_;
+    Clock& c_;
+    std::string prefix_;          // the instance path of its neurons' scripts: "" or "diag/"
+    Inst* parent_;                // the instance that holds the composed neuron, or none
+    std::string self_;            // that composed neuron's id: the `from` of its calls' roots
+    std::map<size_t, std::unique_ptr<Inst>> children_;  // one inside per network neuron
+    // SPEC 2.6, inside a composed neuron: each call's inner trace and the outer call it is; the
+    // calls that are over (exit replied, or the call was cut); the failures of each call that no
+    // retry follows; the calls in which an effect has started (11.5); and the outer traces kept
+    // open by effect calls still running after exit replied.
+    std::map<std::string, Work*> calls_;
+    std::set<std::string> replied_;
+    std::map<std::string, int> failures_;
+    std::set<std::string> effect_started_;
+    std::map<std::string, std::string> lingering_;
+    bool force_cut_ = false;  // a timeout cuts the effect calls inside too (11.5)
     std::deque<Work> works_;  // stable addresses, creation order
     std::deque<Proc> procs_;
     std::map<size_t, Serve> serves_;
     std::map<std::pair<size_t, std::string>, std::vector<Work*>> groups_;  // threshold holds by (neuron, trace)
     std::map<std::string, int> open_;  // unfinished work by trace (SPEC 7.2 `finished`)
     std::set<std::string> finished_;
-    std::vector<Json> events_;
     // SPEC 2.4 maxInflight: the places each limited neuron holds, those given back in this step,
     // and the calls waiting for one, of every neuron, in the order they arrived.
     std::map<size_t, int64_t> in_use_;
@@ -190,44 +222,45 @@ private:
     // ---- the clock -----------------------------------------------------------
 
     WakeKey schedule(int64_t due, std::function<void()> fn) {
-        WakeKey k{due, (1ull << 62) + order_++};
-        wakes_.emplace(k, std::move(fn));
+        WakeKey k{due, (1ull << 62) + c_.order++};
+        c_.wakes.emplace(k, std::move(fn));
         return k;
     }
 
     WakeKey schedule_first(int64_t due, std::function<void()> fn) {
-        WakeKey k{due, first_order_++};
-        wakes_.emplace(k, std::move(fn));
+        WakeKey k{due, c_.first_order++};
+        c_.wakes.emplace(k, std::move(fn));
         return k;
     }
 
     void cancel(std::optional<WakeKey>& k) {
-        if (k) wakes_.erase(*k);
+        if (k) c_.wakes.erase(*k);
         k.reset();
     }
 
     // SPEC 6.2 rule 6: nothing running, queued or held, no injection to come, nothing cancelled
     // left behind, and no kill grace under way. Restart delays and pings are not work.
-    bool work_left() const { return injections_ > 0 || open_total_ > 0; }
-    bool over() const { return !work_left() && graces_ == 0; }
+    bool work_left() const { return c_.injections > 0 || c_.open_total > 0; }
+    bool over() const { return !work_left() && c_.graces == 0; }
 
     // ---- events --------------------------------------------------------------
 
     void emit(Json ev) {
-        events_.push_back(ev);
+        if (parent_) return;  // SPEC 2.6 sealing: nothing inside is reported
+        c_.events.push_back(ev);
         // SPEC 9.1: the stream gets its own copy and fails open.
         Json copy = ev;
         try {
-            sink_(copy);
+            c_.sink(copy);
         } catch (...) {
         }
     }
 
-    std::string new_id() { return "s" + std::to_string(++ids_); }
+    std::string new_id() { return "s" + std::to_string(++c_.ids); }
 
     // The signal's fields (SPEC 7.2), for any event that describes a signal.
     Json fields(const char* type, const Sig& s, bool with_key) {
-        Json e = Json::object({{"type", type}, {"t", Json(now_)}, {"id", s.id}, {"from", s.from}, {"to", strings(s.to)}, {"trace", s.trace}});
+        Json e = Json::object({{"type", type}, {"t", Json(c_.now)}, {"id", s.id}, {"from", s.from}, {"to", strings(s.to)}, {"trace", s.trace}});
         if (!s.reply_to.empty()) e.set("replyTo", s.reply_to);
         if (!s.cause.empty()) e.set("cause", s.cause);
         e.set("hops", Json(s.hops));
@@ -248,7 +281,10 @@ private:
     // (budget, plan, start, a program that could not be started) or the neuron says so itself (neuron).
     void error(const Work& w, const std::string& message, const char* code, bool started = true) {
         std::string c = code;
+        // A composed call's failure is unknown once an effect inside it has started (11.5).
+        if (net_.neurons[w.neuron].kind == Kind::Network) started = children_.at(w.neuron)->effect_started_.count(w.inner) > 0;
         bool unknown = net_.neurons[w.neuron].effect && started && c != "budget" && c != "plan" && c != "start" && c != "neuron";
+        failures_[w.trace]++;
         Json e = fields(unknown ? "unknown" : "error", *w.input, false);
         e.set("neuron", net_.neurons[w.neuron].id);
         e.set("message", message);
@@ -264,6 +300,7 @@ private:
         error(w, message, code, started);
         const Neuron& N = net_.neurons[w.neuron];
         if (w.attempt > N.retry_times || std::string(code) == "start" || w.stale) return;
+        failures_[w.trace]--;  // another attempt follows: this one is not the call's outcome
         Work& next = make_work(w.neuron, w.input, Work::State::Retrying);
         next.inputs = w.inputs;
         next.attempt = w.attempt + 1;
@@ -271,7 +308,7 @@ private:
         for (size_t g : w.gathers) target(g, next);  // the call goes on: its gathers wait for it
         note(w.neuron, "retry", Json::object({{"trigger", w.input->id}, {"attempt", Json(next.attempt)}, {"wait", Json(N.retry_wait)}}));
         Work* np = &next;
-        next.retry_wake = schedule(now_ + N.retry_wait, [this, np] {
+        next.retry_wake = schedule(c_.now + N.retry_wait, [this, np] {
             np->retry_wake.reset();
             np->state = Work::State::Running;
             call(*np);
@@ -297,16 +334,17 @@ private:
             for (size_t n : to_free_) in_use_[n]--;
             to_free_.clear();
             auto it = std::find_if(waiting_.begin(), waiting_.end(), [&](Work* w) { return in_use_[w->neuron] < *net_.neurons[w->neuron].max_inflight; });
-            if (it == waiting_.end()) return;
+            if (it == waiting_.end()) break;
             Work* w = *it;
             waiting_.erase(it);
             w->state = Work::State::Running;
             start_level0(*w);
         }
+        for (auto& [n, child] : children_) child->end_of_step();
     }
 
     void note(size_t neuron, const char* what, Json extra = Json::object()) {
-        Json e = Json::object({{"type", "note"}, {"t", Json(now_)}, {"neuron", net_.neurons[neuron].id}, {"what", what}});
+        Json e = Json::object({{"type", "note"}, {"t", Json(c_.now)}, {"neuron", net_.neurons[neuron].id}, {"what", what}});
         for (const auto& [k, v] : extra.members()) e.set(k, v);
         emit(std::move(e));
     }
@@ -315,15 +353,128 @@ private:
 
     void open(const std::string& trace) {
         open_[trace]++;
-        open_total_++;
+        c_.open_total++;
     }
 
     // SPEC 7.2 and 6.2 rule 8: a trace is finished when its last unfinished work is over.
     void close(const std::string& trace) {
-        open_total_--;
+        c_.open_total--;
         if (--open_[trace] > 0 || finished_.count(trace)) return;
         finished_.insert(trace);
-        emit(Json::object({{"type", "finished"}, {"t", Json(now_)}, {"trace", trace}, {"status", "done"}}));
+        emit(Json::object({{"type", "finished"}, {"t", Json(c_.now)}, {"trace", trace}, {"status", "done"}}));
+        if (parent_) settle(trace);
+    }
+
+    // ---- composed calls (SPEC 2.6, 11.5) ---------------------------------------
+
+    Inst& child(size_t n) { return *children_.at(n); }
+
+    // Step 1: the input goes to entry as a new root signal of its own inner trace.
+    void begin(Work& outer, const Json& value) {
+        auto s = std::make_shared<Sig>();
+        s->id = new_id();
+        s->type = "signal";
+        s->from = self_;
+        s->to = {net_.neurons[*net_.entry].id};
+        s->trace = s->id;
+        s->key = outer.input->key;
+        s->payload = value;
+        outer.inner = s->id;
+        calls_[s->id] = &outer;
+        send(s);
+    }
+
+    void start_composed(Work& w) {
+        if (limited(w.neuron)) {
+            in_use_[w.neuron]++;
+            w.holds_place = true;
+        }
+        // CONFORMANCE 4.1: its timeout is set before its input reaches entry.
+        Work* p = &w;
+        int64_t limit = net_.neurons[w.neuron].timeout;
+        w.timeout = schedule(c_.now + limit, [this, p, limit] { timed_out_composed(*p, limit); });
+        child(w.neuron).begin(w, input_value(w));
+    }
+
+    // Inside: a call of an effect neuron has started, so its composed call has an effect started.
+    void mark_effect(const std::string& trace) {
+        effect_started_.insert(trace);
+        if (auto it = calls_.find(trace); parent_ && it != calls_.end()) parent_->mark_effect(it->second->trace);
+    }
+
+    // Step 2: the first reply of exit is the composed neuron's. The rest of the call is cancelled
+    // without reports, except the effect calls that started, which run on: the outer trace waits.
+    void exit_replied(const Work& w, const Json* payload, const Json* replaces) {
+        if (!parent_ || !net_.exit || w.neuron != *net_.exit) return;
+        auto it = calls_.find(w.trace);
+        if (it == calls_.end() || replied_.count(w.trace)) return;
+        Work* outer = it->second;
+        std::optional<Json> p = payload ? std::optional(*payload) : std::nullopt;
+        std::optional<Json> r = replaces ? std::optional(*replaces) : std::nullopt;
+        cut(w.trace, false);
+        lingering_[w.trace] = outer->trace;
+        parent_->open(outer->trace);
+        parent_->composed_reply(*outer, p, r);
+    }
+
+    // The call is over or cut: its remaining inner work is cancelled (recursively).
+    void cut(const std::string& trace, bool force) {
+        replied_.insert(trace);
+        force_cut_ = force;
+        std::vector<std::string> closing;
+        for (auto& w : works_)
+            if (w.trace == trace && (w.state == Work::State::Held || w.state == Work::State::Queued || w.state == Work::State::Running ||
+                                     w.state == Work::State::Retrying))
+                make_stale(w, closing);
+        force_cut_ = false;
+        for (const auto& t : closing) close(t);
+    }
+
+    // Step 3: the inner trace has nothing left.
+    void settle(const std::string& trace) {
+        auto it = calls_.find(trace);
+        if (it == calls_.end()) return;
+        Work* outer = it->second;
+        calls_.erase(it);
+        if (auto l = lingering_.find(trace); l != lingering_.end()) {
+            std::string t = l->second;
+            lingering_.erase(l);
+            parent_->close(t);
+        }
+        if (replied_.count(trace)) return;
+        replied_.insert(trace);
+        parent_->composed_settled(*outer, failures_[trace] > 0);
+    }
+
+    void composed_reply(Work& w, const std::optional<Json>& payload, const std::optional<Json>& replaces) {
+        if (w.state != Work::State::Running) return;
+        cancel(w.timeout);
+        release(w);
+        w.state = Work::State::Done;
+        if (!payload) reply_quiet(w);
+        else if (net_.neurons[w.neuron].each && !payload->is_array()) fail(w, "not an array", "output");  // 2.4, 11.5
+        else reply_answer(w, *payload, replaces ? &*replaces : nullptr, nullptr);
+        close(w.trace);
+    }
+
+    void composed_settled(Work& w, bool failed) {
+        if (w.state != Work::State::Running) return;
+        cancel(w.timeout);
+        release(w);
+        w.state = Work::State::Done;
+        if (failed) fail(w, "no answer: an inner neuron failed", "inner");
+        else reply_quiet(w);
+        close(w.trace);
+    }
+
+    // Step 5: the timeout covers the whole call; the inside is cancelled, effect calls too (11.5).
+    void timed_out_composed(Work& w, int64_t limit) {
+        w.timeout.reset();
+        fail(w, "timed out after " + std::to_string(limit) + " ms", "timeout");
+        note(w.neuron, "cancel");
+        child(w.neuron).cut(w.inner, true);
+        release(w);
+        finish(w);
     }
 
     void finish(Work& w) {
@@ -364,6 +515,7 @@ private:
                 if (w.state != Work::State::Held && w.state != Work::State::Queued && w.state != Work::State::Running &&
                     w.state != Work::State::Retrying)
                     continue;
+                if (parent_ && w.trace != s->trace) continue;  // SPEC 2.6 step 4: scoped to one call
                 // SPEC 5.5: the returns of one gather never make each other stale.
                 if (w.held_in && w.held_in == return_gather(*s)) continue;
                 bool stale = false;
@@ -392,8 +544,25 @@ private:
             closing.push_back(w.trace);
             return;
         }
+        // SPEC 2.6 step 4: a composed call is cut, its inside cancelled silently; not once an
+        // effect inside it has started (11.5).
+        if (net_.neurons[w.neuron].kind == Kind::Network) {
+            Inst& ch = child(w.neuron);
+            if (net_.neurons[w.neuron].effect && ch.effect_started_.count(w.inner) && !force_cut_) {
+                w.stale = true;
+                return;
+            }
+            drop(*w.input, w.neuron, "replaced", "running");
+            note(w.neuron, "cancel");
+            cancel(w.timeout);
+            ch.cut(w.inner, force_cut_);
+            release(w);
+            w.state = Work::State::Done;
+            closing.push_back(w.trace);
+            return;
+        }
         // SPEC 11.2: a started effect call is never cut: it is marked, and runs to its own end.
-        if (net_.neurons[w.neuron].effect) {
+        if (net_.neurons[w.neuron].effect && !force_cut_) {
             w.stale = true;
             return;
         }
@@ -519,7 +688,7 @@ private:
         Work& held = make_work(n, s, Work::State::Held);
         if (emission != gather_of_forward_.end()) target(emission->second, held);
         Work* hp = &held;
-        held.within = schedule(now_ + N.within, [this, hp] { expire(*hp); });
+        held.within = schedule(c_.now + N.within, [this, hp] { expire(*hp); });
         g.push_back(hp);
         if (static_cast<int64_t>(g.size()) < N.threshold) return;
 
@@ -581,6 +750,7 @@ private:
         if (w.stale) event.set("forwarded", Json(false));
         emit(std::move(event));
         if (auto g = gather_of_forward_.find(w.input->id); g != gather_of_forward_.end()) gather_of_answer_[ans->id] = g->second;
+        exit_replied(w, &payload, replaces);
         if (w.stale) return;
         std::vector<std::string> all = to ? *to : targets(w.neuron);
         // SPEC 4.4: with `each` one forward per item, in the array's order, each to its own
@@ -612,7 +782,7 @@ private:
                 size_t gi = gathers_.size();
                 Gather& g = gathers_.emplace_back();
                 g.neuron = w.neuron;
-                g.within = schedule(now_ + N.within, [this, gi] {
+                g.within = schedule(c_.now + N.within, [this, gi] {
                     gathers_[gi].within.reset();
                     close_gather(gi);
                 });
@@ -633,6 +803,7 @@ private:
         q.reply_to = w.input->id;
         q.hops = w.input->hops + 1;
         emit(fields("quiet", q, false));
+        exit_replied(w, nullptr, nullptr);
     }
 
     // A threshold call's value is {payload, inputs}; a gathered call's adds who sent each (SPEC 3.1).
@@ -656,20 +827,25 @@ private:
     const ScriptCall& script_entry(const Work& w, const Json& value) {
         const Neuron& N = net_.neurons[w.neuron];
         bool shared = N.share_lead.has_value();
-        auto it = script_.find(net_.neurons[lead(w.neuron)].id);
-        if (it != script_.end())
+        auto it = c_.script.find(prefix_ + net_.neurons[lead(w.neuron)].id);
+        if (it != c_.script.end())
             for (auto& c : it->second.calls) {
                 if (c.used || (c.when && !(*c.when == value))) continue;
                 if (shared ? (c.as && *c.as != N.id) || (c.args && *c.args != N.share_args) : c.has_as) continue;
                 c.used = true;
                 return c;
             }
-        throw HarnessFailure("no script entry for a call of " + N.id + " with the input " + value.dump());
+        throw HarnessFailure("no script entry for a call of " + prefix_ + N.id + " with the input " + value.dump());
     }
 
     // ---- level 0 (SPEC 3.1) ----------------------------------------------------
 
     void start_level0(Work& w) {
+        if (net_.neurons[w.neuron].kind == Kind::Network) {
+            start_composed(w);
+            return;
+        }
+        if (net_.neurons[w.neuron].effect) mark_effect(w.trace);
         const ScriptCall& c = script_entry(w, input_value(w));
         w.entry = &c;
         if (limited(w.neuron)) {
@@ -688,9 +864,9 @@ private:
         Work* p = &w;
         // CONFORMANCE 4.1: the program's wake-up is set before the timeout, so a reply at the
         // instant of the timeout wins (SPEC 6.2 rule 7).
-        if (!r.has("hang")) w.reply = schedule(now_ + c.after, [this, p] { ended0(*p); });
+        if (!r.has("hang")) w.reply = schedule(c_.now + c.after, [this, p] { ended0(*p); });
         int64_t limit = net_.neurons[w.neuron].timeout;
-        w.timeout = schedule(now_ + limit, [this, p, limit] { timed_out0(*p, limit); });
+        w.timeout = schedule(c_.now + limit, [this, p, limit] { timed_out0(*p, limit); });
     }
 
     // SPEC 3.1: SIGTERM to the group, SIGKILL 2 seconds later if anything remains.
@@ -706,7 +882,7 @@ private:
         // An ignoreTerm program goes on, and may still end by itself during the grace; its output is discarded.
         if (w.alive || w.left) {
             Work* p = &w;
-            w.kill = schedule(now_ + kKillGrace, [this, p] { killed0(*p); });
+            w.kill = schedule(c_.now + kKillGrace, [this, p] { killed0(*p); });
             return false;
         }
         release(w);
@@ -781,8 +957,8 @@ private:
 
     const Json& start_script(size_t n, int number) {
         static const Json empty = Json::object();
-        auto it = script_.find(net_.neurons[n].id);
-        if (it == script_.end() || number > static_cast<int>(it->second.starts.size())) return empty;
+        auto it = c_.script.find(prefix_ + net_.neurons[n].id);
+        if (it == c_.script.end() || number > static_cast<int>(it->second.starts.size())) return empty;
         return it->second.starts[number - 1];
     }
 
@@ -820,10 +996,12 @@ private:
 
     // CONFORMANCE 4.2: every serve program starts first, in the network's order; time zero is
     // the instant the last of them said ready.
-    void start_up() {
-        std::vector<std::pair<Proc*, int64_t>> started;
-        int64_t zero = 0;
+    void start_procs(std::vector<std::tuple<Inst*, Proc*, int64_t>>& started, int64_t& zero) {
         for (size_t n = 0; n < net_.neurons.size(); n++) {
+            if (net_.neurons[n].kind == Kind::Network) {
+                children_[n]->start_procs(started, zero);
+                continue;
+            }
             if (net_.neurons[n].kind != Kind::Serve || lead(n) != n) continue;
             Proc& p = new_proc(n);
             const Json* r = p.start.find("ready");
@@ -833,10 +1011,9 @@ private:
             auto m = read_ready(p.start);
             if (!m) throw Refused(net_.neurons[n].id + ": its first line is not a valid ready");
             p.max_inflight = *m;
-            started.emplace_back(&p, after);
+            started.emplace_back(this, &p, after);
             zero = std::max(zero, after);
         }
-        for (auto [p, after] : started) became_ready(*p, after - zero);
     }
 
     Proc& new_proc(size_t n) {
@@ -864,7 +1041,7 @@ private:
                 else down(*pp, true, false);  // closeStdout, or an error without re: the process is still there
             });
         }
-        schedule_tick(p, at + options_.ping_every);
+        schedule_tick(p, at + c_.options.ping_every);
         dispatch(p.neuron);
     }
 
@@ -874,7 +1051,7 @@ private:
         p.tick = schedule(due, [this, pp, due] {
             pp->tick.reset();
             if (!pp->up) return;
-            schedule_tick(*pp, due + options_.ping_every);
+            schedule_tick(*pp, due + c_.options.ping_every);
             // Only when nothing is running (a neuron with `silence` is pinged while it works too),
             // and never while an earlier ping is unanswered.
             bool busy = !pp->slots.empty() && !net_.neurons[pp->neuron].silence;
@@ -889,7 +1066,7 @@ private:
         const Json* pong = p.start.find("pong");
         if (!(pong && pong->is_bool() && !pong->as_bool())) {
             int64_t after = pong && pong->is_integer() ? pong->as_int() : 0;
-            p.pong = schedule(now_ + after, [this, pp] {
+            p.pong = schedule(c_.now + after, [this, pp] {
                 pp->pong.reset();
                 if (!pp->up) return;
                 pp->lines++;
@@ -904,7 +1081,7 @@ private:
     void wait_for_pong(Proc& p) {
         cancel(p.ping_hang);
         Proc* pp = &p;
-        p.ping_hang = schedule(now_ + silence(p.neuron), [this, pp] {
+        p.ping_hang = schedule(c_.now + silence(p.neuron), [this, pp] {
             pp->ping_hang.reset();
             if (pp->up && pp->ping_out) down(*pp, true, true);  // no pong in time: a hang
         });
@@ -934,6 +1111,7 @@ private:
     }
 
     void write_signal(Proc& p, Work& w) {
+        if (net_.neurons[w.neuron].effect) mark_effect(w.trace);
         const ScriptCall& c = script_entry(w, input_value(w));
         w.entry = &c;
         w.state = Work::State::Running;
@@ -941,10 +1119,10 @@ private:
         w.re = ++p.re;
         p.slots[w.re] = &w;
         Work* wp = &w;
-        if (!c.reply.has("hang")) w.reply = schedule(now_ + c.after, [this, wp] { replied(*wp, wp->entry->reply); });
+        if (!c.reply.has("hang")) w.reply = schedule(c_.now + c.after, [this, wp] { replied(*wp, wp->entry->reply); });
         // The timeout counts from the moment the signal line is written.
         int64_t limit = net_.neurons[w.neuron].timeout;
-        w.timeout = schedule(now_ + limit, [this, wp, limit] { timed_out1(*wp, limit); });
+        w.timeout = schedule(c_.now + limit, [this, wp, limit] { timed_out1(*wp, limit); });
     }
 
     void send_cancel(Work& w) {
@@ -956,11 +1134,11 @@ private:
             const Json& oc = *w.entry->on_cancel;
             int64_t after = oc.find("after") ? oc.find("after")->as_int() : 0;
             Json reply = oc.find("reply") ? *oc.find("reply") : Json::object({{"quiet", true}});
-            w.reply = schedule(now_ + after, [this, wp, reply] { replied(*wp, reply); });
+            w.reply = schedule(c_.now + after, [this, wp, reply] { replied(*wp, reply); });
         }
         // SPEC 3.2: the slot is kept until the neuron replies, or the process is hung.
         if (!w.hung) {
-            w.hung = schedule(now_ + silence(w.neuron), [this, wp] {
+            w.hung = schedule(c_.now + silence(w.neuron), [this, wp] {
                 wp->hung.reset();
                 if (wp->state == Work::State::Ending && wp->proc && wp->proc->up) down(*wp->proc, true, true);
             });
@@ -1209,15 +1387,15 @@ private:
         if (alive || leaves) {
             note(n, "term");
             if (leaves || (alive && flag(p.start, "ignoreTerm"))) {
-                graces_++;
-                schedule(now_ + kKillGrace, [this, n] {
+                c_.graces++;
+                schedule(c_.now + kKillGrace, [this, n] {
                     note(n, "kill");
-                    graces_--;
+                    c_.graces--;
                 });
             }
         }
         // A start fails if it never got to ready, lived less than 1000 ms, or was killed as hung.
-        bool failed_start = hang || !p.ready || now_ - p.ready_at < kProven;
+        bool failed_start = hang || !p.ready || c_.now - p.ready_at < kProven;
         s.failed_starts = failed_start ? s.failed_starts + 1 : 0;
         if (s.failed_starts >= kFailedStarts) {
             s.failed = true;
@@ -1230,7 +1408,7 @@ private:
             return;
         }
         int64_t delay = std::min<int64_t>(int64_t(100) << s.failed_starts, 5000);
-        s.restart = schedule(now_ + delay, [this, n] { restart(n); });
+        s.restart = schedule(c_.now + delay, [this, n] { restart(n); });
     }
 
     void restart(size_t n) {
@@ -1243,15 +1421,15 @@ private:
         Proc* pp = &p;
         const Json* r = p.start.find("ready");
         if (r && r->is_bool() && !r->as_bool()) {
-            p.start_hang = schedule(now_ + silence(n), [this, pp] { down(*pp, true, false); });
+            p.start_hang = schedule(c_.now + silence(n), [this, pp] { down(*pp, true, false); });
             return;
         }
         int64_t after = r && r->is_integer() ? r->as_int() : 0;
         if (after > silence(n)) {
-            p.start_hang = schedule(now_ + silence(n), [this, pp] { down(*pp, true, false); });
+            p.start_hang = schedule(c_.now + silence(n), [this, pp] { down(*pp, true, false); });
             return;
         }
-        p.ready_wake = schedule(now_ + after, [this, pp] {
+        p.ready_wake = schedule(c_.now + after, [this, pp] {
             pp->ready_wake.reset();
             auto m = read_ready(pp->start);
             if (!m) {
@@ -1259,7 +1437,7 @@ private:
                 return;
             }
             pp->max_inflight = *m;
-            became_ready(*pp, now_);
+            became_ready(*pp, c_.now);
         });
     }
 };
@@ -1271,16 +1449,27 @@ std::vector<Json> run_virtual(const Network& net, const std::vector<Injection>& 
     static const std::set<std::string> level0 = {"answer", "quiet", "error", "junk", "crash", "hang", "overlong", "spawnFails", "used"};
     static const std::set<std::string> level1 = {"answer", "quiet", "error", "junk", "crash", "hang", "overlong", "used",
                                                  "send",   "also",  "replaces", "to", "itemsTo"};
+    // An instance path names a neuron inside composed ones: `outer/inner` (CONFORMANCE 5).
+    std::function<const Neuron*(const Network&, const std::string&)> find = [&](const Network& in, const std::string& path) -> const Neuron* {
+        auto slash = path.find('/');
+        auto n = in.index(path.substr(0, slash));
+        if (!n) return nullptr;
+        if (slash == std::string::npos) return &in.neurons[*n];
+        if (in.neurons[*n].kind != Kind::Network) return nullptr;
+        return find(*in.neurons[*n].sub, path.substr(slash + 1));
+    };
     for (const auto& [id, prog] : script) {
-        auto n = net.index(id);
-        bool serve = n && net.neurons[*n].kind == Kind::Serve;
+        const Neuron* n = find(net, id);
+        bool serve = n && n->kind == Kind::Serve;
         for (const auto& c : prog.calls)
             for (const auto& [k, v] : c.reply.members()) {
                 (void)v;
                 if (!(serve ? level1 : level0).count(k)) throw Unsupported("the reply " + k);
             }
     }
-    return Run(net, std::move(script), sink, options).go(inputs);
+    Clock c(std::move(script), sink, options);
+    Inst outer(net, c);
+    return outer.go(inputs);
 }
 
 }  // namespace neuron
