@@ -127,8 +127,8 @@ const std::set<std::string> kKinds = {"source", "run", "serve", "http", "human",
 Fields fields_of(Side side, Kind kind) {
     switch (side) {
         case Side::Inline: {
-            Fields f{{"id", "description", "at", "threshold", "within", "maxHops", "timeout", "env", "cwd", "may", "count", "retry"},
-                     {"cost", "claims", "effect", "each", "gather"},
+            Fields f{{"id", "description", "at", "threshold", "within", "maxHops", "timeout", "env", "cwd", "may", "count", "retry", "effect", "gather"},
+                     {"cost", "claims", "each"},
                      {"args", "share"}};
             f.allowed.insert(kind == Kind::Serve ? "serve" : "run");
             // maxInflight is not allowed on serve: the program says its own in `ready` (SPEC 2.4).
@@ -136,7 +136,7 @@ Fields fields_of(Side side, Kind kind) {
             return f;
         }
         case Side::File: {
-            Fields f{{"$schema", "version", "description", "timeout", "env", "cwd", "may", "retry"}, {"effect", "each"}, {}};
+            Fields f{{"$schema", "version", "description", "timeout", "env", "cwd", "may", "retry", "effect"}, {"each"}, {}};
             f.allowed.insert(kind == Kind::Serve ? "serve" : "run");
             if (kind == Kind::Serve) {
                 f.allowed.insert("silence");
@@ -147,8 +147,8 @@ Fields fields_of(Side side, Kind kind) {
             return f;
         }
         case Side::Entry: {
-            Fields f{{"id", "description", "at", "neuron", "threshold", "within", "maxHops", "timeout", "env", "may", "args", "count", "retry"},
-                     {"gather", "cost", "claims"},
+            Fields f{{"id", "description", "at", "neuron", "threshold", "within", "maxHops", "timeout", "env", "may", "args", "count", "retry", "gather"},
+                     {"cost", "claims"},
                      {"cwd", "effect", "each", "share", "source", "run", "serve", "http", "human", "network"}};
             f.allowed.insert(kind == Kind::Serve ? "silence" : "maxInflight");
             return f;
@@ -252,9 +252,19 @@ void read_fields(const Json& obj, Side side, Kind kind, const Version& version, 
         } else if (k == "args") {
             need_minor(version, 0, 10, "args");
             w.args = literals(v, where + ": args");
+        } else if (k == "effect") {
+            need_minor(version, 0, 2, "effect");
+            if (!(v.is_bool() && v.as_bool())) throw Invalid(where + ": effect must be true");
+            out.effect = true;
+        } else if (k == "gather") {
+            need_minor(version, 0, 13, "gather");
+            if (!(v.is_bool() && v.as_bool())) throw Invalid(where + ": gather must be true");
+            out.gather = true;
         }
     }
-    if (obj.has("within") && !obj.has("threshold")) throw Invalid(where + ": within needs threshold");
+    // SPEC 2.4: within goes with a threshold or a gather; a gather is not with a threshold above 1.
+    if (obj.has("within") && !obj.has("threshold") && !obj.has("gather")) throw Invalid(where + ": within needs threshold or gather");
+    if (obj.has("gather") && out.threshold > 1) throw Invalid(where + ": gather does not go with a threshold above 1");
     if (kind == Kind::Serve && !w.silence && w.timeout && *w.timeout > 3600000 && side != Side::Entry)
         throw Invalid(where + ": a serve neuron's timeout is at most 3600000 without silence");
 }
@@ -431,6 +441,9 @@ void certain_errors(const Json& file, const fs::path& dir) {
             for (const char* k : {"maxInflight", "retry", "count"})
                 if (n.has("human") && n.has(k)) throw Invalid(where + ": a human neuron has no " + k);
             if (n.has("network") && n.has("count")) throw Invalid(where + ": a network neuron has no count");
+            // SPEC 2.4: gather is on run, serve and http; a network neuron's forwards come from inside it.
+            for (const char* k : {"human", "network"})
+                if (n.has(k) && n.has("gather")) throw Invalid(where + ": a " + k + " neuron has no gather");
             if (n.has("args")) throw Invalid(where + ": args is only for an entry that names a neuron's file");
             if (n.has("share")) throw Invalid(where + ": share is only for a serve neuron's own file");
             continue;
@@ -446,6 +459,7 @@ void certain_errors(const Json& file, const fs::path& dir) {
         for (const char* k : {"maxInflight", "retry"})
             if (kind && *kind == "human" && f->has(k)) throw Invalid(path->as_string() + ": a human neuron has no " + k);
         if (f->has("share") && kind && *kind != "serve") throw Invalid(path->as_string() + ": share is only for a serve neuron's file");
+        if (n.has("gather") && kind && *kind == "human") throw Invalid(where + ": a human neuron has no gather");
     }
 }
 

@@ -63,13 +63,24 @@ Flat networks of `source`, `run` and `serve` neurons on the virtual clock of CON
 - **`retry`** (2.4, 6.2 rule 10, 6.3): each failed attempt is its `error` and a `retry` note, and
   the next is waiting work, due `wait` ms later, dropped if it goes stale; a failure of code
   `start` is not retried. The entry may lower `times` and `maxInflight`, never state `wait`.
+- **`effect`** (11.1 to 11.3): a started effect call that fails is `unknown`, not `error`, except
+  with code `start` or `neuron` and for a program that could not be started. Staleness never cuts
+  it: it is marked, runs to its end, and its answer is recorded with `"forwarded": false` and not
+  forwarded. Under `retry` an `unknown` is retried, a marked attempt never. Waiting work (held,
+  queued, waiting for a place) is dropped as usual.
+- **`gather`** (5.5): each forward of a gathering neuron is an emission; what its target calls
+  send back is held, and when the last of them has ended (or at `within`) it is one call, whose
+  value is `{payload, inputs, from}`. A return after that is dropped, `late`. As in the Rust
+  engine, a threshold call is a target call when its crossing input is the forward.
+- A level 0 junk failure's message is `not JSON: ` and what the program printed, as the Rust
+  engine writes it (the SPEC's table says only that it starts `not JSON`).
 - **Events:** the event order of 6.2, the process notes of 6.3, `finished` events (7.2) and the
   live-stream check (CONFORMANCE 3.6).
 
 `check` reads the JSON strictly (SPEC 2: no repeated name, no `01`, UTF-8) and applies the schema's
 rules and those of 2.7 that these kinds need, the format's minor (2.1.1) included.
 
-**292 of the 553 fixtures pass, and none of those it runs fails; so do 5 of the 10 probes.** The other 261 use something it
+**322 of the 553 fixtures pass, and none of those it runs fails; so do 5 of the 10 probes.** The other 231 use something it
 does not run yet. The engine says so, `unsupported: <feature>`, and never passes such a fixture,
 not even one that expects a refusal: a refusal must be for the fixture's reason. It looks for
 unsupported features in the whole file before it checks a rule, so a refusal can't pass for a
@@ -78,11 +89,11 @@ it the to-do list:
 
 | Feature | Fixtures |
 |---|---|
-| the smaller options (`each`, `gather`, `effect`, `claims`) | 53 |
-| composed neurons (`network`, a script under `outer/inner`) | 77 |
+| the smaller options (`each`, `claims`) | 25 |
+| composed neurons (`network`, a script under `outer/inner`) | 76 |
 | budgets (`budget`, `cost`, an injection's budget) | 69 |
 | the ground and its journal | 41 |
-| `human` neurons | 13 |
+| `human` neurons | 12 |
 | observers | 7 |
 | a level 0 reply with `to`, which CONFORMANCE 5.2 does not have | 1 |
 

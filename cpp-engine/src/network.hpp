@@ -44,6 +44,9 @@ struct Neuron {
     // SPEC 2.11: the entry's `count`, and for a copy the id of the entry it is a copy of.
     std::optional<int64_t> count;
     std::string copy_of;
+    // SPEC 11: a call of it may do something in the world. SPEC 5.5: it gathers what its answers bring back.
+    bool effect = false;
+    bool gather = false;
 };
 
 struct Network {

@@ -46,6 +46,10 @@ struct Work {
     int64_t attempt = 1;               // SPEC 2.4 retry: 1, then 2 for the first retry
     std::optional<WakeKey> retry_wake;  // when the next attempt is due
     bool holds_place = false;          // a place under maxInflight (SPEC 2.4)
+    bool stale = false;                // an effect call whose input went stale: it runs on (SPEC 11.2)
+    bool gathered = false;             // a call made of a gather's returns (SPEC 5.5)
+    std::vector<size_t> gathers;       // the gathers it is a target call of
+    std::optional<size_t> held_in;     // the gather that holds it, for a held return
     // level 0
     bool alive = false;  // the program's process
     bool left = false;   // a member it left in its group (CONFORMANCE 5.4, `leaves`)
@@ -79,6 +83,15 @@ struct Serve {
     bool failed = false;   // SPEC 3.2: five failed starts in a row
     std::deque<Work*> queue;
     std::optional<WakeKey> restart;
+};
+
+// One emission's gather (SPEC 5.5): the target calls of its forward, and the returns held so far.
+struct Gather {
+    size_t neuron = 0;
+    std::vector<Work*> targets;
+    std::vector<Work*> held;  // in arrival order
+    bool closed = false;
+    std::optional<WakeKey> within;
 };
 
 Json payload_of(const Json& p) {
@@ -167,6 +180,12 @@ private:
     std::map<size_t, int64_t> in_use_;
     std::vector<size_t> to_free_;
     std::deque<Work*> waiting_;
+    // SPEC 5.5: every gather, the open ones, the gather of each emission's forward, and the
+    // forward each answer to one of them replies to.
+    std::deque<Gather> gathers_;
+    std::vector<size_t> open_gathers_;
+    std::map<std::string, size_t> gather_of_forward_;
+    std::map<std::string, size_t> gather_of_answer_;
 
     // ---- the clock -----------------------------------------------------------
 
@@ -225,8 +244,12 @@ private:
         emit(std::move(e));
     }
 
-    void error(const Work& w, const std::string& message, const char* code) {
-        Json e = fields("error", *w.input, false);
+    // SPEC 11.3: a started effect call that fails is `unknown`, except where it never started
+    // (budget, plan, start, a program that could not be started) or the neuron says so itself (neuron).
+    void error(const Work& w, const std::string& message, const char* code, bool started = true) {
+        std::string c = code;
+        bool unknown = net_.neurons[w.neuron].effect && started && c != "budget" && c != "plan" && c != "start" && c != "neuron";
+        Json e = fields(unknown ? "unknown" : "error", *w.input, false);
         e.set("neuron", net_.neurons[w.neuron].id);
         e.set("message", message);
         e.set("code", code);
@@ -236,13 +259,16 @@ private:
     // A failed attempt (SPEC 6.1), reported as the error it was. Under `retry` (2.4) a `retry`
     // note follows it at once (6.3), and the next attempt is waiting work, due `wait` ms later
     // (6.2 rule 10), with the same input. A neuron that failed to start stays failed.
-    void fail(const Work& w, const std::string& message, const char* code) {
-        error(w, message, code);
+    // An attempt marked stale (SPEC 11.3) is not retried.
+    void fail(const Work& w, const std::string& message, const char* code, bool started = true) {
+        error(w, message, code, started);
         const Neuron& N = net_.neurons[w.neuron];
-        if (w.attempt > N.retry_times || std::string(code) == "start") return;
+        if (w.attempt > N.retry_times || std::string(code) == "start" || w.stale) return;
         Work& next = make_work(w.neuron, w.input, Work::State::Retrying);
         next.inputs = w.inputs;
         next.attempt = w.attempt + 1;
+        next.gathered = w.gathered;
+        for (size_t g : w.gathers) target(g, next);  // the call goes on: its gathers wait for it
         note(w.neuron, "retry", Json::object({{"trigger", w.input->id}, {"attempt", Json(next.attempt)}, {"wait", Json(N.retry_wait)}}));
         Work* np = &next;
         next.retry_wake = schedule(now_ + N.retry_wait, [this, np] {
@@ -267,6 +293,7 @@ private:
     // longest, among those whose neuron has a free place, starts; then the next, until none can.
     void end_of_step() {
         for (;;) {
+            close_ended_gathers();
             for (size_t n : to_free_) in_use_[n]--;
             to_free_.clear();
             auto it = std::find_if(waiting_.begin(), waiting_.end(), [&](Work* w) { return in_use_[w->neuron] < *net_.neurons[w->neuron].max_inflight; });
@@ -337,6 +364,8 @@ private:
                 if (w.state != Work::State::Held && w.state != Work::State::Queued && w.state != Work::State::Running &&
                     w.state != Work::State::Retrying)
                     continue;
+                // SPEC 5.5: the returns of one gather never make each other stale.
+                if (w.held_in && w.held_in == return_gather(*s)) continue;
                 bool stale = false;
                 for (const auto& in : w.inputs)
                     if (in.get() != s.get() && in->from == s->from && in->key == s->key) stale = true;
@@ -360,6 +389,11 @@ private:
             else std::erase(waiting_, &w);
             w.state = Work::State::Done;
             closing.push_back(w.trace);
+            return;
+        }
+        // SPEC 11.2: a started effect call is never cut: it is marked, and runs to its own end.
+        if (net_.neurons[w.neuron].effect) {
+            w.stale = true;
             return;
         }
         // Running: one drop, for the input the call answers, then the cancel (SPEC 5.4, 6.3).
@@ -392,8 +426,58 @@ private:
 
     void unhold(Work& w) {
         cancel(w.within);
+        if (w.held_in) {
+            std::erase(gathers_[*w.held_in].held, &w);
+            return;
+        }
         auto& g = groups_[{w.neuron, w.trace}];
         std::erase(g, &w);
+    }
+
+    // ---- gathers (SPEC 5.5) ----------------------------------------------------
+
+    // The gather that `s` is a return of: its cause is an answer to the gather's forward.
+    std::optional<size_t> return_gather(const Sig& s) const {
+        auto it = gather_of_answer_.find(s.cause);
+        if (it == gather_of_answer_.end()) return std::nullopt;
+        return it->second;
+    }
+
+    void target(size_t g, Work& w) {
+        w.gathers.push_back(g);
+        gathers_[g].targets.push_back(&w);
+    }
+
+    static bool ended(const Work* w) { return w->state == Work::State::Done || w->state == Work::State::Ending; }
+
+    // A gather closes when every target call has ended (answered, quiet, failed, dropped or cut),
+    // once what they forwarded has been delivered: at the end of the step.
+    void close_ended_gathers() {
+        for (size_t i = 0; i < open_gathers_.size();) {
+            Gather& g = gathers_[open_gathers_[i]];
+            if (std::all_of(g.targets.begin(), g.targets.end(), ended)) close_gather(open_gathers_[i]);
+            else i++;
+        }
+    }
+
+    // What it holds is one call, as a threshold crossing is (5.2); with nothing held, nothing starts.
+    void close_gather(size_t gi) {
+        Gather& g = gathers_[gi];
+        g.closed = true;
+        cancel(g.within);
+        std::erase(open_gathers_, gi);
+        if (g.held.empty()) return;
+        std::vector<Work*> held = g.held;
+        g.held.clear();
+        Work& c = make_work(g.neuron, held.back()->input, Work::State::Running);
+        c.inputs.clear();
+        c.gathered = true;
+        for (Work* h : held) {
+            c.inputs.push_back(h->input);
+            h->held_in.reset();
+            finish(*h);
+        }
+        call(c);
     }
 
     // SPEC 5.1: the hops check, then the threshold's hold, then the call.
@@ -403,8 +487,23 @@ private:
             drop(*s, n, "hops", nullptr);  // SPEC 5.3
             return;
         }
+        // SPEC 5.5: a return of one of N's gathers is held there, or dropped as late once it closed.
+        if (auto g = return_gather(*s); g && gathers_[*g].neuron == n) {
+            if (gathers_[*g].closed) {
+                drop(*s, n, "late", "waiting");
+                return;
+            }
+            Work& h = make_work(n, s, Work::State::Held);
+            h.held_in = g;
+            gathers_[*g].held.push_back(&h);
+            return;
+        }
+        // Each delivery of an emission's forward that becomes work is one of its target calls.
+        auto emission = gather_of_forward_.find(s->id);
         if (N.threshold <= 1) {
-            call(make_work(n, s, Work::State::Running));
+            Work& w = make_work(n, s, Work::State::Running);
+            if (emission != gather_of_forward_.end()) target(emission->second, w);
+            call(w);
             return;
         }
         // SPEC 5.2: grouped by (neuron, trace); a sender counts once.
@@ -417,6 +516,7 @@ private:
             finish(*old);  // the signal being delivered keeps the trace open
         }
         Work& held = make_work(n, s, Work::State::Held);
+        if (emission != gather_of_forward_.end()) target(emission->second, held);
         Work* hp = &held;
         held.within = schedule(now_ + N.within, [this, hp] { expire(*hp); });
         g.push_back(hp);
@@ -425,6 +525,9 @@ private:
         std::vector<Work*> crossing = g;
         Work& c = make_work(n, s, Work::State::Running);
         c.inputs.clear();
+        // As in the Rust engine, the call is a target call when its crossing input is the forward;
+        // a held target input that crossed has ended (SPEC 5.5 does not say more).
+        if (emission != gather_of_forward_.end()) target(emission->second, c);
         for (Work* h : crossing) {
             c.inputs.push_back(h->input);
             unhold(*h);
@@ -471,7 +574,12 @@ private:
         ans->reply_to = w.input->id;
         ans->hops = w.input->hops + 1;
         ans->payload = payload;
-        emit(fields("answer", *ans, false));
+        Json event = fields("answer", *ans, false);
+        // SPEC 11.2: the answer of a stale effect call is recorded and not forwarded.
+        if (w.stale) event.set("forwarded", Json(false));
+        emit(std::move(event));
+        if (auto g = gather_of_forward_.find(w.input->id); g != gather_of_forward_.end()) gather_of_answer_[ans->id] = g->second;
+        if (w.stale) return;
         std::vector<std::string> targets_ = to ? *to : targets(w.neuron);
         if (targets_.empty()) return;
         auto fwd = std::make_shared<Sig>();
@@ -485,6 +593,18 @@ private:
         if (!replaces) fwd->key = w.input->key;
         else if (replaces->is_string()) fwd->key = replaces->as_string();
         fwd->payload = payload;
+        if (N.gather) {
+            // SPEC 5.5: the forward is an emission, and its gather closes at `within` at the latest.
+            size_t gi = gathers_.size();
+            Gather& g = gathers_.emplace_back();
+            g.neuron = w.neuron;
+            g.within = schedule(now_ + N.within, [this, gi] {
+                gathers_[gi].within.reset();
+                close_gather(gi);
+            });
+            open_gathers_.push_back(gi);
+            gather_of_forward_[fwd->id] = gi;
+        }
         send(fwd);
     }
 
@@ -499,11 +619,17 @@ private:
         emit(fields("quiet", q, false));
     }
 
+    // A threshold call's value is {payload, inputs}; a gathered call's adds who sent each (SPEC 3.1).
     Json input_value(const Work& w) {
-        if (net_.neurons[w.neuron].threshold <= 1) return *w.input->payload;
-        Json all = Json::array();
-        for (const auto& in : w.inputs) all.push(*in->payload);
-        return Json::object({{"payload", *w.input->payload}, {"inputs", all}});
+        if (net_.neurons[w.neuron].threshold <= 1 && !w.gathered) return *w.input->payload;
+        Json all = Json::array(), from = Json::array();
+        for (const auto& in : w.inputs) {
+            all.push(*in->payload);
+            from.push(Json(in->from));
+        }
+        Json v = Json::object({{"payload", *w.input->payload}, {"inputs", all}});
+        if (w.gathered) v.set("from", from);
+        return v;
     }
 
     // The first entry of a shared process, or the neuron itself.
@@ -538,7 +664,7 @@ private:
         if (r.has("spawnFails")) {
             // The start fails at once: Appendix C's `exit 127`.
             release(w);
-            fail(w, "exit 127: ", "exit");
+            fail(w, "exit 127: ", "exit", false);  // it never ran (SPEC 11.3)
             finish(w);
             return;
         }
@@ -606,8 +732,12 @@ private:
             reply_quiet(w);
         } else if (const Json* e = r.find("error")) {
             fail(w, "exit 1: " + (e->is_string() ? e->as_string() : std::string()), "exit");
-        } else if (r.has("junk")) {
-            fail(w, "not JSON", "junk");
+        } else if (const Json* j = r.find("junk")) {
+            // The head of what it printed, trimmed, after `not JSON: ` (as the Rust engine writes it).
+            std::string text = j->is_string() ? j->as_string() : j->dump();
+            size_t a = text.find_first_not_of(" \t\r\n"), b = text.find_last_not_of(" \t\r\n");
+            text = a == std::string::npos ? "" : text.substr(a, b - a + 1);
+            fail(w, "not JSON: " + text.substr(0, kJunkText), "junk");
         } else if (const Json* c = r.find("crash")) {
             std::string name = c->is_string() ? c->as_string() : "SIGKILL";
             fail(w, "signal " + name + ": ", "exit");
