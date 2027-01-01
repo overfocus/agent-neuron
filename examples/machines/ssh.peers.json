@@ -1,0 +1,10 @@
+{
+  "version": 0,
+  "peers": [
+    {
+      "name": "box",
+      "through": ["ssh", "-o", "BatchMode=yes", "-o", "ServerAliveInterval=10", "box", "cd work && exec ~/.local/bin/neuron-engine peer --stdio"]
+    }
+  ],
+  "placement": { "there": "box" }
+}

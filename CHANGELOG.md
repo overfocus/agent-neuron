@@ -11,6 +11,7 @@ What each release speaks is in [docs/VERSIONS.md](docs/VERSIONS.md).
 - **`peer --token-file <file>`** keeps the token out of the process list.
 - **Ready-built engines** for Mac and Linux, on Intel and ARM, with each release: `curl -fsSL https://github.com/overfocus/agent-neuron/releases/latest/download/install.sh | sh`.
   A machine that runs neurons for you needs that one file, and no Rust.
+- **An example and a guide for another machine** ([examples/machines](examples/machines/README.md), `npm run demo:machines`): one step of a network runs in a container, or on a Linux machine of yours over SSH.
 
 ## v0.26.0 (2026-12-31)
 

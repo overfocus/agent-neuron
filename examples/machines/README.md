@@ -1,0 +1,90 @@
+# One step on another machine
+
+A script is tried on this computer and on another one at the same time, and a report says where it works.
+
+```
+scripts ─┬─▶ here   (this computer) ─┬─▶ report
+         └─▶ there  (the machine)   ─┘
+```
+
+The network file says what the steps are. A **peers file** says where one of them runs, and how to get there. So the same network runs on one computer, on two, or on another machine tomorrow.
+
+## Try it
+
+It needs Docker. The other machine is a container: a bare Linux that gets the engine and a copy of this folder.
+
+```sh
+npm run demo:machines
+```
+
+On a Mac it says:
+
+```
+size-mac.sh: Darwin works, Linux FAILS (it said "stat: cant read file system information for %z: No such file or directory")
+size.sh: Darwin works, Linux works
+```
+
+## A Linux machine of your own, over SSH
+
+Everything here is done on your computer, in a clone of this repository. `box` is the machine.
+
+**1. Log in without being asked.** Put the machine in `~/.ssh/config`, with a key. A run cannot ask you anything, so this has to work:
+
+```sh
+ssh -o BatchMode=yes box true && echo ready
+```
+
+If the key has a passphrase, `ssh-add` it first. Use an account on the machine that has nothing else in it: whoever can use the peer can run anything as that account.
+
+**2. Install the engine there.** It is one file, in `~/.local/bin`:
+
+```sh
+ssh box 'curl -fsSL https://github.com/overfocus/agent-neuron/releases/latest/download/install.sh | sh'
+```
+
+**3. Bring the files.** The engine copies none. A step starts in the machine's copy of its folder:
+
+```sh
+ssh box mkdir -p work && scp -qr . box:work      # in examples/machines; for a project, git or rsync
+```
+
+**4. Ask who is there.** This runs nothing:
+
+```sh
+neuron-engine peers ssh.peers.json
+```
+
+**5. Run.**
+
+```sh
+neuron-engine run machines.network.json --inputs machines.inputs.jsonl --peers ssh.peers.json
+```
+
+[`ssh.peers.json`](ssh.peers.json) has the command that gets there. When the run ends, or is stopped, or the link is cut, the engine on the machine stops what it started and ends too.
+
+## Then
+
+- **Keys stay on the machine.** A step's `env` sends the names of its variables and never their values. Put the values in a file there that only its user can read, and read it in the command:
+  `cd work && set -a && . ~/keys.env && set +a && exec ~/.local/bin/neuron-engine peer --stdio`. Use keys made for that machine, with a limit of their own.
+- **Hold the steps to their `may`.** Write `{"version": 0, "tools": []}` to a file on the machine, add `--confine <that file>` to its command, and start the run with `--confine` too. On Linux it needs kernel 6.12
+  ([confinement](../../rust-engine/README.md#confinement--run---confine-decision-0018-s2a-and-s2b)). It keeps a step from straying. It does not protect the machine from whoever starts the runs.
+- **Limit how much runs at once** with `peer --stdio --at-once 4`.
+- **A `serve` step** needs a peer of its own in the peers file, with `peer --stdio --serve` in its command. It can be the same machine.
+- **Any command will do** that ends up in `neuron-engine peer --stdio` with its input and output joined to yours: [`docker.peers.json`](docker.peers.json) uses `docker exec -i`.
+
+## When it does not work
+
+| It says | Look at |
+|---|---|
+| `Permission denied (publickey)` | step 1: the key is not loaded, or not on the machine |
+| `neuron-engine: not found`, or `No such file or directory` | step 2, or the path in the command |
+| `` `ssh` printed "..." where the peer should answer `` | something on the machine prints at login, often its `.bashrc`. Let it print only in a terminal |
+| nothing: a line of the report is missing | a step failed, and the run goes on without it. Add `--stream run.jsonl`, then `grep '"error"' run.jsonl` says why |
+| there: `can't open 'check.sh'`, `no working directory ...`, or a program is not found | step 3: the files or the tools are not on the machine |
+
+## Not covered
+
+If your computer sleeps in a run, the link dies and the steps on the machine are stopped. Starting and stopping machines for a run is planned
+([decision 0052](../../docs/decisions/0052-machines.md)). Until then you pay for a machine as long as you leave it on.
+
+Covered by `machines.test.mjs`, with a second engine on one computer as the machine.

@@ -1,0 +1,5 @@
+{
+  "version": 0,
+  "peers": [{ "name": "box", "through": ["docker", "exec", "-i", "-w", "/work", "neuron-box", "neuron-engine", "peer", "--stdio"] }],
+  "placement": { "there": "box" }
+}
