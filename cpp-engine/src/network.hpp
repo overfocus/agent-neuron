@@ -47,6 +47,7 @@ struct Neuron {
     // SPEC 11: a call of it may do something in the world. SPEC 5.5: it gathers what its answers bring back.
     bool effect = false;
     bool gather = false;
+    bool each = false;  // SPEC 2.4: its answer is an array, each item a forward of its own
 };
 
 struct Network {

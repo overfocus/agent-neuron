@@ -368,7 +368,8 @@ private:
                 if (w.held_in && w.held_in == return_gather(*s)) continue;
                 bool stale = false;
                 for (const auto& in : w.inputs)
-                    if (in.get() != s.get() && in->from == s->from && in->key == s->key) stale = true;
+                    // The items of one each answer share their cause: none makes another stale (5.4).
+                    if (in.get() != s.get() && in->from == s->from && in->key == s->key && (s->cause.empty() || in->cause != s->cause)) stale = true;
                 if (stale) make_stale(w, closing);
             }
             // Rule 8: a trace these drops leave empty finishes after the last of them and their notes.
@@ -563,7 +564,8 @@ private:
 
     // The reply, then the forward with the key it carries: inherited when `replaces` is absent,
     // set by a string, cleared by null (level 1 only). `to` limits the forward.
-    void reply_answer(Work& w, const Json& payload, const Json* replaces, const std::vector<std::string>* to) {
+    void reply_answer(Work& w, const Json& payload, const Json* replaces, const std::vector<std::string>* to,
+                      const std::vector<std::optional<std::vector<std::string>>>* items_to = nullptr) {
         const Neuron& N = net_.neurons[w.neuron];
         auto ans = std::make_shared<Sig>();
         ans->id = new_id();
@@ -580,32 +582,46 @@ private:
         emit(std::move(event));
         if (auto g = gather_of_forward_.find(w.input->id); g != gather_of_forward_.end()) gather_of_answer_[ans->id] = g->second;
         if (w.stale) return;
-        std::vector<std::string> targets_ = to ? *to : targets(w.neuron);
-        if (targets_.empty()) return;
-        auto fwd = std::make_shared<Sig>();
-        fwd->id = new_id();
-        fwd->type = "signal";
-        fwd->from = N.id;
-        fwd->to = targets_;
-        fwd->trace = w.trace;
-        fwd->cause = ans->id;
-        fwd->hops = ans->hops + 1;
-        if (!replaces) fwd->key = w.input->key;
-        else if (replaces->is_string()) fwd->key = replaces->as_string();
-        fwd->payload = payload;
-        if (N.gather) {
-            // SPEC 5.5: the forward is an emission, and its gather closes at `within` at the latest.
-            size_t gi = gathers_.size();
-            Gather& g = gathers_.emplace_back();
-            g.neuron = w.neuron;
-            g.within = schedule(now_ + N.within, [this, gi] {
-                gathers_[gi].within.reset();
-                close_gather(gi);
-            });
-            open_gathers_.push_back(gi);
-            gather_of_forward_[fwd->id] = gi;
+        std::vector<std::string> all = to ? *to : targets(w.neuron);
+        // SPEC 4.4: with `each` one forward per item, in the array's order, each to its own
+        // `itemsTo` entry or else the reply's; the forwards of one answer are one emission.
+        std::vector<std::pair<Json, std::vector<std::string>>> forwards;
+        if (!N.each) {
+            forwards.emplace_back(payload, all);
+        } else {
+            const auto& items = payload.items();
+            for (size_t i = 0; i < items.size(); i++)
+                forwards.emplace_back(items[i], items_to && (*items_to)[i] ? *(*items_to)[i] : all);
         }
-        send(fwd);
+        std::optional<size_t> gather;
+        for (auto& [item, to_] : forwards) {
+            if (to_.empty()) continue;
+            auto fwd = std::make_shared<Sig>();
+            fwd->id = new_id();
+            fwd->type = "signal";
+            fwd->from = N.id;
+            fwd->to = to_;
+            fwd->trace = w.trace;
+            fwd->cause = ans->id;
+            fwd->hops = ans->hops + 1;
+            if (!replaces) fwd->key = w.input->key;
+            else if (replaces->is_string()) fwd->key = replaces->as_string();
+            fwd->payload = item;
+            if (N.gather && !gather) {
+                // SPEC 5.5: the emission's gather closes at `within` at the latest.
+                size_t gi = gathers_.size();
+                Gather& g = gathers_.emplace_back();
+                g.neuron = w.neuron;
+                g.within = schedule(now_ + N.within, [this, gi] {
+                    gathers_[gi].within.reset();
+                    close_gather(gi);
+                });
+                open_gathers_.push_back(gi);
+                gather = gi;
+            }
+            if (gather) gather_of_forward_[fwd->id] = *gather;
+            send(fwd);
+        }
     }
 
     void reply_quiet(Work& w) {
@@ -727,7 +743,9 @@ private:
         w.state = Work::State::Done;
         const Json& r = w.entry->reply;
         if (const Json* a = r.find("answer")) {
-            reply_answer(w, *a, nullptr, nullptr);
+            // SPEC 2.4: an each neuron's answer that is not an array fails, and no answer is reported.
+            if (net_.neurons[w.neuron].each && !a->is_array()) fail(w, "not an array", "output");
+            else reply_answer(w, *a, nullptr, nullptr);
         } else if (r.has("quiet")) {
             reply_quiet(w);
         } else if (const Json* e = r.find("error")) {
@@ -1087,20 +1105,16 @@ private:
         std::string bad = protocol(w, m);
         if (!bad.empty()) {
             fail(w, "protocol: " + bad, "protocol");
+        } else if (t == "answer" && net_.neurons[w.neuron].each && !m.find("payload")->is_array()) {
+            fail(w, "not an array", "output");  // SPEC 2.4, 6.1
         } else if (t == "answer") {
             const Json* to = m.find("to");
             std::vector<std::string> picked;
-            if (to) {
-                // The forward lists them in link order, each once; a counted entry's id names
-                // every copy of it the neuron links to (SPEC 2.11).
-                for (size_t n : net_.neurons[w.neuron].out)
-                    for (const auto& id : to->items())
-                        if (names(n, id.as_string())) {
-                            picked.push_back(net_.neurons[n].id);
-                            break;
-                        }
-            }
-            reply_answer(w, *m.find("payload"), m.find("replaces"), to ? &picked : nullptr);
+            if (to) picked = pick(w, *to);
+            std::vector<std::optional<std::vector<std::string>>> items_to;
+            if (const Json* it = m.find("itemsTo"))
+                for (const auto& e : it->items()) items_to.push_back(e.is_null() ? std::nullopt : std::optional(pick(w, e)));
+            reply_answer(w, *m.find("payload"), m.find("replaces"), to ? &picked : nullptr, m.has("itemsTo") ? &items_to : nullptr);
         } else if (t == "quiet") {
             reply_quiet(w);
         } else {
@@ -1124,17 +1138,42 @@ private:
             if (!r->is_null() && !r->is_string()) return "replaces is neither a string nor null";
             if (r->is_string() && r->as_string().size() > 256) return "replaces is over 256 bytes";
         }
-        if (const Json* to = m.find("to")) {
-            if (!to->is_array()) return "to is not an array";
-            for (const auto& id : to->items()) {
-                if (!id.is_string()) return "to holds something that is not an id";
+        auto check_to = [&](const Json& to, const std::string& what) -> std::string {
+            if (!to.is_array()) return what + " is not an array";
+            for (const auto& id : to.items()) {
+                if (!id.is_string()) return what + " holds something that is not an id";
                 bool linked = false;
                 for (size_t n : net_.neurons[w.neuron].out) linked |= names(n, id.as_string());
-                if (!linked) return "to names " + id.as_string() + ", which is not an outgoing link";
+                if (!linked) return what + " names " + id.as_string() + ", which is not an outgoing link";
             }
+            return "";
+        };
+        if (const Json* to = m.find("to"))
+            if (auto bad = check_to(*to, "to"); !bad.empty()) return bad;
+        if (const Json* it = m.find("itemsTo")) {
+            // SPEC 3.2: one entry per item, each a `to` or null.
+            if (!net_.neurons[w.neuron].each) return "itemsTo on a neuron without each";
+            if (!it->is_array()) return "itemsTo is not an array";
+            const Json& p = *m.find("payload");
+            if (p.is_array() && it->items().size() != p.items().size()) return "itemsTo's length is not the payload's";
+            for (const auto& e : it->items())
+                if (!e.is_null())
+                    if (auto bad = check_to(e, "an itemsTo entry"); !bad.empty()) return bad;
         }
-        if (m.has("itemsTo")) return "itemsTo on a neuron without each";
         return "";
+    }
+
+    // A `to`: the forward lists them in link order, each once; a counted entry's id names every
+    // copy of it the neuron links to (SPEC 2.11).
+    std::vector<std::string> pick(const Work& w, const Json& ids) {
+        std::vector<std::string> picked;
+        for (size_t n : net_.neurons[w.neuron].out)
+            for (const auto& id : ids.items())
+                if (names(n, id.as_string())) {
+                    picked.push_back(net_.neurons[n].id);
+                    break;
+                }
+        return picked;
     }
 
     void free_slot(Proc& p, Work& w) { p.slots.erase(w.re); }
