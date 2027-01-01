@@ -146,6 +146,9 @@ Caps match the local ones: 1 MiB payload, 1 MiB line, 256-byte keys. Auth: a
 pre-shared secret per peer, a monotonic counter and a MAC per line, or an
 explicit trust mode that says so in stderr.
 
+**Two ways to carry it.** TCP to an `address`, with the token; or the input and output of a command, `through`, with `peer --stdio` at the other end and no token
+([decision 0052](decisions/0052-machines.md)). The lines are the same. The worker's hello also says `engine`, its version.
+
 ## Build order
 
 Each step states what it proves and which existing gate it must not move.
