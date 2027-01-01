@@ -1,6 +1,6 @@
 # Decision record 0052: machines (2027-01-01)
 
-**Status: decided (Kevin, 2027-01-01):** yes to all five questions at the end. Step 1 is built.
+**Status: decided (Kevin, 2027-01-01):** yes to all five questions at the end. Steps 1 and 2 are built; the first release with ready-built engines is the next one.
 
 A run can already place a neuron on another computer ([decision 0013](0013-p2p.md)). Three things keep people from doing it: the link is theirs to protect, each computer is set up by hand, and
 no run can have a computer only for as long as it needs one.

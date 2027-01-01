@@ -9,6 +9,8 @@ What each release speaks is in [docs/VERSIONS.md](docs/VERSIONS.md).
   The command carries the connection, so SSH, `docker exec` or a cloud's own tool protects it. No port is open, and nothing stays running on the machine when the run ends or is killed.
 - **`neuron-engine peers <file>`** asks each peer whether it answers, its version and whether it confines, and runs nothing.
 - **`peer --token-file <file>`** keeps the token out of the process list.
+- **Ready-built engines** for Mac and Linux, on Intel and ARM, with each release: `curl -fsSL https://github.com/overfocus/agent-neuron/releases/latest/download/install.sh | sh`.
+  A machine that runs neurons for you needs that one file, and no Rust.
 
 ## v0.26.0 (2026-12-31)
 

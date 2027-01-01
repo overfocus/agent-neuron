@@ -343,6 +343,13 @@ neuron-engine run spec/examples/alerts.network.json \
 npm run demo:network        # the alert storm from its file, summarised from the trace
 ```
 
+From v0.27.0 on, each release also has the engine ready built for Mac and Linux, on Intel and ARM. It needs no Rust and no clone, so it is the way to put it on
+another machine. It goes into `~/.local/bin`:
+
+```sh
+curl -fsSL https://github.com/overfocus/agent-neuron/releases/latest/download/install.sh | sh
+```
+
 `check` validates the file against the schema and reports what a schema cannot
 (an unknown id, with the nearest id, a missing composed file (a warning when `check` is given no `--peers` file: the node may be placed on a peer), a cycle without
 `maxHops`, a budget or cost that is not a whole number or names an unknown unit), with line and column. `run` injects the timed inputs into the
