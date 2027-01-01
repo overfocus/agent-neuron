@@ -856,5 +856,55 @@
         "let input = read.as_ref().filter(|_| false).unwrap_or(input);"
       ]
     ]
+  },
+  {
+    "name": "an each answer that is not an array is let through at level 1 (SPEC 2.4, 3.2)",
+    "file": "src/engine.rs",
+    "edits": [
+      [
+        "Outcome::Answer { payload, .. } if self.nodes[self.works[work].node].each && !matches",
+        "Outcome::Answer { payload, .. } if self.nodes[self.works[work].node].each && !matches!(self.nodes[self.works[work].node].kind, Kind::Serve(_)) && !matches"
+      ]
+    ]
+  },
+  {
+    "name": "an itemsTo entry naming an unlinked neuron forwards nowhere, not a protocol error (SPEC 3.2)",
+    "file": "src/engine.rs",
+    "edits": [
+      [
+        "v => Some(Self::resolve_to(&links, v, \"itemsTo\")?),",
+        "v => Some(Self::resolve_to(&links, v, \"itemsTo\").unwrap_or_default()),"
+      ]
+    ]
+  },
+  {
+    "name": "each allowed from 0.7, a minor early (SPEC 2.1.1)",
+    "file": "src/format.rs",
+    "edits": [
+      [
+        "\"each\" => 8,\n        \"args\" => 10,",
+        "\"each\" => 7,\n        \"args\" => 10,"
+      ]
+    ]
+  },
+  {
+    "name": "effect allowed from 0.1, a minor early (SPEC 2.1.1)",
+    "file": "src/format.rs",
+    "edits": [
+      [
+        "\"effect\" => 2,",
+        "\"effect\" => 1,"
+      ]
+    ]
+  },
+  {
+    "name": "an effect that is not true makes the neuron an effect (SPEC 2.4)",
+    "file": "src/net.rs",
+    "edits": [
+      [
+        "Some(true) => opts.effect = true,",
+        "Some(_) => opts.effect = true,"
+      ]
+    ]
   }
 ]

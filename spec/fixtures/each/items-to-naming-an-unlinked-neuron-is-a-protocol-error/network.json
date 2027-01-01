@@ -1,0 +1,44 @@
+{
+  "version": 0,
+  "name": "items-to-naming-an-unlinked-neuron-is-a-protocol-error",
+  "description": "An `itemsTo` entry that names a neuron the neuron has no link to is a protocol error (3.2, 6.1), as a `to` that does is: d is in the network but not linked from a, so the call fails and no item is forwarded, not even x, whose entry is right.",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "a",
+      "serve": [
+        "neuron-a"
+      ],
+      "each": true
+    },
+    {
+      "id": "b",
+      "run": [
+        "neuron-b"
+      ]
+    },
+    {
+      "id": "d",
+      "run": [
+        "neuron-d"
+      ]
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "a"
+    },
+    {
+      "from": "s",
+      "to": "d"
+    },
+    {
+      "from": "a",
+      "to": "b"
+    }
+  ]
+}
