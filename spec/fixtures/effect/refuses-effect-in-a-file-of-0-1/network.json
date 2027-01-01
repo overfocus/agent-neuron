@@ -1,0 +1,24 @@
+{
+  "version": "0.1",
+  "name": "refuses-effect-in-a-file-of-0-1",
+  "description": "A file that says \"0.1\" may not use `effect`, a field of 0.2 (2.1.1): check refuses it and the engine refuses to start.",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "notify",
+      "run": [
+        "neuron-notify"
+      ],
+      "effect": true
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "notify"
+    }
+  ]
+}
