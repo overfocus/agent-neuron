@@ -176,10 +176,13 @@ by them.
   an `expect` to make the engine pass.
 - Fixtures are engine-independent: no real time, no ties the spec does not
   decide (a ping due at the instant of an injection), invented data.
-- **One engine checks the fixtures now.** Until decision 0023 three engines had
-  to agree with each hand-written `expect`. That cross-check is gone, so a
-  fixture and the engine can be wrong together and nothing here notices: write
-  an `expect` by hand from the SPEC text, and review it as such.
+- **Two engines check the fixtures.** Until decision 0023 three engines had
+  to agree with each hand-written `expect`; decision 0053 brought back a second,
+  `cpp-engine/`, which CI runs. A fixture the C++ engine fails for any reason
+  but `unsupported` fails that job: the fixture or one of the engines is wrong.
+  A fixture that uses what the C++ engine does not run yet is checked by the
+  Rust engine alone, and there it and the fixture can be wrong together: write an
+  `expect` by hand from the SPEC text, and review it as such.
 - **The mutation check** (`npm run mutants`; in CI three jobs with a third of the list each, `--part 1/3`, and `mutants`, which passes when all three do) measures
   whether the fixtures pin the rules: each entry of
   `rust-engine/mutants/mutants.json` is the engine with one deliberate bug, and
