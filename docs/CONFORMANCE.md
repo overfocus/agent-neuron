@@ -336,11 +336,14 @@ The reference engine is the Rust engine in `rust-engine/`: `neuron-engine confor
 (`npm run conform` builds it first, and runs the probes in `spec/probes/` after the fixtures). Until
 [decision 0023](decisions/0023-one-engine.md) the runner was a TypeScript engine's, a Python engine written
 from the text alone passed the same fixtures, and a mutant test (a hundred deliberately broken TypeScript
-engines that each had to fail a fixture) measured whether the fixtures pin the rules; those are deleted, and
-one engine runs the fixtures now. Its mutation check (`npm run mutants`, `rust-engine/mutants/`) is the
-measure again: each mutant is the Rust engine with one deliberate bug, and each must fail a fixture or a
-probe. It says the fixtures bite where a mutant is listed; it does not say the text stands alone, which only
-an engine written by someone else from the text can show.
+engines that each had to fail a fixture) measured whether the fixtures pin the rules; those are deleted.
+Since [decision 0053](decisions/0053-a-second-engine.md) a second engine, in C++ in `cpp-engine/`, runs the
+fixtures too, on the scripted host alone (`npm run cpp:conform`, and CI's `cpp-engine` job), so a fixture has
+to be right for two engines again. The Rust engine's mutation check (`npm run mutants`, `rust-engine/mutants/`)
+is the measure of whether they pin the rules: each mutant is the Rust engine with one deliberate bug, and each
+must fail a fixture or a probe. It says the fixtures bite where a mutant is listed; it does not say the text
+stands alone, which only an engine written by someone else from the text can show. The second engine was
+written from the text, but in this repository, with the first in reach, so it shows that only in part.
 
 ## 9. What the fixtures do not cover
 
