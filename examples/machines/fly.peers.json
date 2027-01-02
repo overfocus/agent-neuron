@@ -1,0 +1,7 @@
+{
+  "version": 0,
+  "peers": [
+    { "name": "box", "start": ["./fly.sh", "start"], "stop": ["./fly.sh", "stop"], "atMost": 300000, "through": ["./fly.sh", "through"] }
+  ],
+  "placement": { "there": "box" }
+}
