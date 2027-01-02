@@ -1,0 +1,9 @@
+{
+  "fixture": 0,
+  "description": "The budget has credits only and a's cost names gold too (10.1: a cost may name only units the same file's budget has): the file does not check, and the engine refuses to start.",
+  "refuses": true,
+  "inputs": [
+    {"at":0,"source":"s","payload":1}
+  ],
+  "expect": []
+}

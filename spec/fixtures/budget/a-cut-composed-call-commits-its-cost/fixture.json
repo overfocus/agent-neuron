@@ -1,0 +1,27 @@
+{
+  "fixture": 0,
+  "description": "A composed call cut as stale is over as it is cancelled (7.2) and has consumed its cost (10.4, 10.5): the drop, the cancel note, then the commit (estimated, the 40 ms measured) and its trace finished; the newer trace reserves from its own pool.",
+  "notes": true,
+  "finished": true,
+  "inputs": [
+    {"at":0,"source":"s","payload":1,"replaces":"k"},
+    {"at":40,"source":"s","payload":2,"replaces":"k"}
+  ],
+  "script": {
+    "d/e": {"calls":[{"when":1,"reply":{"hang":true}},{"when":2,"after":10,"reply":{"answer":2}}]},
+    "d/x": {"calls":[{"reply":{"answer":"done"}}]}
+  },
+  "expect": [
+    {"type":"signal","t":0,"id":"#1","from":"s","to":["d"],"trace":"#1","hops":0,"replaces":"k","payload":{"type":"json","data":1}},
+    {"type":"note","t":0,"neuron":"d","what":"reserve","units":{"credits":3}},
+    {"type":"signal","t":40,"id":"#2","from":"s","to":["d"],"trace":"#2","hops":0,"replaces":"k","payload":{"type":"json","data":2}},
+    {"type":"drop","t":40,"id":"#1","from":"s","to":["d"],"trace":"#1","hops":0,"neuron":"d","reason":"replaced","phase":"running","payload":{"type":"json","data":1}},
+    {"type":"note","t":40,"neuron":"d","what":"cancel"},
+    {"type":"note","t":40,"neuron":"d","what":"commit","units":{"credits":3},"ms":40,"basis":"estimated"},
+    {"type":"finished","t":40,"trace":"#1","status":"done","remaining":{"credits":7}},
+    {"type":"note","t":40,"neuron":"d","what":"reserve","units":{"credits":3}},
+    {"type":"note","t":50,"neuron":"d","what":"commit","units":{"credits":3},"ms":10,"basis":"estimated"},
+    {"type":"answer","t":50,"id":"#3","from":"d","to":["s"],"trace":"#2","replyTo":"#2","hops":1,"payload":{"type":"text","text":"done"}},
+    {"type":"finished","t":50,"trace":"#2","status":"done","remaining":{"credits":7}}
+  ]
+}

@@ -1,0 +1,28 @@
+{
+  "version": 0,
+  "name": "a-timed-out-composed-call-commits-its-cost",
+  "description": "A composed call that times out has consumed its cost (10.4, 10.5): the error at the timeout, the cancel note, then the commit (estimated, the 100 ms measured) and the trace finished.",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "d",
+      "network": "inner.network.json",
+      "cost": {
+        "credits": 3
+      },
+      "timeout": 100
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "d"
+    }
+  ],
+  "budget": {
+    "credits": 10
+  }
+}

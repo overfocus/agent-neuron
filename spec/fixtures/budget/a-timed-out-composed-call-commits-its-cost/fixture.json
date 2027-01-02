@@ -1,0 +1,20 @@
+{
+  "fixture": 0,
+  "description": "A composed call that times out has consumed its cost (10.4, 10.5): the error at the timeout, the cancel note, then the commit (estimated, the 100 ms measured) and the trace finished.",
+  "notes": true,
+  "finished": true,
+  "inputs": [
+    {"at":0,"source":"s","payload":1}
+  ],
+  "script": {
+    "d/e": {"calls":[{"reply":{"hang":true}}]}
+  },
+  "expect": [
+    {"type":"signal","t":0,"id":"#1","from":"s","to":["d"],"trace":"#1","hops":0,"payload":{"type":"json","data":1}},
+    {"type":"note","t":0,"neuron":"d","what":"reserve","units":{"credits":3}},
+    {"type":"error","t":100,"id":"#1","from":"s","to":["d"],"trace":"#1","hops":0,"neuron":"d","message":"timed out after 100 ms","code":"timeout","payload":{"type":"json","data":1}},
+    {"type":"note","t":100,"neuron":"d","what":"cancel"},
+    {"type":"note","t":100,"neuron":"d","what":"commit","units":{"credits":3},"ms":100,"basis":"estimated"},
+    {"type":"finished","t":100,"trace":"#1","status":"done","remaining":{"credits":7}}
+  ]
+}

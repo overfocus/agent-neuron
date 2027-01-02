@@ -1,0 +1,29 @@
+{
+  "version": 0,
+  "name": "refuses-an-amount-over-2-53",
+  "description": "A budget of 2^53 is one more than the largest amount (10.1: a whole number from 0 to 2^53 - 1): the file does not check, and the engine refuses to start.",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "a",
+      "run": [
+        "neuron-a"
+      ],
+      "cost": {
+        "credits": 1
+      }
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "a"
+    }
+  ],
+  "budget": {
+    "credits": 9007199254740992
+  }
+}
