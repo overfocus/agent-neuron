@@ -59,6 +59,18 @@ void need_minor(const Version& v, int major, int minor, const std::string& field
                       v.text() + "\"");
 }
 
+// The first `n` characters of a UTF-8 text, never cutting one in two.
+std::string utf8_prefix(const std::string& s, size_t n) {
+    size_t chars = 0, i = 0;
+    for (; i < s.size(); i++) {
+        if ((s[i] & 0xC0) != 0x80) {
+            if (chars == n) break;
+            chars++;
+        }
+    }
+    return s.substr(0, i);
+}
+
 bool is_id(const Json& j) {
     static const std::regex id(R"(^[A-Za-z][A-Za-z0-9_-]{0,63}$)");
     return j.is_string() && std::regex_match(j.as_string(), id);
@@ -474,6 +486,87 @@ Neuron read_entry(const Json& n, const Version& version, const fs::path& dir, co
     return out;
 }
 
+// SPEC 2.12: a team, a network neuron whose value is {helpers, most}. The list and every file it
+// names are read now; the team owes it what a composed neuron owes its file (2.7, 11.5, 10.1).
+Neuron read_team(const Json& n, const Json& v, const Version& version, const fs::path& dir, const std::string& where, Neuron out) {
+    need_minor(version, 1, 1, "a network that is an object (a team)");
+    out.kind = Kind::Network;
+    Written w;
+    read_fields(n, Side::Inline, Kind::Network, version, where, out, w);
+    if (w.timeout) out.timeout = *w.timeout;
+    out.max_inflight = w.max_inflight;
+    out.retry_times = w.retry_times.value_or(0);
+    out.retry_wait = w.retry_wait;
+    out.may = may_of(w.may);
+    auto team = std::make_shared<Team>();
+    for (const auto& [k, x] : v.members()) {
+        (void)x;
+        if (k != "helpers" && k != "most") throw Invalid(where + ": network has no member " + k);
+    }
+    const Json* most = v.find("most");
+    if (!most || !most->is_integer() || most->as_number() < 1 || most->as_number() > 1000)
+        throw Invalid(where + ": network.most is an integer from 1 to 1000");
+    team->most = most->as_int();
+    const Json* rel = v.find("helpers");
+    if (!rel || !is_literal(*rel) || rel->as_string().empty()) throw Invalid(where + ": network.helpers names a file");
+    std::string what = where + ": the helpers file '" + rel->as_string() + "'";
+    fs::path path = lexical(dir, *rel);
+    Json list;
+    try {
+        list = parse_file(path.string());
+    } catch (const std::exception& e) {
+        throw Invalid(what + " is missing or not JSON: " + e.what());
+    }
+    if (!list.is_object()) throw Invalid(what + " is not a JSON object");
+    for (const auto& [k, x] : list.members()) {
+        if (k != "$schema" && k != "version" && k != "description" && k != "helpers") throw Invalid(what + ": unknown field " + k);
+        if ((k == "$schema" || k == "description") && !x.is_string()) throw Invalid(what + ": " + k + " must be a string");
+    }
+    Version hv = read_version(list.find("version"), 0, what);
+    if (!hv.any && !hv.allows(1, 1)) throw Invalid(what + ": a helpers file is of version 0 or \"1.1\" and later");
+    const Json* hs = list.find("helpers");
+    if (!hs || !hs->is_object() || hs->members().empty()) throw Invalid(what + ": helpers is an object that names one helper at least");
+    for (const auto& [name, entry] : hs->members()) {
+        std::string hw = where + ": the helper '" + name + "'";
+        if (!is_id(Json(name))) throw Invalid(hw + " has a name that is not an id");
+        if (!entry.is_object()) throw Invalid(hw + " is not an object");
+        for (const auto& [k, x] : entry.members()) {
+            (void)x;
+            if (k != "neuron" && k != "cost" && k != "claims") throw Invalid(hw + " may not say '" + k + "': only neuron, cost and claims");
+        }
+        if (!entry.has("neuron")) throw Invalid(hw + " names no neuron file");
+        // The entry of a helper is an entry that names its file (2.10), the name its id.
+        Json e = Json::object({{"id", name}});
+        for (const auto& [k, x] : entry.members()) e.set(k, x);
+        Neuron h;
+        h.id = name;
+        std::optional<Shaping> shaping;
+        h = read_entry(e, hv, path.parent_path(), hw, h, shaping);
+        if (h.kind == Kind::Serve) throw Invalid(hw + " is a serve neuron: a helper is a run, http or human neuron (2.12)");
+        h.helper = name;
+        // What the team owes its list: its may covers the helper's, and with a cost every helper
+        // costs something in the team's units.
+        for (const auto& [member, l] : h.may)
+            for (const auto& x : l)
+                if (!out.may.count(member) || !out.may.at(member).count(x))
+                    throw Invalid(where + ": its may does not cover " + member + " " + x + ", which the helper '" + name + "' may");
+        if (out.cost) {
+            if (!h.cost) throw Invalid("the helpers of '" + out.id + "': the helper '" + name + "' has no cost, and the team has one");
+            for (const auto& [u, a] : *h.cost) {
+                (void)a;
+                if (std::none_of(out.cost->begin(), out.cost->end(), [&](const auto& c) { return c.first == u; }))
+                    throw Invalid("the helpers of '" + out.id + "': the helper '" + name + "' costs " + u + ", a unit the team's cost does not have");
+            }
+        }
+        team->helpers.push_back(std::move(h));
+    }
+    bool inner_effect = std::any_of(team->helpers.begin(), team->helpers.end(), [](const Neuron& h) { return h.effect; });
+    if (inner_effect && !out.effect) throw Invalid(where + ": a helper on its list has effect, so it states effect");
+    if (!inner_effect && out.effect) throw Invalid(where + ": states effect, and no helper on its list has it");
+    out.team = std::move(team);
+    return out;
+}
+
 Neuron read_neuron(const Json& n, const Version& version, const fs::path& dir, size_t at, std::optional<Shaping>& shaping) {
     std::string where = "neurons[" + std::to_string(at) + "]";
     if (!n.is_object()) throw Invalid(where + " must be an object");
@@ -493,8 +586,8 @@ Neuron read_neuron(const Json& n, const Version& version, const fs::path& dir, s
     for (const char* k : {"http", "human"})
         if (n.has(k)) throw Unsupported(std::string("the kind ") + k);
     if (const Json* inside = n.find("network")) {
+        if (inside->is_object()) return read_team(n, *inside, version, dir, where, out);
         // SPEC 2.6: that whole network is one neuron.
-        if (inside->is_object()) throw Unsupported("a team (2.12)");
         if (!is_literal(*inside) || inside->as_string().empty()) throw Invalid(where + ": network must be a path");
         out.kind = Kind::Network;
         Written w;
@@ -605,7 +698,24 @@ void scan_unsupported(const Json& file, const fs::path& dir) {
             Side side = path ? Side::Entry : Side::Inline;
             for (const char* k : {"http", "human"})
                 if (n.has(k) && side == Side::Inline) throw Unsupported(std::string("the kind ") + k);
-            if (const Json* v = n.find("network"); v && v->is_object()) throw Unsupported("a team (2.12)");
+            if (const Json* v = n.find("network"); v && v->is_object()) {
+                // SPEC 2.12: the helpers' files are neuron files too.
+                const Json* rel = v->find("helpers");
+                if (!rel || !rel->is_string() || rel->as_string().empty()) continue;
+                fs::path list_path = lexical(dir, *rel);
+                auto list = read_quietly(list_path);
+                const Json* hs = list && list->is_object() ? list->find("helpers") : nullptr;
+                if (!hs || !hs->is_object()) continue;
+                for (const auto& [name, e] : hs->members()) {
+                    (void)name;
+                    const Json* np = e.is_object() ? e.find("neuron") : nullptr;
+                    if (!np || !np->is_string()) continue;
+                    auto f = read_quietly(beside(list_path.parent_path(), *np));
+                    auto fk = f && f->is_object() ? file_kind(*f) : std::nullopt;
+                    if (fk && (*fk == "http" || *fk == "human")) throw Unsupported("the kind " + *fk);
+                }
+                continue;
+            }
             Kind kind = n.has("serve") ? Kind::Serve : n.has("network") ? Kind::Network : Kind::Run;
             if (path && path->is_string())
                 if (auto f = read_quietly(beside(dir, *path)); f && f->is_object()) {
@@ -793,7 +903,7 @@ Network check_file(const Json& file, const fs::path& dir_, bool composed) {
 
     // SPEC 2.6: entry and exit, both or neither; a composed file has them, no source, and an exit
     // with no outgoing links.
-    if (file.has("entry") != file.has("exit")) throw Invalid(what + ": entry and exit go together");
+    if (file.has("entry") != file.has("exit")) throw Invalid("entry and exit are both or neither");
     if (composed && !file.has("entry")) throw Invalid("a composed file needs entry and exit");
     for (const char* k : {"entry", "exit"}) {
         const Json* v = file.find(k);
@@ -826,7 +936,7 @@ Network check_file(const Json& file, const fs::path& dir_, bool composed) {
         return false;
     };
     for (size_t u = 0; u < n; u++)
-        if (!net.neurons[u].max_hops && state[u] == 0 && cyclic(u)) throw Invalid("a cycle in which no neuron has maxHops");
+        if (!net.neurons[u].max_hops && state[u] == 0 && cyclic(u)) throw Invalid("a cycle in which no neuron has maxHops (every cycle must pass a neuron with maxHops)");
     return net;
 }
 
@@ -840,6 +950,115 @@ Network check_network(const Json& file, const std::string& dir) {
     walk(file, dir, [](const Json& f, const fs::path& d) { scan_unsupported(f, d); }, seen);
     g_composing.clear();
     return check_file(file, dir, false);
+}
+
+namespace {
+
+std::variant<Plan, std::string> judged(const Neuron& team_neuron, const Json& given) {
+    const Team& team = *team_neuron.team;
+    auto only = [](const Json& v, std::initializer_list<const char*> keys, const std::string& who) -> std::optional<std::string> {
+        for (const auto& [k, x] : v.members()) {
+            (void)x;
+            if (std::none_of(keys.begin(), keys.end(), [&](const char* o) { return k == o; })) return who + " may not say '" + k + "'";
+        }
+        return std::nullopt;
+    };
+    // A person's yes to a plan comes as text (3.4): text that holds the same JSON is the same input.
+    Json parsed;
+    const Json* input = &given;
+    if (given.is_string()) try {
+            parsed = parse(given.as_string());
+            input = &parsed;
+        } catch (const std::exception&) {
+        }
+    if (!input->is_object() || !input->has("network") || !input->has("input")) return std::string("the input of a team is an object with network and input");
+    if (auto why = only(*input, {"network", "input"}, "the input of a team")) return *why;
+    const Json& said = *input->find("network");
+    if (!said.is_object()) return std::string("the plan is not an object");
+    if (auto why = only(said, {"$schema", "version", "name", "description", "neurons", "links", "entry", "exit"}, "a plan")) return *why;
+    const Json* neurons = said.find("neurons");
+    if (!neurons || !neurons->is_array()) return std::string("a plan has neurons");
+    if (static_cast<int64_t>(neurons->items().size()) > team.most)
+        return "the plan has " + std::to_string(neurons->items().size()) + " neurons, and the most is " + std::to_string(team.most);
+    std::vector<size_t> helpers;
+    Json inline_neurons = Json::array();
+    std::set<std::string> ids;
+    for (size_t i = 0; i < neurons->items().size(); i++) {
+        const Json& n = neurons->items()[i];
+        const Json* id = n.is_object() ? n.find("id") : nullptr;
+        std::string who = id && id->is_string() ? "'" + utf8_prefix(id->as_string(), 64) + "'" : "neurons[" + std::to_string(i) + "]";
+        if (!n.is_object()) return who + " is not an object";
+        if (auto why = only(n, {"id", "description", "at", "helper", "threshold", "within", "gather", "maxHops"}, who + " of a plan")) return *why;
+        const Json* name = n.find("helper");
+        if (!name || !name->is_string()) return who + " names no helper";
+        auto at = std::find_if(team.helpers.begin(), team.helpers.end(), [&](const Neuron& h) { return h.id == name->as_string(); });
+        if (at == team.helpers.end()) return who + " names '" + utf8_prefix(name->as_string(), 64) + "', which is not on the approved list";
+        // The rules on options by kind are those of any neuron of that kind.
+        Json one = Json::object();
+        for (const auto& [k, x] : n.members())
+            if (k != "helper") one.set(k, x);
+        one.set("run", Json::array({Json("helper")}));
+        inline_neurons.push(one);
+        helpers.push_back(static_cast<size_t>(at - team.helpers.begin()));
+        if (id && id->is_string()) ids.insert(id->as_string());
+    }
+    Json file = Json::object();
+    for (const auto& [k, x] : said.members())
+        if (k != "neurons") file.set(k, x);
+    if (!said.has("version")) file.set("version", Json("1.1"));
+    file.set("neurons", inline_neurons);
+    // Links one by one, up to the first that is wrong.
+    if (const Json* links = said.find("links"); links && links->is_array()) {
+        std::set<std::pair<std::string, std::string>> pairs;
+        for (size_t i = 0; i < links->items().size(); i++) {
+            const Json& l = links->items()[i];
+            auto end = [&](const char* k) -> std::optional<std::string> {
+                const Json* e = l.is_object() ? l.find(k) : nullptr;
+                if (!e || !e->is_string() || !ids.count(e->as_string())) return std::nullopt;
+                return e->as_string();
+            };
+            auto from = end("from"), to = end("to");
+            std::string li = "links[" + std::to_string(i) + "]";
+            if (!from || !to) return li + " of the plan does not join two of its neurons";
+            if (!pairs.insert({*from, *to}).second) return li + " of the plan is there twice";
+            if (auto why = only(l, {"from", "to", "label"}, li + " of a plan")) return *why;
+        }
+    }
+    Network net;
+    try {
+        net = check_file(file, fs::path(), true);
+    } catch (const Invalid& e) {
+        return std::string("the plan is not valid: ") + e.what();
+    }
+    // Each neuron is its helper, with what the plan may say of it.
+    for (size_t i = 0; i < net.neurons.size(); i++) {
+        const Neuron& mine = net.neurons[i];
+        Neuron h = team.helpers[helpers[i]];
+        h.id = mine.id;
+        h.out = mine.out;
+        h.threshold = mine.threshold;
+        h.within = mine.within;
+        h.gather = mine.gather;
+        h.max_hops = mine.max_hops;
+        net.neurons[i] = std::move(h);
+    }
+    // SPEC 10.5: the budget of the inside is the team's cost.
+    net.budget = team_neuron.cost;
+    return Plan{std::make_shared<const Network>(std::move(net)), *input->find("input")};
+}
+
+}  // namespace
+
+std::variant<Plan, std::string> judge_plan(const Neuron& team, const Json& input) {
+    auto r = judged(team, input);
+    if (auto* why = std::get_if<std::string>(&r)) {
+        // It quotes a text nobody vouches for: short and plain.
+        std::string plain = utf8_prefix(*why, 300);
+        for (auto& c : plain)
+            if (static_cast<unsigned char>(c) < 0x20 || c == 0x7f) c = ' ';
+        return plain;
+    }
+    return r;
 }
 
 Network load_network(const std::string& path) {

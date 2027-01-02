@@ -9,6 +9,7 @@
 #include <set>
 #include <stdexcept>
 #include <string>
+#include <variant>
 #include <vector>
 
 namespace neuron {
@@ -30,6 +31,8 @@ enum class Kind { Source, Run, Serve, Network };
 using Units = std::vector<std::pair<std::string, int64_t>>;
 
 struct Network;
+
+struct Team;
 
 struct Neuron {
     std::string id;
@@ -63,6 +66,10 @@ struct Neuron {
     // SPEC 10.1: what one call reserves; 10.4: whether what its program says it used is believed.
     std::optional<Units> cost;
     bool claims = false;
+    // SPEC 2.12: a team's approved list; and, in a plan, the helper's name on it, which is the
+    // neuron's instance path whatever id the plan gave it.
+    std::shared_ptr<const Team> team;
+    std::string helper;
 };
 
 // SPEC 4.5: the ground. `on` and `add` name the payload fields a deposit reads; `by`, the one
@@ -85,6 +92,22 @@ struct Network {
     std::optional<Ground> ground;        // SPEC 4.5
     std::optional<size_t> index(const std::string& id) const;
 };
+
+// SPEC 2.12: the list a team's plans are made of, read before the run, and the most neurons a
+// plan may have. Each helper is a neuron named by its name on the list.
+struct Team {
+    int64_t most = 1;
+    std::vector<Neuron> helpers;
+};
+
+// A plan the team accepted: the network it runs, as a composed one, and the input of its entry.
+struct Plan {
+    std::shared_ptr<const Network> net;
+    Json input;
+};
+
+// Judges a team's input (SPEC 2.12): a plan, or why it is refused, short and plain.
+std::variant<Plan, std::string> judge_plan(const Neuron& team, const Json& input);
 
 // Reads and checks a network file. Throws Invalid, Unsupported or ParseError.
 Network load_network(const std::string& path);

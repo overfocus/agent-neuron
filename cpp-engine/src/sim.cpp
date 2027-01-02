@@ -31,7 +31,11 @@ using WakeKey = std::pair<int64_t, uint64_t>;  // (due, order set): SPEC 6.2 rul
 
 struct Proc;
 
+class Inst;
+
 struct Work {
+    // SPEC 2.12: the inside of a team's call, an instance of its own.
+    Inst* inside = nullptr;
     // Held: in a threshold group. Queued: waiting for a level 1 slot. Running: its outcome is to
     // come. Ending: cancelled (stale or timed out), its program not yet gone or its slot not yet
     // free. Done: over.
@@ -169,6 +173,18 @@ struct Clock {
     int64_t open_total = 0;
     std::map<WakeKey, std::function<void()>> wakes;
     std::vector<Json> events;
+    // SPEC 2.4 maxInflight, 6.2 rule 9: the places each limited neuron holds, by instance path
+    // (a team's helper by its name on the list, so every call of the team counts together),
+    // those given back in this step, and the calls waiting for one, all in one arrival order.
+    struct Waiter {
+        Inst* inst;
+        Work* work;
+        std::string place;
+        int64_t most;
+    };
+    std::map<std::string, int64_t> in_use;
+    std::vector<std::string> to_free;
+    std::deque<Waiter> waiting;
 };
 
 // One network: the outer one, or the shared inside of one composed neuron (SPEC 2.6).
@@ -177,7 +193,7 @@ public:
     Inst(const Network& net, Clock& c, std::string prefix = "", Inst* parent = nullptr, std::string self = "")
         : net_(net), c_(c), prefix_(std::move(prefix)), parent_(parent), self_(std::move(self)) {
         for (size_t n = 0; n < net_.neurons.size(); n++)
-            if (net_.neurons[n].kind == Kind::Network)
+            if (net_.neurons[n].kind == Kind::Network && net_.neurons[n].sub)
                 children_[n] = std::make_unique<Inst>(*net_.neurons[n].sub, c_, prefix_ + net_.neurons[n].id + "/", this, net_.neurons[n].id);
     }
 
@@ -238,6 +254,8 @@ private:
     Inst* parent_;                // the instance that holds the composed neuron, or none
     std::string self_;            // that composed neuron's id: the `from` of its calls' roots
     std::map<size_t, std::unique_ptr<Inst>> children_;  // one inside per network neuron
+    // SPEC 2.12: each call of a team has an inside of its own, with the plan it runs.
+    std::deque<std::pair<std::shared_ptr<const Network>, std::unique_ptr<Inst>>> team_calls_;
     // SPEC 2.6, inside a composed neuron: each call's inner trace and the outer call it is; the
     // calls that are over (exit replied, or the call was cut); the failures of each call that no
     // retry follows; the calls in which an effect has started (11.5); and the outer traces kept
@@ -263,11 +281,6 @@ private:
     // network's only: the inside of a composed neuron is sealed.
     std::map<std::string, std::pair<double, int64_t>> places_;
     uint32_t rng_ = 0;
-    // SPEC 2.4 maxInflight: the places each limited neuron holds, those given back in this step,
-    // and the calls waiting for one, of every neuron, in the order they arrived.
-    std::map<size_t, int64_t> in_use_;
-    std::vector<size_t> to_free_;
-    std::deque<Work*> waiting_;
     // SPEC 5.5: every gather, the open ones, the gather of each emission's forward, and the
     // forward each answer to one of them replies to.
     std::deque<Gather> gathers_;
@@ -338,7 +351,8 @@ private:
     void error(const Work& w, const std::string& message, const char* code, bool started = true) {
         std::string c = code;
         // A composed call's failure is unknown once an effect inside it has started (11.5).
-        if (net_.neurons[w.neuron].kind == Kind::Network) started = children_.at(w.neuron)->effect_started_.count(w.inner) > 0;
+        // A team's call whose plan was refused has no inside, and started nothing (2.12).
+        if (net_.neurons[w.neuron].kind == Kind::Network) started = (w.inside || children_.count(w.neuron)) && child(w).effect_started_.count(w.inner) > 0;
         bool unknown = net_.neurons[w.neuron].effect && started && c != "budget" && c != "plan" && c != "start" && c != "neuron";
         failures_[w.trace]++;
         Json e = fields(unknown ? "unknown" : "error", *w.input, false);
@@ -380,24 +394,36 @@ private:
     void release(Work& w) {
         if (!w.holds_place) return;
         w.holds_place = false;
-        to_free_.push_back(w.neuron);
+        c_.to_free.push_back(place(w.neuron));
+    }
+
+    // A neuron's instance path: its script, and the place it counts in. A team's helper goes by
+    // its name on the list (2.12).
+    std::string place(size_t n) const {
+        const Neuron& N = net_.neurons[n];
+        return prefix_ + (N.helper.empty() ? N.id : N.helper);
+    }
+
+    void close_gathers_everywhere() {
+        close_ended_gathers();
+        for (auto& [n, child] : children_) child->close_gathers_everywhere();
+        for (auto& [net, inside] : team_calls_) inside->close_gathers_everywhere();
     }
 
     // Rule 9: the places given back in a step are free at its end, and the call that has waited
     // longest, among those whose neuron has a free place, starts; then the next, until none can.
     void end_of_step() {
         for (;;) {
-            close_ended_gathers();
-            for (size_t n : to_free_) in_use_[n]--;
-            to_free_.clear();
-            auto it = std::find_if(waiting_.begin(), waiting_.end(), [&](Work* w) { return in_use_[w->neuron] < *net_.neurons[w->neuron].max_inflight; });
-            if (it == waiting_.end()) break;
-            Work* w = *it;
-            waiting_.erase(it);
-            w->state = Work::State::Running;
-            start_level0(*w);
+            close_gathers_everywhere();
+            for (const auto& p : c_.to_free) c_.in_use[p]--;
+            c_.to_free.clear();
+            auto it = std::find_if(c_.waiting.begin(), c_.waiting.end(), [&](const Clock::Waiter& q) { return c_.in_use[q.place] < q.most; });
+            if (it == c_.waiting.end()) break;
+            Clock::Waiter q = *it;
+            c_.waiting.erase(it);
+            q.work->state = Work::State::Running;
+            q.inst->start_level0(*q.work);
         }
-        for (auto& [n, child] : children_) child->end_of_step();
     }
 
     void note(size_t neuron, const char* what, Json extra = Json::object()) {
@@ -563,7 +589,7 @@ private:
     // budget, every call inside is over, one at least was measured and none that reserved more
     // than 0 was estimated. A unit the inner budget lacks stands as reserved.
     std::optional<Units> used_inside(const Work& w) {
-        Inst& ch = child(w.neuron);
+        Inst& ch = child(w);
         if (!ch.net_.budget) return std::nullopt;
         auto it = ch.books_.find(w.inner);
         if (it == ch.books_.end() || it->second.open > 0 || !it->second.measured || it->second.estimated) return std::nullopt;
@@ -609,7 +635,7 @@ private:
 
     // ---- composed calls (SPEC 2.6, 11.5) ---------------------------------------
 
-    Inst& child(size_t n) { return *children_.at(n); }
+    Inst& child(const Work& w) { return w.inside ? *w.inside : *children_.at(w.neuron); }
 
     // Step 1: the input goes to entry as a new root signal of its own inner trace.
     void begin(Work& outer, const Json& value, const std::optional<std::map<std::string, int64_t>>& pool) {
@@ -628,9 +654,25 @@ private:
     }
 
     void start_composed(Work& w) {
+        const Neuron& N = net_.neurons[w.neuron];
+        // SPEC 2.12: a team judges the whole plan first, so a refused one reserves nothing and
+        // starts nothing; and it is not tried again.
+        std::optional<Json> given;
+        if (N.team) {
+            auto judged = judge_plan(N, *w.input->payload);
+            if (auto* why = std::get_if<std::string>(&judged)) {
+                fail(w, *why, "plan", false);
+                finish(w);
+                return;
+            }
+            auto& plan = std::get<Plan>(judged);
+            team_calls_.emplace_back(plan.net, std::make_unique<Inst>(*plan.net, c_, prefix_ + N.id + "/", this, N.id));
+            w.inside = team_calls_.back().second.get();
+            given = plan.input;
+        }
         if (!reserve(w)) return;
         if (limited(w.neuron)) {
-            in_use_[w.neuron]++;
+            c_.in_use[place(w.neuron)]++;
             w.holds_place = true;
         }
         // CONFORMANCE 4.1: its timeout is set before its input reaches entry.
@@ -640,7 +682,7 @@ private:
         // SPEC 10.5: the inner trace's pool: the cost's units, each at the lower of the cost and
         // the inner budget; with no cost, the inner budget; with neither, not metered.
         const auto& cost = net_.neurons[w.neuron].cost;
-        const auto& inner = child(w.neuron).net_.budget;
+        const auto& inner = child(w).net_.budget;
         std::optional<std::map<std::string, int64_t>> pool;
         if (cost) {
             pool.emplace();
@@ -654,7 +696,7 @@ private:
         } else if (inner) {
             pool.emplace(inner->begin(), inner->end());
         }
-        child(w.neuron).begin(w, input_value(w), pool);
+        child(w).begin(w, given ? *given : input_value(w), pool);
     }
 
     // Inside: a call of an effect neuron has started, so its composed call has an effect started.
@@ -740,7 +782,7 @@ private:
         w.timeout.reset();
         fail(w, "timed out after " + std::to_string(limit) + " ms", "timeout");
         note(w.neuron, "cancel");
-        child(w.neuron).cut(w.inner, true);
+        child(w).cut(w.inner, true);
         commit(w);
         release(w);
         finish(w);
@@ -815,7 +857,7 @@ private:
             if (w.state == Work::State::Held) unhold(w);
             else if (w.state == Work::State::Retrying) cancel(w.retry_wake);
             else if (net_.neurons[w.neuron].kind == Kind::Serve) std::erase(serves_[lead(w.neuron)].queue, &w);
-            else std::erase(waiting_, &w);
+            else std::erase_if(c_.waiting, [&](const Clock::Waiter& q) { return q.work == &w; });
             w.state = Work::State::Done;
             closing.push_back(w.trace);
             return;
@@ -823,7 +865,7 @@ private:
         // SPEC 2.6 step 4: a composed call is cut, its inside cancelled silently; not once an
         // effect inside it has started (11.5).
         if (net_.neurons[w.neuron].kind == Kind::Network) {
-            Inst& ch = child(w.neuron);
+            Inst& ch = child(w);
             if (net_.neurons[w.neuron].effect && ch.effect_started_.count(w.inner) && !force_cut_) {
                 w.stale = true;
                 return;
@@ -997,10 +1039,11 @@ private:
             return;
         }
         // A call that finds every place taken, or calls already waiting, waits behind them.
-        bool behind = std::any_of(waiting_.begin(), waiting_.end(), [&](Work* q) { return q->neuron == n; });
-        if (limited(n) && (behind || in_use_[n] >= *net_.neurons[n].max_inflight)) {
+        std::string at = place(n);
+        bool behind = std::any_of(c_.waiting.begin(), c_.waiting.end(), [&](const Clock::Waiter& q) { return q.place == at; });
+        if (limited(n) && (behind || c_.in_use[at] >= *net_.neurons[n].max_inflight)) {
             w.state = Work::State::Queued;
-            waiting_.push_back(&w);
+            c_.waiting.push_back({this, &w, at, *net_.neurons[n].max_inflight});
             return;
         }
         start_level0(w);
@@ -1114,7 +1157,7 @@ private:
     const ScriptCall& script_entry(const Work& w, const Json& value) {
         const Neuron& N = net_.neurons[w.neuron];
         bool shared = N.share_lead.has_value();
-        auto it = c_.script.find(prefix_ + net_.neurons[lead(w.neuron)].id);
+        auto it = c_.script.find(place(lead(w.neuron)));
         if (it != c_.script.end())
             for (auto& c : it->second.calls) {
                 if (c.used || (c.when && !(*c.when == value))) continue;
@@ -1122,7 +1165,7 @@ private:
                 c.used = true;
                 return c;
             }
-        throw HarnessFailure("no script entry for a call of " + prefix_ + N.id + " with the input " + value.dump());
+        throw HarnessFailure("no script entry for a call of " + place(w.neuron) + " with the input " + value.dump());
     }
 
     // ---- level 0 (SPEC 3.1) ----------------------------------------------------
@@ -1137,7 +1180,7 @@ private:
         const ScriptCall& c = script_entry(w, input_value(w));
         w.entry = &c;
         if (limited(w.neuron)) {
-            in_use_[w.neuron]++;
+            c_.in_use[place(w.neuron)]++;
             w.holds_place = true;
         }
         const Json& r = c.reply;
@@ -1252,7 +1295,7 @@ private:
 
     const Json& start_script(size_t n, int number) {
         static const Json empty = Json::object();
-        auto it = c_.script.find(prefix_ + net_.neurons[n].id);
+        auto it = c_.script.find(place(n));
         if (it == c_.script.end() || number > static_cast<int>(it->second.starts.size())) return empty;
         return it->second.starts[number - 1];
     }
@@ -1294,7 +1337,7 @@ private:
     void start_procs(std::vector<std::tuple<Inst*, Proc*, int64_t>>& started, int64_t& zero) {
         for (size_t n = 0; n < net_.neurons.size(); n++) {
             if (net_.neurons[n].kind == Kind::Network) {
-                children_[n]->start_procs(started, zero);
+                if (children_.count(n)) children_[n]->start_procs(started, zero);
                 continue;
             }
             if (net_.neurons[n].kind != Kind::Serve || lead(n) != n) continue;
@@ -1768,6 +1811,12 @@ std::vector<Json> run_virtual(const Network& net, const std::vector<Injection>& 
         if (!n) return nullptr;
         if (slash == std::string::npos) return &in.neurons[*n];
         if (in.neurons[*n].kind != Kind::Network) return nullptr;
+        // SPEC 2.12: inside a team, a helper by its name on the list.
+        if (const auto& team = in.neurons[*n].team) {
+            for (const auto& h : team->helpers)
+                if (h.id == path.substr(slash + 1)) return &h;
+            return nullptr;
+        }
         return find(*in.neurons[*n].sub, path.substr(slash + 1));
     };
     for (const auto& [id, prog] : script) {

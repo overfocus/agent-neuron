@@ -107,6 +107,15 @@ Flat networks of `source`, `run` and `serve` neurons on the virtual clock of CON
   `ground` event right after its answer; a sum that is not finite writes nothing. With `select`,
   each forward whose reply names no `to` spends one word of the pinned generator and goes along
   the one link the weights pick, or nowhere at a total of 0; with `each`, once per item.
+- **Teams** (2.12): a team's list and every file it names are read when the network is
+  checked. A helper is a `run` neuron of its own file that says only `neuron`, `cost` and
+  `claims`, and the team covers the helpers' `may`, states `effect` exactly when one has it, and
+  with a `cost` has every helper cost something in its units. Each call judges its plan first:
+  a refused one fails with code `plan` before any reserve, and is not retried. An accepted plan
+  runs as a composed neuron's inside, an instance of its own per call, its budget the team's
+  cost; its helpers keep their files' options and go by their names on the list
+  (`team/search`), so a helper's `maxInflight` counts every call of the team. The places of
+  `maxInflight` are now one count for the whole run, with one arrival order.
 - **A carried ground and its journal** (4.5.1, 4.5.2): a fixture's `journal` is checked whole
   (the house first and only first, its version, `net` and `evaporate` agreeing, every line of a
   known kind with its members), and the last `ground` line of each place is its entry, dated on
@@ -124,7 +133,7 @@ Flat networks of `source`, `run` and `serve` neurons on the virtual clock of CON
 `check` reads the JSON strictly (SPEC 2: no repeated name, no `01`, UTF-8) and applies the schema's
 rules and those of 2.7 that these kinds need, the format's minor (2.1.1) included.
 
-**517 of the 553 fixtures pass, and none of those it runs fails; so do all 10 probes.** The other 36 use something it
+**532 of the 553 fixtures pass, and none of those it runs fails; so do all 10 probes.** The other 21 use something it
 does not run yet. The engine says so, `unsupported: <feature>`, and never passes such a fixture,
 not even one that expects a refusal: a refusal must be for the fixture's reason. It looks for
 unsupported features in the whole file before it checks a rule, so a refusal can't pass for a
@@ -133,8 +142,7 @@ it the to-do list:
 
 | Feature | Fixtures |
 |---|---|
-| teams (2.12) | 16 |
-| `human` and `http` neurons | 12 |
+| `human` and `http` neurons, among them two teams' | 13 |
 | observers | 7 |
 | a level 0 reply with `to`, which CONFORMANCE 5.2 does not have | 1 |
 
