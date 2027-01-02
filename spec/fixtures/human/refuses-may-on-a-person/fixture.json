@@ -1,0 +1,7 @@
+{
+  "fixture": 0,
+  "description": "`may` is on run, serve and network neurons only (SPEC 2.4): a person runs no program to allow anything.",
+  "refuses": true,
+  "inputs": [{"at":0,"source":"s","payload":"x"}],
+  "expect": []
+}

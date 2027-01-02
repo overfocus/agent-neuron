@@ -1,0 +1,7 @@
+{
+  "fixture": 0,
+  "description": "`env` is on run and serve neurons only (SPEC 2.4): a person has no environment to pass.",
+  "refuses": true,
+  "inputs": [{"at":0,"source":"s","payload":"x"}],
+  "expect": []
+}

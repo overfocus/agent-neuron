@@ -1,0 +1,24 @@
+{
+  "version": 0,
+  "name": "refuses-env-on-a-person",
+  "description": "`env` is on run and serve neurons only (SPEC 2.4): a person has no environment to pass.",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "person",
+      "human": true,
+      "env": [
+        "HOME"
+      ]
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "person"
+    }
+  ]
+}

@@ -1,0 +1,7 @@
+{
+  "fixture": 0,
+  "description": "The kind `human` has the value `true` (SPEC 2.3): `false` is refused.",
+  "refuses": true,
+  "inputs": [{"at":0,"source":"s","payload":"x"}],
+  "expect": []
+}

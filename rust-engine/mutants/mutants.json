@@ -1116,5 +1116,65 @@
         "        if false && !matches!(k, \"helpers\" | \"most\") {\n            say(format!(\"network has no member '{k}'\"));"
       ]
     ]
+  },
+  {
+    "name": "a person's timeout may be over a day (SPEC 2.4)",
+    "file": "src/net.rs",
+    "edits": [
+      [
+        "            Kind::Human => (DAY_MS, \"at most 86400000 (a day) on human\"),",
+        "            Kind::Human => (WEEK_MS, \"at most 86400000 (a day) on human\"),"
+      ]
+    ]
+  },
+  {
+    "name": "human may be false (SPEC 2.3)",
+    "file": "src/net.rs",
+    "edits": [
+      [
+        "        (\"human\", Value::Bool(true)) => Kind::Human,",
+        "        (\"human\", Value::Bool(_)) => Kind::Human,"
+      ]
+    ]
+  },
+  {
+    "name": "env may be on a person (SPEC 2.4)",
+    "file": "src/net.rs",
+    "edits": [
+      [
+        "            \"env\" | \"cwd\" => is_command,",
+        "            \"env\" | \"cwd\" => is_command || matches!(kind, Kind::Human),"
+      ]
+    ]
+  },
+  {
+    "name": "may may be on a person or an http neuron (SPEC 2.4)",
+    "file": "src/net.rs",
+    "edits": [
+      [
+        "            \"may\" => is_command || is_network,",
+        "            \"may\" => true,"
+      ]
+    ]
+  },
+  {
+    "name": "threshold is refused on a person (SPEC 2.4)",
+    "file": "src/net.rs",
+    "edits": [
+      [
+        "            \"threshold\" | \"within\" => !is_network,",
+        "            \"threshold\" | \"within\" => !is_network && !matches!(kind, Kind::Human),"
+      ]
+    ]
+  },
+  {
+    "name": "a plan's person helper is judged as a run neuron (SPEC 2.12, 2.4)",
+    "file": "src/net.rs",
+    "edits": [
+      [
+        "            Kind::Human => (\"human\", Value::Bool(true)),",
+        "            Kind::Human => (\"run\", Value::Arr(vec![Value::Str(\"helper\".into())])),"
+      ]
+    ]
   }
 ]

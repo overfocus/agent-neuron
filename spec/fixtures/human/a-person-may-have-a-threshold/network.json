@@ -1,0 +1,46 @@
+{
+  "version": 0,
+  "name": "a-person-may-have-a-threshold",
+  "description": "A human neuron may have a `threshold` (SPEC 2.4): the person is asked once, when both a and b have answered, with both answers.",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "a",
+      "run": [
+        "neuron-a"
+      ]
+    },
+    {
+      "id": "b",
+      "run": [
+        "neuron-b"
+      ]
+    },
+    {
+      "id": "person",
+      "human": true,
+      "threshold": 2
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "a"
+    },
+    {
+      "from": "s",
+      "to": "b"
+    },
+    {
+      "from": "a",
+      "to": "person"
+    },
+    {
+      "from": "b",
+      "to": "person"
+    }
+  ]
+}
