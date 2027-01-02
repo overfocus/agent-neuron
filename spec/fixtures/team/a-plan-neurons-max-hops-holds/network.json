@@ -1,0 +1,24 @@
+{
+  "version": "1.1",
+  "name": "a-plan-neurons-max-hops-holds",
+  "description": "A plan may give a neuron `maxHops`, and it holds (2.12, 5.3): a runs on its input (hops 0) and on its own first answer (hops 2), and drops its second (hops 4), so it is called twice. Without it, a would be called a third time.",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "team",
+      "network": {
+        "helpers": "helpers.json",
+        "most": 3
+      }
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "team"
+    }
+  ]
+}

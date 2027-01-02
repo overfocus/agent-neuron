@@ -1,0 +1,8 @@
+{
+  "version": "1.0",
+  "helpers": {
+    "search": {
+      "neuron": "search.neuron.json"
+    }
+  }
+}

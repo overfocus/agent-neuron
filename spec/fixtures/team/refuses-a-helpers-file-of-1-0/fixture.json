@@ -1,0 +1,9 @@
+{
+  "fixture": 0,
+  "description": "A helpers file is of version 0 or at least \"1.1\" (2.12): \"1.0\" is refused.",
+  "refuses": true,
+  "inputs": [
+    {"at":0,"source":"s","payload":{"network":{"neurons":[{"id":"a","helper":"search"}],"links":[],"entry":"a","exit":"a"},"input":1}}
+  ],
+  "expect": []
+}

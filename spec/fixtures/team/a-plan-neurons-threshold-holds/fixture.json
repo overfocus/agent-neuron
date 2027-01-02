@@ -1,0 +1,18 @@
+{
+  "fixture": 0,
+  "description": "A plan may give a neuron a `threshold`, and it holds (2.12, 5.1): d waits for a's answer and b's, and its one call gets both, the last as `payload`. Without it, d would be called with a's answer alone.",
+  "finished": true,
+  "inputs": [
+    {"at":0,"source":"s","payload":{"network":{"neurons":[{"id":"a","helper":"search"},{"id":"b","helper":"write"},{"id":"d","helper":"join","threshold":2}],"links":[{"from":"a","to":"b"},{"from":"a","to":"d"},{"from":"b","to":"d"}],"entry":"a","exit":"d"},"input":1}}
+  ],
+  "script": {
+    "team/search": {"calls":[{"when":1,"after":5,"reply":{"answer":"x"}}]},
+    "team/write": {"calls":[{"when":"x","after":5,"reply":{"answer":"y"}}]},
+    "team/join": {"calls":[{"when":{"payload":"y","inputs":["x","y"]},"after":5,"reply":{"answer":"joined"}}]}
+  },
+  "expect": [
+    {"type":"signal","t":0,"id":"#1","from":"s","to":["team"],"trace":"#1","hops":0,"payload":{"type":"json","data":{"network":{"neurons":[{"id":"a","helper":"search"},{"id":"b","helper":"write"},{"id":"d","helper":"join","threshold":2}],"links":[{"from":"a","to":"b"},{"from":"a","to":"d"},{"from":"b","to":"d"}],"entry":"a","exit":"d"},"input":1}}},
+    {"type":"answer","t":15,"id":"#2","from":"team","to":["s"],"trace":"#1","replyTo":"#1","hops":1,"payload":{"type":"text","text":"joined"}},
+    {"type":"finished","t":15,"trace":"#1","status":"done"}
+  ]
+}

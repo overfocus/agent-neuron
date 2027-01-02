@@ -1,0 +1,24 @@
+{
+  "version": "1.1",
+  "name": "refuses-a-helpers-file-of-1-0",
+  "description": "A helpers file is of version 0 or at least \"1.1\" (2.12): \"1.0\" is refused.",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "team",
+      "network": {
+        "helpers": "helpers.json",
+        "most": 3
+      }
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "team"
+    }
+  ]
+}

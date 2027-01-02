@@ -1,0 +1,11 @@
+{
+  "version": "1.1",
+  "helpers": {
+    "step": {
+      "neuron": "step.neuron.json"
+    },
+    "write": {
+      "neuron": "write.neuron.json"
+    }
+  }
+}

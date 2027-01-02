@@ -1,0 +1,11 @@
+{
+  "fixture": 0,
+  "description": "A plan neuron's `helper` is a name on the list; a value that is not a string names no helper, and the plan is refused with code `plan` (2.12).",
+  "inputs": [
+    {"at":0,"source":"s","payload":{"network":{"neurons":[{"id":"a","helper":5}],"links":[],"entry":"a","exit":"a"},"input":1}}
+  ],
+  "expect": [
+    {"type":"signal","t":0,"id":"#1","from":"s","to":["team"],"trace":"#1","hops":0,"payload":{"type":"json","data":{"network":{"neurons":[{"id":"a","helper":5}],"links":[],"entry":"a","exit":"a"},"input":1}}},
+    {"type":"error","t":0,"id":"#1","from":"s","to":["team"],"trace":"#1","hops":0,"neuron":"team","message":"'a' names no helper","code":"plan","payload":{"type":"json","data":{"network":{"neurons":[{"id":"a","helper":5}],"links":[],"entry":"a","exit":"a"},"input":1}}}
+  ]
+}

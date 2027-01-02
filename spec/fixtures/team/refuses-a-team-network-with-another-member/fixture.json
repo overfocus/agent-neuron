@@ -1,0 +1,9 @@
+{
+  "fixture": 0,
+  "description": "A team's `network` object has exactly `helpers` and `most` (2.12): `size` is refused.",
+  "refuses": true,
+  "inputs": [
+    {"at":0,"source":"s","payload":{"network":{"neurons":[{"id":"a","helper":"search"}],"links":[],"entry":"a","exit":"a"},"input":1}}
+  ],
+  "expect": []
+}

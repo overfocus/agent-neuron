@@ -1,0 +1,30 @@
+{
+  "version": "1.1",
+  "name": "refuses-a-helper-costing-a-unit-the-team-lacks",
+  "description": "With a `cost` on the team, every helper costs something in units the team's cost names (10.1, 2.12): search costs cents, and the team's cost is in credits.",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "team",
+      "network": {
+        "helpers": "helpers.json",
+        "most": 3
+      },
+      "cost": {
+        "credits": 5
+      }
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "team"
+    }
+  ],
+  "budget": {
+    "credits": 10
+  }
+}
