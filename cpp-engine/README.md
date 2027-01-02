@@ -122,6 +122,14 @@ Flat networks of `source`, `run` and `serve` neurons on the virtual clock of CON
   nothing, or never, and a question withdrawn at a timeout or a cut has no process to stop, so
   only its `cancel` note follows. An `http` neuron is checked but never called: the scripted
   host does not run one (CONFORMANCE 9), so a run that reaches one is unsupported.
+- **Observers** (SPEC 8.5, 9; CONFORMANCE 6): a scripted observer is shown the outer network's
+  events with an id, and `finished`, never a note. Each rule fires once, on the first event whose
+  fields include every field of its `when`, and injects into its source `after` ms later, with an
+  `inject` note naming the event just before the injected signal; until then the injection is
+  still to come, so the run is not over. A fixture with an observer runs twice, with it and
+  without it, and the runner makes CONFORMANCE 6's checks: which list belongs to which run, the
+  same events before the first injection, and, when `independent`, nothing but the injected
+  traces added.
 - **A carried ground and its journal** (4.5.1, 4.5.2): a fixture's `journal` is checked whole
   (the house first and only first, its version, `net` and `evaporate` agreeing, every line of a
   known kind with its members), and the last `ground` line of each place is its entry, dated on
@@ -139,7 +147,7 @@ Flat networks of `source`, `run` and `serve` neurons on the virtual clock of CON
 `check` reads the JSON strictly (SPEC 2: no repeated name, no `01`, UTF-8) and applies the schema's
 rules and those of 2.7 that these kinds need, the format's minor (2.1.1) included.
 
-**545 of the 553 fixtures pass, and none of those it runs fails; so do all 10 probes.** The other 8 use something it
+**552 of the 553 fixtures pass, and none of those it runs fails; so do all 10 probes.** The other one uses something it
 does not run yet. The engine says so, `unsupported: <feature>`, and never passes such a fixture,
 not even one that expects a refusal: a refusal must be for the fixture's reason. It looks for
 unsupported features in the whole file before it checks a rule, so a refusal can't pass for a
@@ -148,8 +156,10 @@ it the to-do list:
 
 | Feature | Fixtures |
 |---|---|
-| observers | 7 |
 | a level 0 reply with `to`, which CONFORMANCE 5.2 does not have | 1 |
+
+That fixture has since been fixed on `dev` (its neuron is a `serve` one now), and against the
+fixtures there the engine passes every one.
 
 These figures move as features land.
 

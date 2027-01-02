@@ -323,6 +323,46 @@ private:
             c_.sink(copy);
         } catch (...) {
         }
+        observe(ev);
+    }
+
+    // ---- the observer (SPEC 9, CONFORMANCE 6) ------------------------------------
+
+    std::vector<bool> fired_;
+
+    void observe(const Json& ev) {
+        const auto& rules = c_.options.observer;
+        if (rules.empty()) return;
+        // Shown: the events with an id, and `finished`; never a note.
+        const Json* type = ev.find("type");
+        bool shown = ev.has("id") || (type && type->is_string() && type->as_string() == "finished");
+        if (!shown) return;
+        fired_.resize(rules.size());
+        for (size_t r = 0; r < rules.size(); r++) {
+            if (fired_[r]) continue;
+            bool covers = rules[r].when.is_object();
+            for (const auto& [k, v] : rules[r].when.members()) {
+                const Json* have = ev.find(k);
+                covers = covers && have && *have == v;
+            }
+            if (!covers) continue;
+            fired_[r] = true;
+            std::string trigger = ev.find("id") ? ev.find("id")->as_string() : ev.find("trace")->as_string();
+            const ObserverRule* rule = &rules[r];
+            c_.injections++;  // still to come: the run is not over (6.2 rule 6)
+            schedule(c_.now + rule->after, [this, rule, trigger] {
+                c_.injections--;
+                auto src = net_.index(rule->source);
+                if (!src || net_.neurons[*src].kind != Kind::Source) throw HarnessFailure("the observer injects into no source " + rule->source);
+                emit(Json::object({{"type", "note"}, {"t", Json(c_.now)}, {"neuron", rule->source}, {"what", "inject"}, {"trigger", trigger}}));
+                Injection in;
+                in.source = rule->source;
+                in.payload = rule->payload;
+                in.replaces = rule->replaces;
+                std::string root = inject(in);
+                if (c_.options.injected) c_.options.injected->push_back(root);
+            });
+        }
     }
 
     std::string new_id() { return "s" + std::to_string(++c_.ids); }
@@ -801,7 +841,7 @@ private:
         return to;
     }
 
-    void inject(const Injection& in) {
+    std::string inject(const Injection& in) {
         auto src = *net_.index(in.source);
         auto s = std::make_shared<Sig>();
         s->id = new_id();
@@ -820,6 +860,7 @@ private:
                 for (const auto& [u, v] : in.budget->members()) pool[u] = v.as_int();
         }
         send(s);
+        return s->trace;
     }
 
     // A signal is reported, then the drops of the work it made stale, then each delivery (SPEC 6.2 rule 2).

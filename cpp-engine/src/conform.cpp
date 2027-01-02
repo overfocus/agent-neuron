@@ -26,7 +26,7 @@ Outcome fail(std::string why) { return {Outcome::Status::Fail, std::move(why), f
 const std::set<std::string> kFixtureFields = {"fixture",  "description", "network", "notes",  "finished", "streamFails", "pending", "pingEvery",
                                               "refuses",  "inputs",      "script",  "observer", "expect", "expectWithout", "independent",
                                               "journal",  "expectJournal"};
-const std::set<std::string> kLaterFixtureFields = {"observer", "expectWithout", "independent"};
+const std::set<std::string> kLaterFixtureFields = {};
 
 bool flag(const Json& fx, const char* name) {
     const Json* v = fx.find(name);
@@ -51,6 +51,54 @@ std::vector<Injection> read_inputs(const Json& list) {
         }
         if (const Json* b = i.find("budget")) in.budget = *b;
         out.push_back(std::move(in));
+    }
+    return out;
+}
+
+// CONFORMANCE 6: {"when": {...}, "inject": {"after", "source", "payload", "replaces"?}}.
+std::vector<ObserverRule> read_observer(const Json* o) {
+    std::vector<ObserverRule> out;
+    if (!o) return out;
+    if (!o->is_array()) throw HarnessFailure("observer must be a list of rules");
+    for (const auto& r : o->items()) {
+        const Json* when = r.is_object() ? r.find("when") : nullptr;
+        const Json* inj = r.is_object() ? r.find("inject") : nullptr;
+        if (!when || !when->is_object() || !inj || !inj->is_object()) throw HarnessFailure("an observer rule needs when and inject");
+        const Json *after = inj->find("after"), *source = inj->find("source"), *payload = inj->find("payload");
+        if (!after || !after->is_integer() || after->as_number() < 0 || !source || !source->is_string() || !payload)
+            throw HarnessFailure("an observer's inject needs after, source and payload");
+        ObserverRule rule;
+        rule.when = *when;
+        rule.after = after->as_int();
+        rule.source = source->as_string();
+        rule.payload = *payload;
+        if (const Json* k = inj->find("replaces")) {
+            if (!k->is_string()) throw HarnessFailure("an observer's replaces must be a string");
+            rule.replaces = k->as_string();
+        }
+        out.push_back(std::move(rule));
+    }
+    return out;
+}
+
+void normalise(std::vector<Json>& events);
+
+// Two runs' events, each normalised on its own (CONFORMANCE 3.2), the same exactly: empty, or
+// what differs.
+std::string same_runs(std::vector<Json> a, std::vector<Json> b) {
+    normalise(a);
+    normalise(b);
+    if (a.size() != b.size()) return std::to_string(a.size()) + " events against " + std::to_string(b.size());
+    for (size_t i = 0; i < a.size(); i++)
+        if (!(a[i] == b[i])) return "event " + std::to_string(i + 1) + ": " + a[i].dump() + " against " + b[i].dump();
+    return "";
+}
+
+std::vector<Json> without_notes(const std::vector<Json>& events) {
+    std::vector<Json> out;
+    for (const auto& e : events) {
+        const Json* t = e.find("type");
+        if (!(t && t->is_string() && t->as_string() == "note")) out.push_back(e);
     }
     return out;
 }
@@ -175,12 +223,17 @@ Outcome run_fixture(const fs::path& dir) {
             if (fx.has(k)) throw Unsupported("the fixture field " + k);
         std::string file = fx.find("network") && fx.find("network")->is_string() ? fx.find("network")->as_string() : "network.json";
         std::vector<Injection> inputs = read_inputs(*fx.find("inputs"));
-        Script script = read_script(fx.find("script"));
+        std::vector<ObserverRule> rules = read_observer(fx.find("observer"));
+        const Json* expect_without = fx.find("expectWithout");
+        if (expect_without && !expect_without->is_array()) throw HarnessFailure("expectWithout must be an array");
 
-        std::vector<Json> events, appended;
-        try {
-            Network net = load_network((dir / file).string());
-            // CONFORMANCE 3.6: the consumer keeps a copy, then alters what it was given.
+        // One run, with the observer or without it (CONFORMANCE 6): its events, checked against
+        // the live stream, the traces it injected, and the journal lines it appended.
+        struct Run {
+            std::vector<Json> events, appended;
+            std::vector<std::string> injected;
+        };
+        auto one_run = [&](const Network& net, bool with_observer, Run& run) -> std::optional<Outcome> {
             std::vector<Json> copies;
             Sink sink = [&](Json& e) {
                 copies.push_back(e);
@@ -195,11 +248,29 @@ Outcome run_fixture(const fs::path& dir) {
                 options.journal = j->items();
             }
             if (fx.has("expectJournal") && !fx.has("journal")) throw HarnessFailure("expectJournal needs journal");
-            options.appended = &appended;
-            events = run_virtual(net, inputs, std::move(script), sink, options);
-            if (copies.size() != events.size()) return fail("the live stream had " + std::to_string(copies.size()) + " events, the run " + std::to_string(events.size()));
-            for (size_t i = 0; i < events.size(); i++)
-                if (!(copies[i] == events[i])) return fail("live stream event " + std::to_string(i + 1) + " differs: " + copies[i].dump());
+            options.appended = &run.appended;
+            if (with_observer) options.observer = rules;
+            options.injected = &run.injected;
+            run.events = run_virtual(net, inputs, read_script(fx.find("script")), sink, options);
+            if (copies.size() != run.events.size())
+                return fail("the live stream had " + std::to_string(copies.size()) + " events, the run " + std::to_string(run.events.size()));
+            for (size_t i = 0; i < run.events.size(); i++)
+                if (!(copies[i] == run.events[i])) return fail("live stream event " + std::to_string(i + 1) + " differs: " + copies[i].dump());
+            return std::nullopt;
+        };
+
+        std::vector<Json> events, appended;
+        std::optional<Network> loaded;
+        std::vector<std::string> injected;
+        try {
+            Network net = load_network((dir / file).string());
+            // CONFORMANCE 3.6: the consumer keeps a copy, then alters what it was given.
+            Run first;
+            if (auto bad = one_run(net, true, first)) return *bad;
+            events = std::move(first.events);
+            appended = std::move(first.appended);
+            injected = std::move(first.injected);
+            loaded = std::move(net);
         } catch (const Invalid& e) {
             if (refuses) return {};
             return fail(std::string("the engine refused to start: ") + e.what());
@@ -208,7 +279,7 @@ Outcome run_fixture(const fs::path& dir) {
             return fail(std::string("the engine refused to start: ") + e.what());
         }
         if (refuses) return fail("the engine started; it must refuse");
-        Outcome o = compare(*expect, std::move(events), flag(fx, "notes"), flag(fx, "finished"));
+        Outcome o = compare(*expect, events, flag(fx, "notes"), flag(fx, "finished"));
         if (o.status != Outcome::Status::Pass) return o;
         // The lines the run appended, in order, each whole (SPEC 4.5.2).
         if (const Json* ej = fx.find("expectJournal")) {
@@ -220,6 +291,45 @@ Outcome run_fixture(const fs::path& dir) {
                 if (!(want[i] == appended[i])) return fail("journal line " + std::to_string(i + 1) + " is " + appended[i].dump() + ", expected " + want[i].dump());
             }
         }
+        // CONFORMANCE 6: the run without the observer, when it has rules or the fixture pins
+        // a list for that run.
+        if (!fx.has("observer") && !expect_without) return o;
+        Run second;
+        try {
+            if (auto bad = one_run(*loaded, false, second)) return fail("the run without the observer: " + bad->detail);
+        } catch (const Refused& e) {
+            return fail(std::string("the run without the observer was refused: ") + e.what());
+        }
+        // Which list belongs to which run: expectWithout when there is one; expect only for an
+        // observer with no rules; otherwise the two checks below alone.
+        if (expect_without || rules.empty()) {
+            Outcome w = compare(expect_without ? *expect_without : *expect, second.events, flag(fx, "notes"), flag(fx, "finished"));
+            if (w.status != Outcome::Status::Pass) return fail("the run without the observer: " + w.detail);
+        }
+        if (rules.empty()) return o;
+        // The events before the first inject note are identical in both runs (notes left out).
+        size_t split = events.size();
+        for (size_t i = 0; i < events.size(); i++) {
+            const Json* what = events[i].find("what");
+            if (what && what->is_string() && what->as_string() == "inject") {
+                split = i;
+                break;
+            }
+        }
+        std::vector<Json> head(events.begin(), events.begin() + static_cast<long>(split));
+        std::vector<Json> other(second.events.begin(), second.events.begin() + static_cast<long>(std::min(split, second.events.size())));
+        if (auto d = same_runs(without_notes(head), without_notes(other)); !d.empty())
+            return fail("the runs differ before the first inject note: " + d);
+        if (!flag(fx, "independent") && !injected.empty()) return o;
+        // Removing the events of the injected traces leaves exactly the run without the observer.
+        std::vector<Json> kept;
+        for (const auto& e : without_notes(events)) {
+            const Json* t = e.find("trace");
+            if (t && t->is_string() && std::find(injected.begin(), injected.end(), t->as_string()) != injected.end()) continue;
+            kept.push_back(e);
+        }
+        if (auto d = same_runs(kept, without_notes(second.events)); !d.empty())
+            return fail((injected.empty() ? "the runs differ although nothing was injected: " : "the injected traces do not add only their own: ") + d);
         return o;
     } catch (const Unsupported& e) {
         Outcome o = fail(e.what());
