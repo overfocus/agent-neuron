@@ -25,7 +25,7 @@ struct Unsupported : std::runtime_error {
     explicit Unsupported(const std::string& what) : std::runtime_error("unsupported: " + what) {}
 };
 
-enum class Kind { Source, Run, Serve, Network };
+enum class Kind { Source, Run, Serve, Http, Human, Network };
 
 // SPEC 10.1: units to amounts, in the order they were written (a refusal names the first short one).
 using Units = std::vector<std::pair<std::string, int64_t>>;

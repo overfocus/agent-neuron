@@ -116,6 +116,12 @@ Flat networks of `source`, `run` and `serve` neurons on the virtual clock of CON
   cost; its helpers keep their files' options and go by their names on the list
   (`team/search`), so a helper's `maxInflight` counts every call of the team. The places of
   `maxInflight` are now one count for the whole run, with one arrival order.
+- **People and endpoints** (3.3, 3.4): `human` and `http` neurons are checked by the options
+  SPEC 2.4 gives each kind, inline, in their own files, and as a team's helpers. A person is
+  scripted as CONFORMANCE 5.5 says: asked when the call starts, answering with a text, with
+  nothing, or never, and a question withdrawn at a timeout or a cut has no process to stop, so
+  only its `cancel` note follows. An `http` neuron is checked but never called: the scripted
+  host does not run one (CONFORMANCE 9), so a run that reaches one is unsupported.
 - **A carried ground and its journal** (4.5.1, 4.5.2): a fixture's `journal` is checked whole
   (the house first and only first, its version, `net` and `evaporate` agreeing, every line of a
   known kind with its members), and the last `ground` line of each place is its entry, dated on
@@ -133,7 +139,7 @@ Flat networks of `source`, `run` and `serve` neurons on the virtual clock of CON
 `check` reads the JSON strictly (SPEC 2: no repeated name, no `01`, UTF-8) and applies the schema's
 rules and those of 2.7 that these kinds need, the format's minor (2.1.1) included.
 
-**532 of the 553 fixtures pass, and none of those it runs fails; so do all 10 probes.** The other 21 use something it
+**545 of the 553 fixtures pass, and none of those it runs fails; so do all 10 probes.** The other 8 use something it
 does not run yet. The engine says so, `unsupported: <feature>`, and never passes such a fixture,
 not even one that expects a refusal: a refusal must be for the fixture's reason. It looks for
 unsupported features in the whole file before it checks a rule, so a refusal can't pass for a
@@ -142,7 +148,6 @@ it the to-do list:
 
 | Feature | Fixtures |
 |---|---|
-| `human` and `http` neurons, among them two teams' | 13 |
 | observers | 7 |
 | a level 0 reply with `to`, which CONFORMANCE 5.2 does not have | 1 |
 

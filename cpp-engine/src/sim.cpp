@@ -1175,6 +1175,8 @@ private:
             start_composed(w);
             return;
         }
+        // CONFORMANCE 9: the scripted host does not run http neurons.
+        if (net_.neurons[w.neuron].kind == Kind::Http) throw Unsupported("a call of an http neuron");
         if (!reserve(w)) return;  // refused: no place taken, no program started (10.3, 6.2 rule 9)
         if (net_.neurons[w.neuron].effect) mark_effect(w.trace);
         const ScriptCall& c = script_entry(w, input_value(w));
@@ -1205,6 +1207,14 @@ private:
     // True when the group is gone at once.
     bool terminate(Work& w) {
         cancel(w.timeout);
+        // A person has no process group: the question is withdrawn, and nothing is left (3.4).
+        if (net_.neurons[w.neuron].kind == Kind::Human) {
+            w.alive = false;
+            cancel(w.reply);
+            commit(w);
+            release(w);
+            return true;
+        }
         note(w.neuron, "term");  // the process is alive: the call was running
         if (!w.entry->ignore_term) {
             w.alive = false;
@@ -1822,6 +1832,15 @@ std::vector<Json> run_virtual(const Network& net, const std::vector<Injection>& 
     for (const auto& [id, prog] : script) {
         const Neuron* n = find(net, id);
         bool serve = n && n->kind == Kind::Serve;
+        // CONFORMANCE 5.5: a person answers with a text, with nothing, or never.
+        if (n && n->kind == Kind::Human) {
+            for (const auto& c : prog.calls) {
+                const Json& r = c.reply;
+                bool ok = r.members().size() == 1 && ((r.find("answer") && r.find("answer")->is_string()) || r.has("quiet") || r.has("hang"));
+                if (!ok) throw HarnessFailure("a person replies with text, nothing or never, not " + r.dump());
+            }
+            continue;
+        }
         for (const auto& c : prog.calls)
             for (const auto& [k, v] : c.reply.members()) {
                 (void)v;

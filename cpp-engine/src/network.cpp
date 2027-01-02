@@ -193,40 +193,60 @@ struct Fields {
 
 const std::set<std::string> kKinds = {"source", "run", "serve", "http", "human", "network", "neuron"};
 
+const char* kind_field(Kind k) {
+    switch (k) {
+        case Kind::Serve: return "serve";
+        case Kind::Http: return "http";
+        case Kind::Human: return "human";
+        case Kind::Network: return "network";
+        default: return "run";
+    }
+}
+
+// SPEC 2.4: the options each kind of neuron has ("On" in the table; 2.11 for count).
+std::set<std::string> options_of(Kind k) {
+    std::set<std::string> o = {"maxHops", "timeout", "cost"};
+    auto on = [&](std::initializer_list<Kind> kinds, std::initializer_list<const char*> names) {
+        if (std::find(kinds.begin(), kinds.end(), k) != kinds.end()) o.insert(names.begin(), names.end());
+    };
+    using K = Kind;
+    on({K::Run, K::Serve, K::Http, K::Human}, {"threshold", "within"});
+    on({K::Serve}, {"silence"});
+    on({K::Run, K::Serve}, {"env", "cwd", "claims"});
+    on({K::Run, K::Serve, K::Http, K::Human, K::Network}, {"effect"});
+    on({K::Run, K::Serve, K::Network}, {"may"});
+    on({K::Run, K::Http, K::Network}, {"maxInflight"});
+    on({K::Run, K::Serve, K::Http, K::Network}, {"each", "retry"});
+    on({K::Run, K::Serve, K::Http}, {"count", "gather"});
+    return o;
+}
+
 Fields fields_of(Side side, Kind kind) {
     // SPEC 2.4: a composed neuron's options; `threshold` and `within` are not allowed on it.
     if (kind == Kind::Network)
         return Fields{{"id", "description", "at", "network", "maxHops", "timeout", "effect", "may", "maxInflight", "each", "retry", "cost"}, {}, {}};
+    const auto own = options_of(kind);
+    auto with = [&](Fields f, std::initializer_list<const char*> options) {
+        for (const char* o : options)
+            if (own.count(o)) f.allowed.insert(o);
+        return f;
+    };
     switch (side) {
         case Side::Inline: {
-            Fields f{{"id", "description", "at", "threshold", "within", "maxHops", "timeout", "env", "cwd", "may", "count", "retry", "effect", "gather", "each",
-                      "cost", "claims"},
-                     {},
-                     {"args", "share"}};
-            f.allowed.insert(kind == Kind::Serve ? "serve" : "run");
-            // maxInflight is not allowed on serve: the program says its own in `ready` (SPEC 2.4).
-            f.allowed.insert(kind == Kind::Serve ? "silence" : "maxInflight");
+            Fields f{{"id", "description", "at", kind_field(kind)}, {}, {"args", "share"}};
+            f.allowed.insert(own.begin(), own.end());
             return f;
         }
         case Side::File: {
-            Fields f{{"$schema", "version", "description", "timeout", "env", "cwd", "may", "retry", "effect", "each"}, {}, {"cost", "claims"}};
-            f.allowed.insert(kind == Kind::Serve ? "serve" : "run");
-            if (kind == Kind::Serve) {
-                f.allowed.insert("silence");
-                f.allowed.insert("share");
-            } else {
-                f.allowed.insert("maxInflight");
-            }
+            // SPEC 2.10: the neuron's own options; what depends on where it stands is the entry's.
+            Fields f = with(Fields{{"$schema", "version", "description", kind_field(kind)}, {}, {"cost", "claims"}},
+                            {"timeout", "env", "cwd", "may", "retry", "effect", "each", "silence", "maxInflight"});
+            if (kind == Kind::Serve) f.allowed.insert("share");
             return f;
         }
-        case Side::Entry: {
-            Fields f{{"id", "description", "at", "neuron", "threshold", "within", "maxHops", "timeout", "env", "may", "args", "count", "retry", "gather",
-                      "cost", "claims"},
-                     {},
-                     {"cwd", "effect", "each", "share", "source", "run", "serve", "http", "human", "network"}};
-            f.allowed.insert(kind == Kind::Serve ? "silence" : "maxInflight");
-            return f;
-        }
+        case Side::Entry:
+            return with(Fields{{"id", "description", "at", "neuron", "args"}, {}, {"cwd", "effect", "each", "share", "source", "run", "serve", "http", "human", "network"}},
+                        {"threshold", "within", "maxHops", "timeout", "env", "may", "count", "retry", "gather", "cost", "claims", "silence", "maxInflight"});
     }
     return {};
 }
@@ -255,7 +275,7 @@ struct Shaping {
 // Reads the fields of one side into `out` and `w`; each value is checked by the rules of 2.4.
 void read_fields(const Json& obj, Side side, Kind kind, const Version& version, const std::string& where, Neuron& out, Written& w) {
     Fields f = fields_of(side, kind);
-    const std::string kind_name = kind == Kind::Serve ? "serve" : kind == Kind::Network ? "network" : "run";
+    const std::string kind_name = kind_field(kind);
     for (const auto& [k, v] : obj.members()) {
         if (f.later.count(k)) throw Unsupported("the option " + k);
         if (!f.allowed.count(k)) throw Invalid(where + ": " + k + " is not allowed here");
@@ -267,6 +287,12 @@ void read_fields(const Json& obj, Side side, Kind kind, const Version& version, 
         } else if (k == "at") {
             need_minor(version, 0, 3, "at");
             check_at(v, where);
+        } else if (k == kind_name && kind == Kind::Human) {
+            if (!(v.is_bool() && v.as_bool())) throw Invalid(where + ": human must be true");
+        } else if (k == kind_name && kind == Kind::Http) {
+            // SPEC 2.3: an http:// or https:// URL, a literal.
+            static const std::regex url(R"(^https?://[^\s/?#]+[^\s]*$)");
+            if (!is_literal(v) || !std::regex_match(v.as_string(), url)) throw Invalid(where + ": http must be an http:// or https:// URL");
         } else if (k == kind_name) {
             out.command = literals(v, where + ": " + kind_name);
         } else if (k == "threshold") {
@@ -278,7 +304,8 @@ void read_fields(const Json& obj, Side side, Kind kind, const Version& version, 
         } else if (k == "timeout") {
             // SPEC 2.4: a day on run; a week on serve with silence, an hour without (checked below).
             // On network, the whole composed call: at most a week.
-            w.timeout = int_in(v, where + ": timeout", 1, kind == Kind::Run ? 86400000 : 604800000);
+            bool day = kind == Kind::Run || kind == Kind::Http || kind == Kind::Human;
+            w.timeout = int_in(v, where + ": timeout", 1, day ? 86400000 : 604800000);
         } else if (k == "silence") {
             need_minor(version, 0, 16, "silence");
             w.silence = int_in(v, where + ": silence", 1, 3600000);
@@ -414,8 +441,7 @@ Neuron read_entry(const Json& n, const Version& version, const fs::path& dir, co
     Version fversion = read_version(file.find("version"), 6, fwhere);
     auto kind = file_kind(file);
     if (!kind) throw Invalid(fwhere + ": a neuron file has exactly one of run, serve, http and human");
-    if (*kind == "http" || *kind == "human") throw Unsupported("the kind " + *kind);
-    Kind k = *kind == "serve" ? Kind::Serve : Kind::Run;
+    Kind k = *kind == "serve" ? Kind::Serve : *kind == "http" ? Kind::Http : *kind == "human" ? Kind::Human : Kind::Run;
     out.kind = k;
 
     Written fw, ew;
@@ -583,8 +609,6 @@ Neuron read_neuron(const Json& n, const Version& version, const fs::path& dir, s
     }
     if (n.has("neuron")) return read_entry(n, version, dir, where, out, shaping);
     if (kinds != 1) throw Invalid(where + " must have exactly one kind field");
-    for (const char* k : {"http", "human"})
-        if (n.has(k)) throw Unsupported(std::string("the kind ") + k);
     if (const Json* inside = n.find("network")) {
         if (inside->is_object()) return read_team(n, *inside, version, dir, where, out);
         // SPEC 2.6: that whole network is one neuron.
@@ -641,7 +665,7 @@ Neuron read_neuron(const Json& n, const Version& version, const fs::path& dir, s
         return out;
     }
 
-    out.kind = n.has("serve") ? Kind::Serve : Kind::Run;
+    out.kind = n.has("serve") ? Kind::Serve : n.has("http") ? Kind::Http : n.has("human") ? Kind::Human : Kind::Run;
     Written w;
     read_fields(n, Side::Inline, out.kind, version, where, out, w);
     if (w.timeout) out.timeout = *w.timeout;
@@ -696,32 +720,11 @@ void scan_unsupported(const Json& file, const fs::path& dir) {
             if (!n.is_object()) continue;
             const Json* path = n.find("neuron");
             Side side = path ? Side::Entry : Side::Inline;
-            for (const char* k : {"http", "human"})
-                if (n.has(k) && side == Side::Inline) throw Unsupported(std::string("the kind ") + k);
-            if (const Json* v = n.find("network"); v && v->is_object()) {
-                // SPEC 2.12: the helpers' files are neuron files too.
-                const Json* rel = v->find("helpers");
-                if (!rel || !rel->is_string() || rel->as_string().empty()) continue;
-                fs::path list_path = lexical(dir, *rel);
-                auto list = read_quietly(list_path);
-                const Json* hs = list && list->is_object() ? list->find("helpers") : nullptr;
-                if (!hs || !hs->is_object()) continue;
-                for (const auto& [name, e] : hs->members()) {
-                    (void)name;
-                    const Json* np = e.is_object() ? e.find("neuron") : nullptr;
-                    if (!np || !np->is_string()) continue;
-                    auto f = read_quietly(beside(list_path.parent_path(), *np));
-                    auto fk = f && f->is_object() ? file_kind(*f) : std::nullopt;
-                    if (fk && (*fk == "http" || *fk == "human")) throw Unsupported("the kind " + *fk);
-                }
-                continue;
-            }
-            Kind kind = n.has("serve") ? Kind::Serve : n.has("network") ? Kind::Network : Kind::Run;
+            if (const Json* v = n.find("network"); v && v->is_object()) continue;
+            Kind kind = n.has("serve") ? Kind::Serve : n.has("network") ? Kind::Network : n.has("http") ? Kind::Http : n.has("human") ? Kind::Human : Kind::Run;
             if (path && path->is_string())
                 if (auto f = read_quietly(beside(dir, *path)); f && f->is_object()) {
-                    auto fk = file_kind(*f);
-                    if (fk && (*fk == "http" || *fk == "human")) throw Unsupported("the kind " + *fk);
-                    if (fk) kind = *fk == "serve" ? Kind::Serve : Kind::Run;
+                    if (auto fk = file_kind(*f)) kind = *fk == "serve" ? Kind::Serve : *fk == "http" ? Kind::Http : *fk == "human" ? Kind::Human : Kind::Run;
                     for (const auto& k : fields_of(Side::File, kind).later)
                         if (f->has(k)) throw Unsupported("the option " + k);
                 }
@@ -993,11 +996,14 @@ std::variant<Plan, std::string> judged(const Neuron& team_neuron, const Json& gi
         if (!name || !name->is_string()) return who + " names no helper";
         auto at = std::find_if(team.helpers.begin(), team.helpers.end(), [&](const Neuron& h) { return h.id == name->as_string(); });
         if (at == team.helpers.end()) return who + " names '" + utf8_prefix(name->as_string(), 64) + "', which is not on the approved list";
-        // The rules on options by kind are those of any neuron of that kind.
         Json one = Json::object();
         for (const auto& [k, x] : n.members())
             if (k != "helper") one.set(k, x);
-        one.set("run", Json::array({Json("helper")}));
+        // The rules on options by kind are those of the helper's kind (2.4).
+        const Kind hk = at->kind;
+        if (hk == Kind::Human) one.set("human", Json(true));
+        else if (hk == Kind::Http) one.set("http", Json("http://helper"));
+        else one.set("run", Json::array({Json("helper")}));
         inline_neurons.push(one);
         helpers.push_back(static_cast<size_t>(at - team.helpers.begin()));
         if (id && id->is_string()) ids.insert(id->as_string());
