@@ -101,6 +101,18 @@ Flat networks of `source`, `run` and `serve` neurons on the virtual clock of CON
   over-long level 0 program, a crashed level 1 process and a protocol error claim nothing; a cut
   call's late reply may. A composed call commits what its inside measured, when every call
   inside is over and none that cost something was an estimate.
+- **The ground** (4.5): `ground` is checked by the schema's rules (a composed file has none, and
+  `deposit.by` names one declared neuron). A reply of the outer network whose payload has the
+  deposit's fields writes one place, the old value aged to the reply's instant first, and is one
+  `ground` event right after its answer; a sum that is not finite writes nothing. With `select`,
+  each forward whose reply names no `to` spends one word of the pinned generator and goes along
+  the one link the weights pick, or nowhere at a total of 0; with `each`, once per item.
+- **A carried ground and its journal** (4.5.1, 4.5.2): a fixture's `journal` is checked whole
+  (the house first and only first, its version, `net` and `evaporate` agreeing, every line of a
+  known kind with its members), and the last `ground` line of each place is its entry, dated on
+  this run's clock and never after its start. The run appends its `run` line at time zero and a
+  `ground` line for each write, which `expectJournal` compares. No file is read or written: the
+  virtual run keeps the lines in memory.
 - Three messages and notes follow the Rust engine where the texts leave room: a level 0 junk
   failure is `not JSON: ` and what the program printed (the SPEC's table says only that it starts
   `not JSON`), a level 1 one is `junk on stdout: ` and the line, and a level 1 `crash` reply
@@ -112,7 +124,7 @@ Flat networks of `source`, `run` and `serve` neurons on the virtual clock of CON
 `check` reads the JSON strictly (SPEC 2: no repeated name, no `01`, UTF-8) and applies the schema's
 rules and those of 2.7 that these kinds need, the format's minor (2.1.1) included.
 
-**473 of the 553 fixtures pass, and none of those it runs fails; so do all 10 probes.** The other 80 use something it
+**517 of the 553 fixtures pass, and none of those it runs fails; so do all 10 probes.** The other 36 use something it
 does not run yet. The engine says so, `unsupported: <feature>`, and never passes such a fixture,
 not even one that expects a refusal: a refusal must be for the fixture's reason. It looks for
 unsupported features in the whole file before it checks a rule, so a refusal can't pass for a
@@ -121,7 +133,6 @@ it the to-do list:
 
 | Feature | Fixtures |
 |---|---|
-| the ground and its journal | 44 |
 | teams (2.12) | 16 |
 | `human` and `http` neurons | 12 |
 | observers | 7 |

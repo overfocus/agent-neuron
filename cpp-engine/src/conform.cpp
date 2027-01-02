@@ -26,7 +26,7 @@ Outcome fail(std::string why) { return {Outcome::Status::Fail, std::move(why), f
 const std::set<std::string> kFixtureFields = {"fixture",  "description", "network", "notes",  "finished", "streamFails", "pending", "pingEvery",
                                               "refuses",  "inputs",      "script",  "observer", "expect", "expectWithout", "independent",
                                               "journal",  "expectJournal"};
-const std::set<std::string> kLaterFixtureFields = {"observer", "expectWithout", "independent", "journal", "expectJournal"};
+const std::set<std::string> kLaterFixtureFields = {"observer", "expectWithout", "independent"};
 
 bool flag(const Json& fx, const char* name) {
     const Json* v = fx.find(name);
@@ -177,7 +177,7 @@ Outcome run_fixture(const fs::path& dir) {
         std::vector<Injection> inputs = read_inputs(*fx.find("inputs"));
         Script script = read_script(fx.find("script"));
 
-        std::vector<Json> events;
+        std::vector<Json> events, appended;
         try {
             Network net = load_network((dir / file).string());
             // CONFORMANCE 3.6: the consumer keeps a copy, then alters what it was given.
@@ -189,6 +189,13 @@ Outcome run_fixture(const fs::path& dir) {
             };
             RunOptions options;
             if (const Json* pe = fx.find("pingEvery")) options.ping_every = pe->as_int();
+            // CONFORMANCE 2: `journal` is the carried ground; `expectJournal` needs it.
+            if (const Json* j = fx.find("journal")) {
+                if (!j->is_array()) throw HarnessFailure("journal must be an array");
+                options.journal = j->items();
+            }
+            if (fx.has("expectJournal") && !fx.has("journal")) throw HarnessFailure("expectJournal needs journal");
+            options.appended = &appended;
             events = run_virtual(net, inputs, std::move(script), sink, options);
             if (copies.size() != events.size()) return fail("the live stream had " + std::to_string(copies.size()) + " events, the run " + std::to_string(events.size()));
             for (size_t i = 0; i < events.size(); i++)
@@ -201,7 +208,19 @@ Outcome run_fixture(const fs::path& dir) {
             return fail(std::string("the engine refused to start: ") + e.what());
         }
         if (refuses) return fail("the engine started; it must refuse");
-        return compare(*expect, std::move(events), flag(fx, "notes"), flag(fx, "finished"));
+        Outcome o = compare(*expect, std::move(events), flag(fx, "notes"), flag(fx, "finished"));
+        if (o.status != Outcome::Status::Pass) return o;
+        // The lines the run appended, in order, each whole (SPEC 4.5.2).
+        if (const Json* ej = fx.find("expectJournal")) {
+            if (!ej->is_array()) throw HarnessFailure("expectJournal must be an array");
+            const auto& want = ej->items();
+            for (size_t i = 0; i < std::max(want.size(), appended.size()); i++) {
+                if (i >= appended.size()) return fail("journal line " + std::to_string(i + 1) + " is missing: expected " + want[i].dump());
+                if (i >= want.size()) return fail("journal line " + std::to_string(i + 1) + " is extra: " + appended[i].dump());
+                if (!(want[i] == appended[i])) return fail("journal line " + std::to_string(i + 1) + " is " + appended[i].dump() + ", expected " + want[i].dump());
+            }
+        }
+        return o;
     } catch (const Unsupported& e) {
         Outcome o = fail(e.what());
         o.unsupported = true;

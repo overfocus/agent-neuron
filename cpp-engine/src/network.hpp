@@ -65,11 +65,24 @@ struct Neuron {
     bool claims = false;
 };
 
+// SPEC 4.5: the ground. `on` and `add` name the payload fields a deposit reads; `by`, the one
+// neuron whose replies deposit.
+struct Ground {
+    bool deposit = false;
+    std::string on, add;
+    std::optional<std::string> by;
+    double evaporate = 0;
+    bool select = false;
+    double base = 1, power = 1;
+    uint32_t seed = 0;
+};
+
 struct Network {
     std::string name;
     std::vector<Neuron> neurons;
     std::optional<size_t> entry, exit;  // SPEC 2.6: required of a composed file
     std::optional<Units> budget;         // SPEC 10.1: the ceilings of each trace's pool
+    std::optional<Ground> ground;        // SPEC 4.5
     std::optional<size_t> index(const std::string& id) const;
 };
 

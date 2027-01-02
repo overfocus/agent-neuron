@@ -3,6 +3,7 @@
 #include "sim.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <deque>
 #include <memory>
 #include <set>
@@ -198,11 +199,15 @@ public:
                 }
             }
         }
+        if (net_.ground) rng_ = net_.ground->seed;
+        if (c_.options.journal) carry(*c_.options.journal);
         // CONFORMANCE 4.2: every serve program, in every composed instance, starts first.
         std::vector<std::tuple<Inst*, Proc*, int64_t>> started;
         int64_t zero = 0;
         start_procs(started, zero);
         for (auto [in, p, after] : started) in->became_ready(*p, after - zero);
+        // SPEC 4.5.2: at time zero the run's line, before any ground line of the run.
+        journal_line(Json::object({{"k", "run"}, {"start", Json(int64_t(0))}}));
         // CONFORMANCE 4.1: injections are set first, in the order listed.
         for (const auto& in : inputs) {
             Injection copy = in;
@@ -254,6 +259,10 @@ private:
     std::map<std::string, std::map<std::string, int64_t>> pools_;
     std::set<std::string> exhausted_;
     std::map<std::string, Books> books_;
+    // SPEC 4.5: each place's entry (v, at), and the generator's one 32-bit state. The outer
+    // network's only: the inside of a composed neuron is sealed.
+    std::map<std::string, std::pair<double, int64_t>> places_;
+    uint32_t rng_ = 0;
     // SPEC 2.4 maxInflight: the places each limited neuron holds, those given back in this step,
     // and the calls waiting for one, of every neuron, in the order they arrived.
     std::map<size_t, int64_t> in_use_;
@@ -395,6 +404,106 @@ private:
         Json e = Json::object({{"type", "note"}, {"t", Json(c_.now)}, {"neuron", net_.neurons[neuron].id}, {"what", what}});
         for (const auto& [k, v] : extra.members()) e.set(k, v);
         emit(std::move(e));
+    }
+
+    // ---- the ground (SPEC 4.5) -------------------------------------------------------
+
+    void journal_line(Json line) {
+        if (c_.options.journal && c_.options.appended) c_.options.appended->push_back(std::move(line));
+    }
+
+    // SPEC 4.5.1: the lines of a carried ground are checked whole, then the last ground line of
+    // each place is its entry, its `at` on this run's clock (the start is wall instant 0), never after it.
+    void carry(const std::vector<Json>& lines) {
+        if (!net_.ground) throw Refused("a carried ground, and the network declares no ground");
+        if (net_.name.empty()) throw Refused("a carried ground, and the network has no name");
+        if (lines.empty()) throw Refused("a carried ground with no house line");
+        auto need = [](const Json& l, const char* m, bool ok) {
+            if (!ok) throw Refused(std::string("a journal line without a fitting ") + m + ": " + l.dump());
+        };
+        for (size_t i = 0; i < lines.size(); i++) {
+            const Json& l = lines[i];
+            const Json* k = l.is_object() ? l.find("k") : nullptr;
+            if (!k || !k->is_string()) throw Refused("a journal line that is not an object with a kind: " + l.dump());
+            const std::string& kind = k->as_string();
+            if ((i == 0) != (kind == "house")) throw Refused(i == 0 ? "a journal whose first line is not a house" : "a second house line");
+            if (kind == "house") {
+                const Json *v = l.find("v"), *id = l.find("id"), *n = l.find("net"), *e = l.find("evaporate");
+                need(l, "v", v && v->is_integer());
+                need(l, "id", id && id->is_string());
+                need(l, "net", n && n->is_string());
+                need(l, "evaporate", e && e->is_number());
+                if (v->as_number() != 1) throw Refused("a journal of version " + v->dump());
+                if (n->as_string() != net_.name) throw Refused("a journal for the network " + n->as_string());
+                if (e->as_number() != net_.ground->evaporate) throw Refused("a journal written under another evaporate");
+            } else if (kind == "run") {
+                const Json* s = l.find("start");
+                need(l, "start", s && s->is_integer());
+            } else if (kind == "ground") {
+                const Json *p = l.find("place"), *v = l.find("v"), *at = l.find("at");
+                need(l, "place", p && p->is_string());
+                need(l, "v", v && v->is_number());
+                need(l, "at", at && at->is_integer());
+            } else {
+                throw Refused("a journal line of the kind " + kind);
+            }
+        }
+        for (const auto& l : lines)
+            if (l.find("k")->as_string() == "ground")
+                places_[l.find("place")->as_string()] = {l.find("v")->as_number(), std::min<int64_t>(0, l.find("at")->as_int())};
+    }
+
+    // An entry's effective value at t: v·exp(-evaporate·(t − at)/1000); absent, 0.
+    double effective(const std::string& place) const {
+        auto it = places_.find(place);
+        if (it == places_.end()) return 0;
+        return it->second.first * std::exp(-net_.ground->evaporate * static_cast<double>(c_.now - it->second.second) / 1000.0);
+    }
+
+    // SPEC 4.5 Deposit: the payload's `on` (a string) and `add` (a finite number), from the
+    // neuron `by` names if it names one, is one write and one ground event; an aged sum that is
+    // not finite writes nothing.
+    void deposit(size_t neuron, const Json& payload, const std::string& cause) {
+        if (parent_ || !net_.ground || !net_.ground->deposit || !payload.is_object()) return;
+        const Ground& g = *net_.ground;
+        const Json *on = payload.find(g.on), *add = payload.find(g.add);
+        if (!on || !on->is_string() || !add || !add->is_number()) return;
+        if (g.by && *g.by != net_.neurons[neuron].id) return;
+        const std::string& place = on->as_string();
+        double v = places_.count(place) ? effective(place) + add->as_number() : add->as_number();
+        if (!std::isfinite(v)) return;
+        places_[place] = {v, c_.now};
+        journal_line(Json::object({{"k", "ground"}, {"place", place}, {"v", Json(v)}, {"at", Json(c_.now)}}));
+        emit(Json::object({{"type", "ground"}, {"t", Json(c_.now)}, {"place", place}, {"v", Json(v)}, {"cause", cause}}));
+    }
+
+    bool selects() const { return !parent_ && net_.ground && net_.ground->select; }
+
+    // SPEC 4.5 Selection: one word of the pinned generator, whatever the outcome, then the link
+    // whose cumulative weight max(0, base + value)^power first exceeds u·total; none at a total of 0.
+    std::optional<std::string> draw(size_t n) {
+        uint32_t s = rng_ + 0x6D2B79F5u;
+        rng_ = s;
+        uint32_t t = (s ^ (s >> 15)) * (s | 1u);
+        t = t ^ (t + (t ^ (t >> 7)) * (t | 61u));
+        uint32_t word = t ^ (t >> 14);
+        double u = static_cast<double>(word) / 4294967296.0;
+        const auto& out = net_.neurons[n].out;
+        if (out.empty()) return std::nullopt;
+        std::vector<double> weights;
+        double total = 0;
+        for (size_t link : out) {
+            double w = std::pow(std::max(0.0, net_.ground->base + effective(net_.neurons[link].id)), net_.ground->power);
+            weights.push_back(w);
+            total += w;
+        }
+        if (total == 0) return std::nullopt;
+        double bound = u * total, cum = 0;
+        for (size_t i = 0; i < out.size(); i++) {
+            cum += weights[i];
+            if (cum > bound) return net_.neurons[out[i]].id;
+        }
+        return net_.neurons[out.back()].id;
     }
 
     // ---- budgets (SPEC 10) --------------------------------------------------------
@@ -917,19 +1026,29 @@ private:
         // SPEC 11.2: the answer of a stale effect call is recorded and not forwarded.
         if (w.stale) event.set("forwarded", Json(false));
         emit(std::move(event));
+        deposit(w.neuron, payload, ans->id);  // right after its answer's event (4.5)
         if (auto g = gather_of_forward_.find(w.input->id); g != gather_of_forward_.end()) gather_of_answer_[ans->id] = g->second;
         exit_replied(w, &payload, replaces);
         if (w.stale) return;
         std::vector<std::string> all = to ? *to : targets(w.neuron);
         // SPEC 4.4: with `each` one forward per item, in the array's order, each to its own
         // `itemsTo` entry or else the reply's; the forwards of one answer are one emission.
+        // SPEC 4.5: with `select`, a forward whose reply names no `to` goes along the one link
+        // the draw picks, each item of an `each` answer drawing its own.
+        auto routed = [&](bool named) -> std::vector<std::string> {
+            if (named || !selects()) return all;
+            auto link = draw(w.neuron);
+            return link ? std::vector<std::string>{*link} : std::vector<std::string>{};
+        };
         std::vector<std::pair<Json, std::vector<std::string>>> forwards;
         if (!N.each) {
-            forwards.emplace_back(payload, all);
+            forwards.emplace_back(payload, routed(to != nullptr));
         } else {
             const auto& items = payload.items();
-            for (size_t i = 0; i < items.size(); i++)
-                forwards.emplace_back(items[i], items_to && (*items_to)[i] ? *(*items_to)[i] : all);
+            for (size_t i = 0; i < items.size(); i++) {
+                if (items_to && (*items_to)[i]) forwards.emplace_back(items[i], *(*items_to)[i]);
+                else forwards.emplace_back(items[i], routed(to != nullptr));
+            }
         }
         std::optional<size_t> gather;
         for (auto& [item, to_] : forwards) {

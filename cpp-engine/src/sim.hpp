@@ -45,6 +45,10 @@ using Script = std::map<std::string, Program>;
 
 struct RunOptions {
     int64_t ping_every = 10000;  // CONFORMANCE 4.4: the engine's idle ping interval
+    // SPEC 4.5.1, 4.5.2: a carried ground's lines, read with the run's start at wall instant 0,
+    // and where the lines the run appends to its journal go.
+    std::optional<std::vector<Json>> journal;
+    std::vector<Json>* appended = nullptr;
 };
 
 // The fixture, not the engine, is at fault (CONFORMANCE 5.1: a call no entry matches).

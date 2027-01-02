@@ -126,6 +126,49 @@ Units read_units(const Json& v, const std::string& where) {
     return out;
 }
 
+// SPEC 4.5 and the schema: {deposit, evaporate, select, base, power, seed}, every field optional.
+Ground read_ground(const Json& g) {
+    if (!g.is_object()) throw Invalid("ground must be an object");
+    Ground out;
+    auto number = [](const Json& v, const std::string& what) {
+        if (!v.is_number()) throw Invalid("ground: " + what + " must be a number");
+        return v.as_number();
+    };
+    for (const auto& [k, v] : g.members()) {
+        if (k == "deposit") {
+            if (!v.is_object()) throw Invalid("ground: deposit must be an object {on, add, by}");
+            for (const auto& [dk, dv] : v.members()) {
+                if (dk != "on" && dk != "add" && dk != "by") throw Invalid("ground: deposit has no " + dk);
+                if (!is_id(dv)) throw Invalid("ground: deposit." + dk + " must be a name like an id");
+            }
+            if (!v.has("on") || !v.has("add")) throw Invalid("ground: a deposit names both payload fields, on and add");
+            out.deposit = true;
+            out.on = v.find("on")->as_string();
+            out.add = v.find("add")->as_string();
+            if (const Json* by = v.find("by")) out.by = by->as_string();
+        } else if (k == "evaporate") {
+            out.evaporate = number(v, "evaporate");
+            if (out.evaporate < 0) throw Invalid("ground: evaporate is at least 0");
+        } else if (k == "select") {
+            if (!(v.is_bool() && v.as_bool())) throw Invalid("ground: select must be true");
+            out.select = true;
+        } else if (k == "base") {
+            out.base = number(v, "base");
+            if (out.base < 0) throw Invalid("ground: base is at least 0");
+        } else if (k == "power") {
+            out.power = number(v, "power");
+            if (!(out.power > 0)) throw Invalid("ground: power is above 0");
+        } else if (k == "seed") {
+            if (!v.is_integer() || v.as_number() < 0) throw Invalid("ground: seed must be an integer of at least 0");
+            // The generator keeps one 32-bit state, started at the seed.
+            out.seed = static_cast<uint32_t>(static_cast<uint64_t>(v.as_number()) & 0xFFFFFFFFu);
+        } else {
+            throw Invalid("ground has no " + k);
+        }
+    }
+    return out;
+}
+
 // Where a neuron's fields are written (SPEC 2.10): inline in the network, in the neuron's own
 // file, or on the entry that names that file.
 enum class Side { Inline, File, Entry };
@@ -555,7 +598,6 @@ void certain_errors(const Json& file, const fs::path& dir) {
 // Unsupported features are found before any other rule is checked, so that a file this engine
 // cannot run is never refused for a reason that only looks right. Neuron files are read too.
 void scan_unsupported(const Json& file, const fs::path& dir) {
-    if (file.has("ground")) throw Unsupported("the field ground");
     if (const Json* ns = file.find("neurons"); ns && ns->is_array())
         for (const auto& n : ns->items()) {
             if (!n.is_object()) continue;
@@ -600,7 +642,7 @@ Network check_file(const Json& file, const fs::path& dir_, bool composed) {
     for (const auto& [k, v] : file.members()) {
         (void)v;
         if (k != "$schema" && k != "version" && k != "name" && k != "description" && k != "neurons" && k != "links" && k != "entry" &&
-            k != "exit" && k != "budget")
+            k != "exit" && k != "budget" && k != "ground")
             throw Invalid("unknown field " + k);
     }
     Network net;
@@ -612,6 +654,11 @@ Network check_file(const Json& file, const fs::path& dir_, bool composed) {
         net.name = n->as_string();
     }
     if (const Json* d = file.find("description"); d && !d->is_string()) throw Invalid("description must be a string");
+    if (const Json* g = file.find("ground")) {
+        need_minor(version, 0, 4, "ground");
+        if (composed) throw Invalid("a composed file declares no ground (SPEC 4.5)");
+        net.ground = read_ground(*g);
+    }
     if (const Json* b = file.find("budget")) {
         need_minor(version, 0, 1, "budget");
         net.budget = read_units(*b, "budget");
@@ -722,6 +769,13 @@ Network check_file(const Json& file, const fs::path& dir_, bool composed) {
                 net.neurons[f].out.push_back(t);
             }
         }
+    }
+
+    // SPEC 4.5: deposit.by names one declared neuron, never a counted entry (2.11).
+    if (net.ground && net.ground->by) {
+        const std::string& by = *net.ground->by;
+        if (counted.count(by)) throw Invalid("ground: deposit.by names the counted entry " + by + ", not one neuron");
+        if (!net.index(by)) throw Invalid("ground: deposit.by names no neuron " + by);
     }
 
     // SPEC 10.1: under a budget every neuron but a source has a cost, in the budget's units only;
