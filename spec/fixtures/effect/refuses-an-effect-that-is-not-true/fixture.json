@@ -1,0 +1,9 @@
+{
+  "fixture": 0,
+  "description": "effect is `true` (2.4): `false` is not a way to say a neuron has no effect, so check refuses it and the engine refuses to start.",
+  "refuses": true,
+  "inputs": [
+    {"at":0,"source":"s","payload":1}
+  ],
+  "expect": []
+}

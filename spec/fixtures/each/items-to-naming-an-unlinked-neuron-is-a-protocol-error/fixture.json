@@ -1,0 +1,16 @@
+{
+  "fixture": 0,
+  "description": "An `itemsTo` entry that names a neuron the neuron has no link to is a protocol error (3.2, 6.1), as a `to` that does is: d is in the network but not linked from a, so the call fails and no item is forwarded, not even x, whose entry is right.",
+  "inputs": [
+    {"at":0,"source":"s","payload":1}
+  ],
+  "script": {
+    "a": {"calls":[{"after":1,"reply":{"send":{"type":"answer","payload":["x","y"],"itemsTo":[["b"],["d"]]}}}]},
+    "d": {"calls":[{"when":1,"after":5,"reply":{"quiet":true}}]}
+  },
+  "expect": [
+    {"type":"signal","t":0,"id":"#1","from":"s","to":["a","d"],"trace":"#1","hops":0,"payload":{"type":"json","data":1}},
+    {"type":"error","t":1,"id":"#1","from":"s","to":["a","d"],"trace":"#1","hops":0,"neuron":"a","message":"protocol:","code":"protocol","payload":{"type":"json","data":1}},
+    {"type":"quiet","t":5,"id":"#2","from":"d","to":["s"],"trace":"#1","replyTo":"#1","hops":1}
+  ]
+}

@@ -1,0 +1,20 @@
+{
+  "fixture": 0,
+  "description": "The answer of a neuron with `each` MUST be a JSON array at level 1 too (2.4, 3.2): a serve neuron's answer line whose payload is an object fails the call, code `output` (6.1), with no answer event and nothing forwarded; the process goes on, and its next answer, an array, forwards its item.",
+  "inputs": [
+    {"at":0,"source":"s","payload":1},
+    {"at":10,"source":"s","payload":2}
+  ],
+  "script": {
+    "a": {"calls":[{"when":1,"after":5,"reply":{"answer":{"items":[1]}}},{"when":2,"after":5,"reply":{"answer":[7]}}]},
+    "b": {"calls":[{"when":7,"after":1,"reply":{"quiet":true}}]}
+  },
+  "expect": [
+    {"type":"signal","t":0,"id":"#1","from":"s","to":["a"],"trace":"#1","hops":0,"payload":{"type":"json","data":1}},
+    {"type":"error","t":5,"id":"#1","from":"s","to":["a"],"trace":"#1","hops":0,"neuron":"a","message":"not an array","code":"output","payload":{"type":"json","data":1}},
+    {"type":"signal","t":10,"id":"#2","from":"s","to":["a"],"trace":"#2","hops":0,"payload":{"type":"json","data":2}},
+    {"type":"answer","t":15,"id":"#3","from":"a","to":["s"],"trace":"#2","replyTo":"#2","hops":1,"payload":{"type":"json","data":[7]}},
+    {"type":"signal","t":15,"id":"#4","from":"a","to":["b"],"trace":"#2","cause":"#3","hops":2,"payload":{"type":"json","data":7}},
+    {"type":"quiet","t":16,"id":"#5","from":"b","to":["a"],"trace":"#2","replyTo":"#4","hops":3}
+  ]
+}
