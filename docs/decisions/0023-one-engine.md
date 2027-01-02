@@ -51,7 +51,8 @@ a contract and the engine that runs it.
 ## Not decided here
 
 - A mutant run for the Rust engine, or a second engine by anyone else. (2026-12-16, issue #56: the mutant run
-  is built, `rust-engine/mutants/`; a second engine is still open.)
+  is built, `rust-engine/mutants/`; a second engine is still open.) (2027-01-02: a second engine is decided,
+  [decision 0053](0053-a-second-engine.md), `cpp-engine/`.)
 - Distribution of the binary.
 - The trace's `library` header field (7.1): the format is unchanged.
 
