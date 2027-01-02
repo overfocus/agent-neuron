@@ -1,0 +1,7 @@
+{
+  "fixture": 0,
+  "description": "A human neuron's timeout is at most 86400000, a day (SPEC 2.4): 86400001 is refused.",
+  "refuses": true,
+  "inputs": [{"at":0,"source":"s","payload":"x"}],
+  "expect": []
+}

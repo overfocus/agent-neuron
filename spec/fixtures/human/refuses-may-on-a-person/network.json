@@ -1,0 +1,26 @@
+{
+  "version": 0,
+  "name": "refuses-may-on-a-person",
+  "description": "`may` is on run, serve and network neurons only (SPEC 2.4): a person runs no program to allow anything.",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "person",
+      "human": true,
+      "may": {
+        "read": [
+          "notes"
+        ]
+      }
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "person"
+    }
+  ]
+}

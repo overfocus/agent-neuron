@@ -1,0 +1,24 @@
+{
+  "version": "1.1",
+  "name": "a-plan-may-not-gather-at-a-person",
+  "description": "A plan neuron may say `gather` only where its helper's kind has it (2.12, 2.4): a person has no gather, so the plan is refused with code `plan`.",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "team",
+      "network": {
+        "helpers": "helpers.json",
+        "most": 3
+      }
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "team"
+    }
+  ]
+}

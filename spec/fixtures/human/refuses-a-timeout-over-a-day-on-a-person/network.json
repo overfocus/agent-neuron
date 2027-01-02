@@ -1,0 +1,22 @@
+{
+  "version": 0,
+  "name": "refuses-a-timeout-over-a-day-on-a-person",
+  "description": "A human neuron's timeout is at most 86400000, a day (SPEC 2.4): 86400001 is refused.",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "person",
+      "human": true,
+      "timeout": 86400001
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "person"
+    }
+  ]
+}

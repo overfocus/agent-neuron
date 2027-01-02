@@ -1,0 +1,9 @@
+{
+  "fixture": 0,
+  "description": "A plan neuron may say `gather` only where its helper's kind has it (2.12, 2.4): a person has no gather, so the plan is refused with code `plan`.",
+  "inputs": [{"at":0,"source":"s","payload":{"network":{"neurons":[{"id":"ask","helper":"legal","gather":true}],"links":[],"entry":"ask","exit":"ask"},"input":1}}],
+  "expect": [
+    {"type":"signal","t":0,"id":"#1","from":"s","to":["team"],"trace":"#1","hops":0,"payload":{"type":"json","data":{"network":{"neurons":[{"id":"ask","helper":"legal","gather":true}],"links":[],"entry":"ask","exit":"ask"},"input":1}}},
+    {"type":"error","t":0,"id":"#1","from":"s","to":["team"],"trace":"#1","hops":0,"neuron":"team","message":"the plan is not valid: ","code":"plan","payload":{"type":"json","data":{"network":{"neurons":[{"id":"ask","helper":"legal","gather":true}],"links":[],"entry":"ask","exit":"ask"},"input":1}}}
+  ]
+}

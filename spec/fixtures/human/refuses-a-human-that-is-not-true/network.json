@@ -1,0 +1,21 @@
+{
+  "version": 0,
+  "name": "refuses-a-human-that-is-not-true",
+  "description": "The kind `human` has the value `true` (SPEC 2.3): `false` is refused.",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "person",
+      "human": false
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "person"
+    }
+  ]
+}
