@@ -90,7 +90,15 @@ machine box: stopping neuron-5a22953cf9bc
 machine box: stopped after 4 s
 ```
 
-For a cloud, write a script with the same three parts. The engine gives it a name, `NEURON_MACHINE`, and the second at which the machine must be gone, `NEURON_MACHINE_UNTIL`. A run that fails or is
+**At Fly.io** it is [`fly.peers.json`](fly.peers.json) with [`fly.sh`](fly.sh). You need an account and the `fly` program. `sh fly-setup.sh` makes an empty app and a key for that app alone, for 24 hours. Then:
+
+```sh
+neuron-engine run machines.network.json --inputs machines.inputs.jsonl --peers fly.peers.json --start-machines
+```
+
+It costs money, if little: Fly charges by the second. The machine deletes itself at its time (`--rm`), and has no key of yours. To use another folder than this one, change the `--file-local` lines: the engine copies no files.
+
+For another cloud, write a script with the same three parts. The engine gives it a name, `NEURON_MACHINE`, and the second at which the machine must be gone, `NEURON_MACHINE_UNTIL`. A run that fails or is
 interrupted stops its machines too. What is left to you:
 
 1. **The machine must remove itself at `NEURON_MACHINE_UNTIL`.** If your computer sleeps or loses its network, nobody runs `stop`. Here the container lives as long as its `sleep`. Switching a cloud machine off is not always
@@ -115,6 +123,6 @@ The machines stay on for the whole run, also while it waits for a person. After 
 ## Not covered
 
 - If your computer sleeps in a run, the link dies and the steps on the machine are stopped.
-- No machine at a real distance, and no cloud, was tried yet ([decision 0052](../../docs/decisions/0052-machines.md)).
+- One cloud was tried, Fly.io, with its smallest machine ([decision 0052](../../docs/decisions/0052-machines.md)). A computer that really sleeps in a run was not.
 
 Covered by `machines.test.mjs`, with a second engine on one computer as the machine.

@@ -8,7 +8,7 @@ What each release speaks is in [docs/VERSIONS.md](docs/VERSIONS.md).
 - **Machines for one run** ([decision 0052](docs/decisions/0052-machines.md), step 4): beside its `through`, a peer may have a `start` and a `stop` command of yours and an `atMost`. With `run --start-machines` the engine starts
   them before the run and stops them after it, also when it fails or is interrupted. Without the option such a run is refused. An engine from before this refuses such a peers file.
 - **`neuron-engine peers stop <file>`** stops what a crash left running.
-- `examples/machines` has a script that makes a container for the run.
+- `examples/machines` has a script that makes a container for the run, and one that makes a machine at Fly.io. Both were tried, also with the engine killed: the machine removed itself.
 
 ## v0.27.0 (2027-01-02)
 
