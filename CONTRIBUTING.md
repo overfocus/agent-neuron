@@ -90,6 +90,7 @@ npm run demo:approval  # builds, then a signed approval, both sides on this mach
 npm run demo:team      # the team-decisions demo (builds a debug engine itself); `-- --headless` and `-- --headless --tie` need no browser
 npm run demo:p2p       # builds, then four peer engines and a driver on this machine
 npm run mutants        # the mutation check: every mutant in rust-engine/mutants/ must fail a fixture (about 3 min)
+npm run cpp:conform    # the second engine (decision 0053): builds cpp-engine with FTLC, then the fixtures and probes; CXX=g++ for g++, as CI
 ```
 
 The engine's own commands, with `neuron-engine` standing for
@@ -115,6 +116,7 @@ Every flag is in [rust-engine/README.md](rust-engine/README.md).
 | The specification, version 1.0 ([docs/SPEC.md](docs/SPEC.md)), its decisions (`docs/decisions/`) and the closed schemas (`spec/network.schema.json`, `spec/neuron.schema.json`, `spec/helpers.schema.json`) | `docs/`, `spec/` | the fixtures; `rust-engine/tests/check.rs` (`check` over the schema's rules and the examples) |
 | The conformance fixtures, SPEC section 8 ([docs/CONFORMANCE.md](docs/CONFORMANCE.md)): one directory each, network file, scripted inputs and replies, expected events | `spec/fixtures/` | `neuron-engine conform spec/fixtures` |
 | The probes: ten more fixtures, written while the Python engine was built from the text, kept apart from the contract | `spec/probes/` | `neuron-engine conform spec/probes` |
+| The second engine ([decision 0053](docs/decisions/0053-a-second-engine.md)): C++23 written from the SPEC and CONFORMANCE, virtual runs only (`conform`, `check`), built with FTLC or g++ | `cpp-engine/` | the fixtures and probes, in CI's `cpp-engine` job: a failure for a feature it does not run yet is allowed, any other fails |
 | The engine: `engine.rs` (the simulation: routing, threshold, staleness, levels 0 and 1, composed neurons, budgets, effects), `runner.rs` and `fixture.rs` (the conformance runner), `host.rs` and `run.rs` (real processes, `run`), `net.rs` and `check.rs` (loading and validating), `settings.rs`, `trace.rs`, `result.rs`, `http.rs`, `desk.rs` (the page for `human` neurons), `mcp.rs` (the server), `mcp_neuron.rs` (the client, a neuron), `peers.rs`, `confine.rs` and `proxy.rs`, `json.rs`, `gzip.rs` (the `.gz` of `--trace` and `--stream`: its own writer and reader, no dependency), `journal.rs` (a carried ground, the journal file; its compaction is a function of the text, which the page host calls too, decision 0036), `main.rs` (the CLI) | `rust-engine/src/` | `rust-engine/tests/` (real processes, ports and pages; helper programs in `tests/progs/`) |
 | Example networks and their neuron programs: the alert storm and its variants, `diagnosis` (composed), `notify` (an effect) | `spec/examples/`, with the storm's shell detectors and data in `examples/alerts/` | run by hand, and by `npm run demo:network` |
 | The demos (list in [docs/DEMOS.md](docs/DEMOS.md)) | `examples/network.mjs`, `examples/human/`, `examples/team/` with `examples/team-demo.mjs`, `examples/p2p/` | none: run by hand |

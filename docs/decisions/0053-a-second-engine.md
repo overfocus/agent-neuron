@@ -1,7 +1,7 @@
 # Decision record 0053: a second engine (2027-01-02)
 
-**Status: proposed (2027-01-02), for Kevin to decide.** Nothing here is built into the gate. The engine it is about is on the
-local branch `feat/cpp-engine`, not pushed.
+**Status: decided (Kevin, 2027-01-02): yes to the five recommendations at the end, and the record goes on `feat/cpp-engine`
+with the engine. Built on that branch (the section "As built" at the end); the required checks of the rulesets are Kevin's.**
 
 [Decision 0023](0023-one-engine.md) left one engine and said what that costs: "a fixture and the engine can be wrong together,
 and nothing in the repository notices." Its "Not decided here" left "a second engine by anyone else" open. There is one now.
@@ -106,3 +106,13 @@ On `feat/cpp-engine`, rebased on `dev`:
 - the layout table and the commands in `CONTRIBUTING.md`, and a line in the README;
 - decision 0023's "Not decided here" pointing here;
 - `cpp-engine/README.md`'s "experimental" changed to what is decided.
+
+## As built (2027-01-02)
+
+- `neuron-engine-cpp conform` has `--allow-unsupported`: its exit status is 0 when every failure is for a feature the engine
+  does not run yet, and 1 when any other fails. Checked both ways by breaking the engine on purpose.
+- `.github/workflows/check.yml` has a `cpp-engine` job: g++ on `ubuntu-latest` (13.3, as on the computer it was tried on),
+  then the fixtures and probes with that flag. It is not yet a required check.
+- `npm run cpp:conform` runs the same, with FTLC; `CXX=g++` for g++.
+- `CONTRIBUTING.md` has the command and a row of the layout table, the README a line, decision 0023 a pointer here, and
+  `cpp-engine/README.md` the status.

@@ -15,7 +15,7 @@
 namespace {
 
 int usage() {
-    std::cerr << "usage: neuron-engine-cpp conform <dir> [--only <text>]\n"
+    std::cerr << "usage: neuron-engine-cpp conform <dir> [--only <text>] [--allow-unsupported]\n"
                  "       neuron-engine-cpp check <file>\n"
                  "       neuron-engine-cpp --version\n";
     return 2;
@@ -31,9 +31,19 @@ int main(int argc, char** argv) {
         return 0;
     }
     if (args[0] == "conform") {
-        if (args.size() == 2) return neuron::conform(args[1], std::nullopt);
-        if (args.size() == 4 && args[2] == "--only") return neuron::conform(args[1], args[3]);
-        return usage();
+        if (args.size() < 2) return usage();
+        std::optional<std::string> only;
+        bool allow_unsupported = false;
+        for (size_t i = 2; i < args.size(); i++) {
+            if (args[i] == "--only" && i + 1 < args.size() && !only) {
+                only = args[++i];
+            } else if (args[i] == "--allow-unsupported" && !allow_unsupported) {
+                allow_unsupported = true;
+            } else {
+                return usage();
+            }
+        }
+        return neuron::conform(args[1], only, allow_unsupported);
     }
     if (args[0] == "check") {
         if (args.size() != 2) return usage();

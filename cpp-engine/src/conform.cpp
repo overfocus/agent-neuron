@@ -351,7 +351,7 @@ bool by_path(const std::string& a, const std::string& b) {
 
 }  // namespace
 
-int conform(const std::string& root, const std::optional<std::string>& only) {
+int conform(const std::string& root, const std::optional<std::string>& only, bool allow_unsupported) {
     std::error_code ec;
     if (!fs::is_directory(root, ec)) {
         std::cerr << "conform: " << root << " is not a directory\n";
@@ -407,7 +407,10 @@ int conform(const std::string& root, const std::optional<std::string>& only) {
         std::cerr << "of the failures, " << n << " meet a feature this engine does not run yet:\n";
         for (const auto& [v, k] : by) std::cerr << "  " << v << "  " << k << "\n";
     }
-    return failed ? 1 : 0;
+    int counted = failed;
+    if (allow_unsupported)
+        for (const auto& [k, v] : missing) counted -= v;
+    return counted ? 1 : 0;
 }
 
 }  // namespace neuron

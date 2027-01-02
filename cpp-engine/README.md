@@ -10,15 +10,17 @@ CONFORMANCE section 8 says what that costs: a fixture and the engine can be wron
 only "an engine written by someone else from the text" can show that the text stands alone. This
 is a start on that second engine.
 
-**Status: experimental.** It is not part of `npm run check` or CI (CI has no FTLC), and the Rust
-engine stays the reference.
+**Status: decided, [decision 0053](../docs/decisions/0053-a-second-engine.md).** The Rust engine
+stays the reference. This one runs only on the scripted host, for good. CI builds it with g++ and
+runs the fixtures and probes in its `cpp-engine` job, which allows a failure for a feature it does
+not run yet and fails on any other. It is not part of `npm run check`.
 
 ## Build and run
 
 ```sh
 curl -fsSL https://ftlc.sh | bash        # FTLC into ~/.ftlc/bin (no sudo); read the script first
 npm run cpp:build                        # → cpp-engine/build/neuron-engine-cpp
-npm run cpp:conform                      # the fixtures, then the probes
+npm run cpp:conform                      # the fixtures, then the probes, as CI runs them
 CXX=g++ cpp-engine/build.sh              # the same build with another compiler, warnings as errors
 ```
 
@@ -26,6 +28,7 @@ The engine's commands:
 
 ```sh
 neuron-engine-cpp conform <dir> [--only <text>]   # CONFORMANCE 8: pass/fail/pending per fixture
+    [--allow-unsupported]                         # exit 0 when every failure is `unsupported` (CI)
 neuron-engine-cpp check <file>                    # validates a network file (the rules below)
 neuron-engine-cpp --version
 ```
