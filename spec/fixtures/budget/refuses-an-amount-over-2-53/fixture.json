@@ -1,0 +1,9 @@
+{
+  "fixture": 0,
+  "description": "A budget of 2^53 is one more than the largest amount (10.1: a whole number from 0 to 2^53 - 1): the file does not check, and the engine refuses to start.",
+  "refuses": true,
+  "inputs": [
+    {"at":0,"source":"s","payload":1}
+  ],
+  "expect": []
+}

@@ -1,0 +1,29 @@
+{
+  "version": 0,
+  "name": "a-program-that-cannot-start-commits-its-reservation",
+  "description": "A level 0 program that cannot be started is a call that failed: it reserved its cost when its program was started and commits it before its error (10.3, 10.4), with 0 ms measured.",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "a",
+      "run": [
+        "neuron-a"
+      ],
+      "cost": {
+        "credits": 4
+      }
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "a"
+    }
+  ],
+  "budget": {
+    "credits": 10
+  }
+}

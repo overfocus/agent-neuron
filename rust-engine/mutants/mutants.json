@@ -936,5 +936,65 @@
         "Some(_) => opts.effect = true,"
       ]
     ]
+  },
+  {
+    "name": "a program that cannot be started commits nothing (SPEC 10.4)",
+    "file": "src/engine.rs",
+    "edits": [
+      [
+        "            let _ = spawn;\n            self.commit_call(work);\n",
+        "            let _ = spawn;\n"
+      ]
+    ]
+  },
+  {
+    "name": "a fractional amount is a whole number (SPEC 10.1)",
+    "file": "src/net.rs",
+    "edits": [
+      [
+        "        None => false,\n    }\n}\n\n/// The most copies",
+        "        None => matches!(v, Value::Float(_)),\n    }\n}\n\n/// The most copies"
+      ]
+    ]
+  },
+  {
+    "name": "an amount over 2^53 - 1 is a whole number (SPEC 10.1)",
+    "file": "src/net.rs",
+    "edits": [
+      [
+        "        Some(i) => (0..=MAX_I).contains(&i),",
+        "        Some(i) => i >= 0,"
+      ]
+    ]
+  },
+  {
+    "name": "a cost may name a unit the file's budget lacks (SPEC 10.1)",
+    "file": "src/net.rs",
+    "edits": [
+      [
+        "            if !budget.iter().any(|(bu, _)| bu == u) {",
+        "            if false && !budget.iter().any(|(bu, _)| bu == u) {"
+      ]
+    ]
+  },
+  {
+    "name": "a composed call that times out commits nothing (SPEC 10.4, 10.5)",
+    "file": "src/engine.rs",
+    "edits": [
+      [
+        "                    self.composed_cancel_inner(work, self.nodes[node].effect);\n                    self.commit_call(work);\n",
+        "                    self.composed_cancel_inner(work, self.nodes[node].effect);\n"
+      ]
+    ]
+  },
+  {
+    "name": "a composed call cut as stale commits nothing (SPEC 10.4, 10.5)",
+    "file": "src/engine.rs",
+    "edits": [
+      [
+        "                            self.composed_cancel_inner(work, force);\n                            self.commit_call(work);\n",
+        "                            self.composed_cancel_inner(work, force);\n"
+      ]
+    ]
   }
 ]

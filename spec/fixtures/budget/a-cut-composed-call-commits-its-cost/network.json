@@ -1,0 +1,28 @@
+{
+  "version": 0,
+  "name": "a-cut-composed-call-commits-its-cost",
+  "description": "A composed call cut as stale is over as it is cancelled (7.2) and has consumed its cost (10.4, 10.5): the drop, the cancel note, then the commit (estimated, the 40 ms measured) and its trace finished; the newer trace reserves from its own pool.",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "d",
+      "network": "inner.network.json",
+      "cost": {
+        "credits": 3
+      },
+      "timeout": 100
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "d"
+    }
+  ],
+  "budget": {
+    "credits": 10
+  }
+}
