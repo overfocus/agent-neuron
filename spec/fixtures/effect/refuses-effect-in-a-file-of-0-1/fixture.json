@@ -1,0 +1,9 @@
+{
+  "fixture": 0,
+  "description": "A file that says \"0.1\" may not use `effect`, a field of 0.2 (2.1.1): check refuses it and the engine refuses to start.",
+  "refuses": true,
+  "inputs": [
+    {"at":0,"source":"s","payload":1}
+  ],
+  "expect": []
+}
