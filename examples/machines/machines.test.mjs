@@ -33,7 +33,7 @@ test('each script is tried in both places, and the other place has its own files
 });
 
 test('the peers files of the guide fit the network', () => {
-  for (const peers of ['docker.peers.json', 'ssh.peers.json']) {
+  for (const peers of ['docker.peers.json', 'ssh.peers.json', 'started.peers.json']) {
     const r = run('check', 'machines.network.json', '--peers', peers);
     assert.equal(r.status, 0, r.stdout + r.stderr);
   }

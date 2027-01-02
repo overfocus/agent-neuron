@@ -35,6 +35,7 @@
 use crate::engine::{Engine, GraphOut, HostedCall, HostedReq};
 use crate::host::{self, L0Out};
 use crate::json::{self, Obj, Value};
+use crate::machines::{Machine, Made};
 use crate::net::{Kind, May, NetFiles, Network};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -180,7 +181,14 @@ pub enum Way {
     Address { host: String, port: u16, token: String },
     /// A command whose input and output are the connection, started in the
     /// peers file's folder (decision 0052).
-    Through { argv: Vec<String>, dir: PathBuf },
+    Through {
+        argv: Vec<String>,
+        dir: PathBuf,
+        /// How the machine behind it is started and stopped for a run.
+        machine: Option<Machine>,
+        /// That machine, once this run has started it.
+        made: Option<Arc<Made>>,
+    },
 }
 
 impl Peer {
@@ -217,6 +225,8 @@ fn split_copy(path: &str) -> Option<(&str, u64)> {
 /// own name on the wire. `live` is the driver side's table of calls in flight,
 /// by the engine's level 0 index, so a cut can reach them.
 pub struct Peers {
+    /// The file it was read from.
+    file: PathBuf,
     /// This run's own name on the wire (`self` in the file, default `driver`).
     pub local: String,
     pub list: Vec<Peer>,
@@ -540,7 +550,13 @@ impl Hosted {
             // paths: the file is this engine's outer network.
             let out = match &g.peers {
                 None => None,
-                Some(file) => Some(Peers::load(file).map_err(|e| format!("the graph's peers: {}", e))?),
+                Some(file) => {
+                    let peers = Peers::load(file).map_err(|e| format!("the graph's peers: {}", e))?;
+                    peers
+                        .starts_nothing()
+                        .map_err(|e| format!("the graph's peers: {e}, and a worker starts none"))?;
+                    Some(peers)
+                }
             };
             let mut eng = Engine::new_real(Vec::new(), 10_000);
             // A person answers at a desk on their own machine; a worker's
@@ -673,6 +689,37 @@ impl Hosted {
     }
 }
 
+const MACHINE_FIELDS: [&str; 3] = ["start", "stop", "atMost"];
+
+/// A list of words that names a command.
+fn command_of(v: &Value) -> Option<Vec<String>> {
+    let argv: Option<Vec<String>> = v.as_arr()?.iter().map(|w| w.as_str().map(str::to_string)).collect();
+    argv.filter(|a| a.first().is_some_and(|c| !c.is_empty()) && !a.iter().any(|w| w.contains('\0')))
+}
+
+/// How the machine of a peer is started and stopped, if it is: all three
+/// fields, or none.
+fn machine_of(p: &Value) -> Result<Option<Machine>, String> {
+    if MACHINE_FIELDS.iter().all(|k| p.get(k).is_none()) {
+        return Ok(None);
+    }
+    let command = |k: &str| match p.get(k) {
+        None => Err(format!(
+            ": a machine that is started needs `start`, `stop` and `atMost`, and it has no `{k}`"
+        )),
+        Some(v) => command_of(v).ok_or_else(|| format!(": `{k}` is not a command (a list of strings)")),
+    };
+    let (start, stop) = (command("start")?, command("stop")?);
+    let at_most = p.get("atMost").and_then(Value::as_u64);
+    let at_most = at_most
+        .filter(|n| (1000..=crate::machines::AT_MOST_MAX).contains(n))
+        .ok_or(format!(
+            ": a machine that is started needs `atMost`, the longest it may run, in milliseconds (1000 to {})",
+            crate::machines::AT_MOST_MAX
+        ))?;
+    Ok(Some(Machine { start, stop, at_most }))
+}
+
 impl Peers {
     /// Where the node at `path` runs, `None` for here. The most specific key
     /// wins: the copy's own, then the range holding it, then its entry's
@@ -731,7 +778,7 @@ impl Peers {
                 return Err(bad(format!("peers[{}] is not an object", i)));
             }
             for k in p.keys() {
-                if !matches!(k, "name" | "address" | "token" | "through") {
+                if !matches!(k, "name" | "address" | "token" | "through" | "start" | "stop" | "atMost") {
                     return Err(bad(format!("peers[{}]: unknown field '{}'", i, k)));
                 }
             }
@@ -750,19 +797,25 @@ impl Peers {
                 if p.get("address").is_some() || p.get("token").is_some() {
                     return Err(bad(format!("peers[{}] has a `through`, and then no `address` or `token`", i)));
                 }
-                let argv: Option<Vec<String>> = through
-                    .as_arr()
-                    .and_then(|a| a.iter().map(|w| w.as_str().map(str::to_string)).collect());
-                let argv = argv
-                    .filter(|a| a.first().is_some_and(|c| !c.is_empty()) && !a.iter().any(|w| w.contains('\0')))
-                    .ok_or_else(|| bad(format!("peers[{}]: `through` is not a command (a list of strings)", i)))?;
+                let argv =
+                    command_of(through).ok_or_else(|| bad(format!("peers[{}]: `through` is not a command (a list of strings)", i)))?;
                 let dir = std::env::current_dir().unwrap_or_default();
                 let dir = dir.join(Path::new(path).parent().unwrap_or(Path::new("")));
                 peers.push(Peer {
                     name,
-                    way: Way::Through { argv, dir },
+                    way: Way::Through {
+                        argv,
+                        dir,
+                        machine: machine_of(p).map_err(|e| bad(format!("peers[{i}]{e}")))?,
+                        made: None,
+                    },
                 });
                 continue;
+            }
+            if MACHINE_FIELDS.iter().any(|k| p.get(k).is_some()) {
+                return Err(bad(format!(
+                    "peers[{i}] has a `start`, `stop` or `atMost`, which goes with a `through`: where a new machine is, nobody knows before"
+                )));
             }
             let address = p
                 .get("address")
@@ -835,6 +888,7 @@ impl Peers {
             });
         }
         Ok(Peers {
+            file: std::env::current_dir().unwrap_or_default().join(path),
             local,
             list: peers,
             placement,
@@ -845,6 +899,75 @@ impl Peers {
             pending: HashMap::new(),
             serve_pending: HashMap::new(),
         })
+    }
+
+    /// The peers this run places something on that are started for it.
+    fn to_start(&self) -> Vec<usize> {
+        let used = |i: &usize| self.placement.values().any(|p| p == i) || self.ranges.iter().any(|r| r.peer == *i);
+        let started = |i: &usize| matches!(self.list[*i].way, Way::Through { machine: Some(_), .. });
+        (0..self.list.len()).filter(started).filter(used).collect()
+    }
+
+    /// Refuse a run that would have to start a machine and was not told to.
+    pub fn starts_nothing(&self) -> Result<(), String> {
+        match self.to_start().first() {
+            None => Ok(()),
+            Some(&i) => Err(format!("the peer '{}' is a machine that is started for a run", self.list[i].name)),
+        }
+    }
+
+    /// Start every machine the run uses, side by side, and wait until each
+    /// answers (decision 0052). If one fails the others are given up, and
+    /// `machines::end`, on the way out, stops them.
+    pub fn start_machines(&mut self) -> Result<(), String> {
+        let this = &*self;
+        let bring_up = |i: usize| -> Result<Arc<Made>, String> {
+            let mut p = this.list[i].clone();
+            let Way::Through {
+                dir,
+                machine: Some(machine),
+                made,
+                ..
+            } = &mut p.way
+            else {
+                return Err("it is not started".into());
+            };
+            let new = Made::new(&p.name, machine, &this.file, dir)?;
+            new.start(&machine.start)?;
+            *made = Some(new.clone());
+            new.wait_for(|| match open_conn(&p, &this.local, 2, p.window(), false, |_| true) {
+                Ok(_) => Ok(()),
+                Err(e) => Err((matches!(e, Open::Away(_)), e.why())),
+            })?;
+            Ok(new)
+        };
+        let wanted = self.to_start();
+        let came: Vec<(usize, Result<Arc<Made>, String>)> = std::thread::scope(|s| {
+            let one = |i: usize| {
+                let up = bring_up(i);
+                if up.is_err() {
+                    crate::machines::give_up();
+                }
+                up
+            };
+            let threads: Vec<_> = wanted.iter().map(|&i| (i, s.spawn(move || one(i)))).collect();
+            let gone = |_| Err("its start was lost".to_string());
+            threads.into_iter().map(|(i, t)| (i, t.join().unwrap_or_else(gone))).collect()
+        });
+        // The one that failed, and not those that were given up for it.
+        let mut failed: Vec<(bool, String)> = Vec::new();
+        for (i, up) in came {
+            match up {
+                Ok(new) => {
+                    if let Way::Through { made, .. } = &mut self.list[i].way {
+                        *made = Some(new);
+                    }
+                }
+                Err(why) => failed.push((why == crate::machines::GIVEN_UP, format!("machine {}: {why}", self.list[i].name))),
+            }
+        }
+        failed.sort_by_key(|(given_up, _)| *given_up);
+        failed.into_iter().next().map_or(Ok(()), |(_, why)| Err(why))
     }
 
     /// Ask every peer a confined run uses whether it confines what it runs, and
@@ -1182,8 +1305,8 @@ fn open_conn(p: &Peer, local: &str, v: i64, read_ms: u64, watch: bool, register:
             Some(s) => (s, token.clone(), None),
             None => return Err(Open::Away(format!("cannot reach {}:{}", host, port))),
         },
-        Way::Through { argv, dir } => {
-            let (s, ended) = crate::through::open(&p.name, argv, dir).map_err(Open::Said)?;
+        Way::Through { argv, dir, made, .. } => {
+            let (s, ended) = crate::through::open(&p.name, argv, dir, made.as_deref()).map_err(Open::Said)?;
             (s, String::new(), Some((ended, argv[0].as_str())))
         }
     };
@@ -2290,9 +2413,14 @@ fn usage() -> ! {
 /// `neuron-engine peers <file>`: ask every peer of a peers file who it is, and
 /// run nothing. Exit 1 if one does not answer.
 pub fn ask_main(args: &[String]) {
-    let [file] = args else {
-        host::say("usage: neuron-engine peers <json>");
-        std::process::exit(2);
+    let file = match args {
+        [file] => file,
+        [stop, file] if stop == "stop" => crate::machines::stop_main(file),
+        _ => {
+            host::say("usage: neuron-engine peers <json>");
+            host::say("       neuron-engine peers stop <json>");
+            std::process::exit(2);
+        }
     };
     let peers = Peers::load(file).unwrap_or_else(|why| {
         host::say(&why);
@@ -2300,8 +2428,11 @@ pub fn ask_main(args: &[String]) {
     });
     host::install_signal_teardown();
     let asked = host::clock_ms();
-    let answers: Vec<Result<String, String>> = std::thread::scope(|s| {
+    let answers: Vec<Result<Option<String>, String>> = std::thread::scope(|s| {
         let ask = |p: &Peer| {
+            if matches!(p.way, Way::Through { machine: Some(_), .. }) {
+                return Ok(None);
+            }
             let hello = open_conn(p, &peers.local, 2, p.window(), false, |_| true).map_err(Open::why)?.reply;
             let text = |k: &str| hello.get(k).and_then(Value::as_str).map(str::to_string);
             let mode = text("mode").unwrap_or("program".into());
@@ -2313,10 +2444,10 @@ pub fn ask_main(args: &[String]) {
             };
             let most = hello.get("maxInflight").and_then(Value::as_u64);
             let most = most.map_or(String::new(), |n| format!(", at most {n} at once"));
-            Ok(format!(
+            Ok(Some(format!(
                 "{mode}, {engine}, {confines}{most}, answered in {} ms",
                 host::clock_ms() - asked
-            ))
+            )))
         };
         let threads: Vec<_> = peers.list.iter().map(|p| s.spawn(move || ask(p))).collect();
         let gone = |_| Err("the question was lost".to_string());
@@ -2325,7 +2456,11 @@ pub fn ask_main(args: &[String]) {
     let mut code = 0;
     for (p, answer) in peers.list.iter().zip(answers) {
         match answer {
-            Ok(what) => println!("ok   {}: {}", p.name, what),
+            Ok(Some(what)) => println!("ok   {}: {}", p.name, what),
+            Ok(None) => println!(
+                "new  {}: is started for a run (`run --start-machines`), so it was not asked",
+                p.name
+            ),
             Err(why) => {
                 println!("fail {}: {}", p.name, why);
                 code = 1;
@@ -2333,6 +2468,19 @@ pub fn ask_main(args: &[String]) {
         }
     }
     crate::through::end();
+    let (left, bad) = crate::machines::left(&peers.file);
+    for l in left {
+        match l.in_use {
+            true => println!("open {}: {}, a run is using it", l.peer, l.name),
+            false => println!(
+                "left {}: {}, by a run that is gone. `neuron-engine peers stop {file}` stops it",
+                l.peer, l.name
+            ),
+        }
+    }
+    for entry in bad {
+        println!("left {entry}: cannot be read");
+    }
     std::process::exit(code);
 }
 

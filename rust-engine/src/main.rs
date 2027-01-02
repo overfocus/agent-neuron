@@ -20,7 +20,7 @@ use std::path::{Path, PathBuf};
 
 fn usage() -> ! {
     eprintln!("usage: neuron-engine conform <dir> [--only <text>]");
-    eprintln!("       neuron-engine run <file> --inputs <jsonl | -> [--trace <out.json[.gz]>] [--stream <path[.gz]>] [--inspect <instance path>]... [--inspect-stream <path[.gz]>] [--tally <path>] [--tally-every <ms>] [--ping <ms>] [--grants <json>] [--asks <folder> [--run-file <file>]] [--peers <json>] [--confine <json>] [--at-once <n>] [--journal <file>] [--notify <neuron file> [--notify-text]] [--result <path | ->] [--mount <uri>]... [--mount-root <dir>] [--mcpfs <path>]");
+    eprintln!("       neuron-engine run <file> --inputs <jsonl | -> [--trace <out.json[.gz]>] [--stream <path[.gz]>] [--inspect <instance path>]... [--inspect-stream <path[.gz]>] [--tally <path>] [--tally-every <ms>] [--ping <ms>] [--grants <json>] [--asks <folder> [--run-file <file>]] [--peers <json> [--start-machines]] [--confine <json>] [--at-once <n>] [--journal <file>] [--notify <neuron file> [--notify-text]] [--result <path | ->] [--mount <uri>]... [--mount-root <dir>] [--mcpfs <path>]");
     eprintln!("       neuron-engine check <file> [--peers <json>]");
     eprintln!("       neuron-engine desk --asks <folder> --as <person> --key <ssh key file>");
     eprintln!("       neuron-engine approval verify <ask> <answer> --grants <json>");
@@ -28,7 +28,7 @@ fn usage() -> ! {
     eprintln!("       neuron-engine mcp-neuron --tool <name>... (--url <http url> | --url-env <NAME>) [--bearer-env <NAME>]");
     eprintln!("       neuron-engine mcp-neuron --tool <name>... -- <command> [args]...");
     eprintln!("       neuron-engine peer --listen <host:port> --token <hex> | --stdio [--name <name>]");
-    eprintln!("       neuron-engine peers <json>");
+    eprintln!("       neuron-engine peers [stop] <json>");
     eprintln!("       neuron-engine --version");
     std::process::exit(2);
 }
@@ -43,8 +43,8 @@ fn parse_flags(args: &[String]) -> Flags {
     let mut free = Vec::new();
     let mut i = 0;
     while i < args.len() {
-        if args[i] == "--notify-text" {
-            named.push(("notify-text".to_string(), String::new()));
+        if matches!(args[i].as_str(), "--notify-text" | "--start-machines") {
+            named.push((args[i][2..].to_string(), String::new()));
             i += 1;
         } else if args[i].starts_with("--") {
             if i + 1 >= args.len() {
@@ -169,6 +169,7 @@ fn run(args: &[String]) {
                 | "asks"
                 | "run-file"
                 | "peers"
+                | "start-machines"
                 | "confine"
                 | "at-once"
                 | "journal"
@@ -184,6 +185,9 @@ fn run(args: &[String]) {
     }
     let Some(inputs) = get("inputs") else { usage() };
     if get("notify-text").is_some() && get("notify").is_none() {
+        usage();
+    }
+    if get("start-machines").is_some() && get("peers").is_none() {
         usage();
     }
     let ping_every = match get("ping") {
@@ -366,15 +370,18 @@ fn run(args: &[String]) {
         run_file: get("run-file"),
         peers: get("peers"),
         confine: get("confine"),
+        start_machines: get("start-machines").is_some(),
         at_once,
         journal: get("journal"),
         notify: get("notify"),
         notify_text: get("notify-text").is_some(),
     };
+    // Whatever happens from here on, no machine the run started is left.
+    let machines = rust_engine::machines::Guard;
     let result_out = get("result");
     opts.result = result_out.is_some();
     let mut notifier = None;
-    let code = match run::run_inspected(&file, &opts, sink, inspect) {
+    let mut code = match run::run_inspected(&file, &opts, sink, inspect) {
         Ok(mut result) => {
             notifier = result.notifier.take();
             // The stream's record rides only when a stream opened: one that is
@@ -387,6 +394,13 @@ fn run(args: &[String]) {
             1
         }
     };
+    // The commands that carried the peers' wires end with the run, and then the
+    // machines it started. One that may still be running is a failure.
+    rust_engine::through::end();
+    if !rust_engine::machines::end() {
+        code = 1;
+    }
+    std::mem::forget(machines);
     // The one way out after the run, whatever it came to: the reader gets the
     // rest of the stream now the trace and the results are written (9.1), and
     // the mounts end with the run. (A signal has a teardown of its own, which
@@ -401,8 +415,6 @@ fn run(args: &[String]) {
         }
         out.finish()
     });
-    // The commands that carried the peers' wires end with the run.
-    rust_engine::through::end();
     teardown_mounts(std::mem::take(&mut mounts.0));
     for line in [unsaid, untallied, uninspected].into_iter().flatten() {
         host::say(&line);

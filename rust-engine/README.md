@@ -594,6 +594,23 @@ of a peers file who it is, runs nothing, and exits 1 if one does not answer.
   - **A peers file with a `through` is a program you run,** outside `--confine`. Do not run one you have not read.
   - A machine without Rust gets the engine from a release (`install.sh`, in the README). It lands in `~/.local/bin`, which a command over SSH often does not search:
     write `.local/bin/neuron-engine peer --stdio`.
+- **A machine for the run only** (decision 0052, `src/machines.rs`). Beside its `through`, a peer may say how its machine is started and stopped, with two commands of yours:
+
+  ```json
+  { "name": "big", "start": ["./machine.sh", "start"], "stop": ["./machine.sh", "stop"], "atMost": 7200000, "through": ["./machine.sh", "through"] }
+  ```
+
+  - **Only with `run --start-machines`**, since it may cost money. Without it the run is refused. Only machines that the placement uses are started, and only after everything that could refuse the run for
+    nothing was checked. A worker with a `--peers` file of its own starts none.
+  - **All of them first, side by side**, and each gets 5 minutes to answer after its `start` has ended. If one fails, the others are given up and the run is refused.
+  - All three commands run in the peers file's folder with your environment, and get `NEURON_MACHINE` (a name made for this machine: `neuron-` and 12 hex digits), `NEURON_MACHINE_UNTIL` (when it must be gone, in
+    seconds since 1970) and `NEURON_MACHINE_AT`: the last line that `start` printed, for example an address. It is empty for `start`, and for the `stop` of a start that failed.
+  - **`stop` runs on every way out**: the run is over, failed or refused, or the engine got SIGINT, SIGTERM or SIGHUP. It also runs when `start` failed, which may have made something. It gets 2 minutes and three tries. If all
+    fail, the run says that the machine may still be running and exits with 1. So `stop` has to end well when there is nothing to stop, and badly when it cannot know.
+  - **`atMost`** (ms, a week at most) counts from before `start`. Then the calls on the machine fail, it is stopped, and the run goes on without it.
+  - **The list.** `<peers file>.open/` has a file for each machine, written before `start`. What a crash or `kill -9` leaves is there: `neuron-engine peers <file>` shows it, the next run says it,
+    and `neuron-engine peers stop <file>` stops it. It leaves alone what another run is using.
+  - **The engine stops nothing while its computer is asleep or off.** Make the machine so that it removes itself at `NEURON_MACHINE_UNTIL`.
 - **`peer --token-file <file>`** reads the token from a file. `--token` shows it to everybody on that machine in the process list.
 - **A `serve` is back when its peer is.** A peer is *away* when it cannot be
   reached, when it says nothing to a new connection for 5 s (or the neuron's

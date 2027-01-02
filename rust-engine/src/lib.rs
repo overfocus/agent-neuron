@@ -21,6 +21,7 @@ pub mod host;
 pub mod http;
 pub mod journal;
 pub mod json;
+pub mod machines;
 pub mod mcp;
 #[cfg(unix)]
 pub mod mcp_neuron;

@@ -3,6 +3,13 @@
 One section per release (a tag `v0.N.P` on `main`, [decision 0029](docs/decisions/0029-release-identity.md)).
 What each release speaks is in [docs/VERSIONS.md](docs/VERSIONS.md).
 
+## Not released yet
+
+- **Machines for one run** ([decision 0052](docs/decisions/0052-machines.md), step 4): beside its `through`, a peer may have a `start` and a `stop` command of yours and an `atMost`. With `run --start-machines` the engine starts
+  them before the run and stops them after it, also when it fails or is interrupted. Without the option such a run is refused. An engine from before this refuses such a peers file.
+- **`neuron-engine peers stop <file>`** stops what a crash left running.
+- `examples/machines` has a script that makes a container for the run.
+
 ## v0.27.0 (2027-01-02)
 
 Specification 1.0; network format 1.1; trace 1; level 1 protocol 1; peer wire 2. 560 fixtures.
