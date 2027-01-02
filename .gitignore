@@ -14,5 +14,8 @@ docs/agents/
 __pycache__/
 *.pyc
 
+# The machines a run has started (decision 0052)
+*.json.open/
+
 # What the memory example remembers when it is run in place
 examples/memory/memory/
