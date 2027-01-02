@@ -185,6 +185,8 @@ neuron-engine mcp                                   # the M3 server on stdin/std
 neuron-engine mcp-neuron --tool <name>... (--url <url> | --url-env <NAME> | -- <command>) [--bearer-env <NAME>]  # a neuron: a client of one MCP server
 neuron-engine peer --listen 127.0.0.1:7301 --token <hex> [--name b]   # a peer (P0, decision 0013); programs start where it was started
 neuron-engine peer --listen 127.0.0.1:7302 --token <hex> --network f.network.json [--peers g.json]  # a peer that is one neuron (P0.5)
+neuron-engine peer --stdio                                            # a peer on its own input and output, for a `through` (decision 0052)
+neuron-engine peers <peers.json>                                      # who answers, without running anything
 cd .. && npm run demo:p2p                            # three peers + a driver, the nested graph demo
 ```
 
@@ -523,7 +525,9 @@ surface.
 
 The seam of a peer-to-peer run, not yet the protocol: `run --peers <file>` names
 the machines that execute some of the network's neurons, and
-`neuron-engine peer --listen <addr> --token <hex> [--name <n>]` is the worker.
+`neuron-engine peer --listen <addr> --token <hex> [--name <n>]` is the worker, or `peer --stdio` at the
+other end of a command ("Reaching a machine through a command", below). `neuron-engine peers <file>` asks each peer
+of a peers file who it is, runs nothing, and exits 1 if one does not answer.
 
 - **The peers file** is a side file, as `--grants` is (decision 0010):
   `{version: 0, self?, peers: [{name, address, token}], placement: {key:
@@ -572,6 +576,25 @@ the machines that execute some of the network's neurons, and
   keepalive about 30 s after it was last heard, and its call or
   `serve` ends then; a shorter outage goes unnoticed. On a system other than macOS and Linux (x86-64, ARM64) the
   worker does not ask.
+- **Reaching a machine through a command** (decision 0052, `src/through.rs`). Instead of `address` and `token`, a peer may have
+  `through`, a command whose input and output carry the wire:
+
+  ```json
+  { "name": "box", "through": ["ssh", "-o", "BatchMode=yes", "-o", "ServerAliveInterval=10", "box", "cd shop && exec neuron-engine peer --stdio"] }
+  ```
+
+  The command protects the connection and says who may use the peer. No port is open, there is no token, and when the connection ends the peer stops its programs and ends.
+  - It is started in the peers file's folder, once for each connection: one for all `run` calls and hosted networks, one more for each
+    `serve` process, and one for what a confined run asks first. So `--at-once` counts for one connection.
+  - It gets 30 s to answer, where an address gets 5. It cannot ask you anything: use keys that an agent holds, and `BatchMode`.
+  - What it writes to stderr comes out on the engine's with the peer's name, a repeated line once. When it ends early, the call's error has its status and its last line.
+    Anything it prints on stdout before the peer does, such as a login's greeting, breaks the wire, and the error shows it.
+  - When its input has ended it has 2 s to end, then gets SIGTERM, and 2 s later SIGKILL, with its process group.
+  - A machine that freezes, or a link that goes silent, is for the command to notice: that is what `ServerAliveInterval` does. Without it a call fails at its `timeout`.
+  - **A peers file with a `through` is a program you run,** outside `--confine`. Do not run one you have not read.
+  - A machine without Rust gets the engine from a release (`install.sh`, in the README). It lands in `~/.local/bin`, which a command over SSH often does not search:
+    write `.local/bin/neuron-engine peer --stdio`.
+- **`peer --token-file <file>`** reads the token from a file. `--token` shows it to everybody on that machine in the process list.
 - **A `serve` is back when its peer is.** A peer is *away* when it cannot be
   reached, when it says nothing to a new connection for 5 s (or the neuron's
   `silence`, or its `timeout` without one, if shorter), or when the connection is lost before the program is

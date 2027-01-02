@@ -50,6 +50,8 @@ A release, for the maintainer:
 2. A pull request from `dev` to `main`, merged with a **merge commit** (the only method `main` allows: a squash
    would make the two branches diverge).
 3. The tag `v0.N.P` on that merge commit of `main`.
+4. From a clean checkout of that commit, on a Mac: `scripts/release.sh --draft <notes>` builds the four programs and puts them on GitHub as a draft, with the
+   installer and their sums. The first line of the notes is the title. Try them, then publish the draft. `scripts/release.sh` alone only builds.
 
 ## Set-up
 

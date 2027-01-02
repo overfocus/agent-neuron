@@ -1,0 +1,18 @@
+{
+  "fixture": 0,
+  "description": "A ping is sent only when nothing is running (SPEC 3.2): a's ticks at 100 to 400 fall while its call runs and are skipped, so its first ping is at 500 and the run ends at 700, before that ping could hang. A ping sent at 100 to the busy neuron, which never pongs, would make it hung at 600, with a term note.",
+  "notes": true,
+  "pingEvery": 100,
+  "inputs": [
+    {"at":0,"source":"s","payload":1}
+  ],
+  "script": {
+    "a": {"starts":[{"pong":false}],"calls":[{"after":450,"reply":{"quiet":true}}]},
+    "b": {"calls":[{"after":700,"reply":{"answer":"slow"}}]}
+  },
+  "expect": [
+    {"type":"signal","t":0,"id":"#1","from":"s","to":["a","b"],"trace":"#1","hops":0,"payload":{"type":"json","data":1}},
+    {"type":"quiet","t":450,"id":"#2","from":"a","to":["s"],"trace":"#1","replyTo":"#1","hops":1},
+    {"type":"answer","t":700,"id":"#3","from":"b","to":["s"],"trace":"#1","replyTo":"#1","hops":1,"payload":{"type":"text","text":"slow"}}
+  ]
+}

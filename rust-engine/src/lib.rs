@@ -34,4 +34,5 @@ pub mod run;
 pub mod runner;
 pub mod settings;
 pub mod tally;
+pub mod through;
 pub mod trace;

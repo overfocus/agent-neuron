@@ -510,6 +510,22 @@ impl Groups {
     }
 }
 
+/// The process's stdout, for its one user: what anything else prints from now
+/// on goes to stderr.
+#[cfg(unix)]
+pub fn take_stdout() -> std::io::Result<std::fs::File> {
+    use std::os::fd::AsFd;
+    let own = std::io::stdout().as_fd().try_clone_to_owned()?;
+    if unsafe { dup2(2, 1) } < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(own.into())
+}
+#[cfg(not(unix))]
+pub fn take_stdout() -> std::io::Result<std::fs::File> {
+    Err(std::io::ErrorKind::Unsupported.into())
+}
+
 /// Start a program in a process group of its own, which the end of the engine
 /// kills with the others.
 pub fn spawn_group(c: &mut std::process::Command) -> std::io::Result<std::process::Child> {

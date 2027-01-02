@@ -1,0 +1,18 @@
+{
+  "$schema": "../../spec/network.schema.json",
+  "version": "1.0",
+  "name": "machines",
+  "description": "One script, tried on this computer and on another one at the same time.",
+  "neurons": [
+    { "id": "scripts", "source": true, "description": "The name of a script in project/." },
+    { "id": "here", "run": ["sh", "check.sh"], "description": "Tries it on the computer that started the run." },
+    { "id": "there", "run": ["sh", "check.sh"], "description": "Tries it on the machine the peers file names. This file does not know which." },
+    { "id": "report", "run": ["node", "report.mjs"], "threshold": 2, "within": 60000, "description": "Waits for both, and says where it works." }
+  ],
+  "links": [
+    { "from": "scripts", "to": "here" },
+    { "from": "scripts", "to": "there" },
+    { "from": "here", "to": "report" },
+    { "from": "there", "to": "report" }
+  ]
+}

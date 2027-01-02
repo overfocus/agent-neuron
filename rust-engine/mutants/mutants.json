@@ -472,6 +472,16 @@
     ]
   },
   {
+    "name": "a busy neuron without a silence pinged (SPEC 3.2)",
+    "file": "src/engine.rs",
+    "edits": [
+      [
+        "s.cur.as_ref().map(|p| !p.slots.is_empty()).unwrap_or(true)",
+        "s.cur.as_ref().map(|_p| false).unwrap_or(true)"
+      ]
+    ]
+  },
+  {
     "name": "a message that does not put a hang off (SPEC 3.2, decision 0042)",
     "file": "src/engine.rs",
     "edits": [
@@ -488,6 +498,26 @@
       [
         "        n.silence.unwrap_or(n.timeout)",
         "        n.timeout"
+      ]
+    ]
+  },
+  {
+    "name": "a neuron file's silence lost where the entry does not restate it (SPEC 2.10)",
+    "file": "src/net.rs",
+    "edits": [
+      [
+        "    let mut share = None;\n    if shared {",
+        "    if !nv.has(\"silence\") {\n        merged.retain(|(k, _)| k != \"silence\");\n    }\n    let mut share = None;\n    if shared {"
+      ]
+    ]
+  },
+  {
+    "name": "a reply's to naming a counted entry reaches every copy, not those linked (SPEC 2.11)",
+    "file": "src/engine.rs",
+    "edits": [
+      [
+        "            if let Some(entry) = n.copy_of.as_deref() {\n                links.entry(entry).or_default().push((pos, t));\n            }",
+        "            if let Some(entry) = n.copy_of.as_deref().filter(|e| !links.contains_key(e)) {\n                for (j, m) in self.nodes.iter().enumerate() {\n                    if m.copy_of.as_deref() == Some(entry) {\n                        let at = self.nodes[node].out.iter().position(|&o| o == j).unwrap_or(usize::MAX);\n                        links.entry(entry).or_default().push((at, j));\n                    }\n                }\n            }"
       ]
     ]
   },
@@ -854,6 +884,56 @@
       [
         "let input = read.as_ref().unwrap_or(input);",
         "let input = read.as_ref().filter(|_| false).unwrap_or(input);"
+      ]
+    ]
+  },
+  {
+    "name": "an each answer that is not an array is let through at level 1 (SPEC 2.4, 3.2)",
+    "file": "src/engine.rs",
+    "edits": [
+      [
+        "Outcome::Answer { payload, .. } if self.nodes[self.works[work].node].each && !matches",
+        "Outcome::Answer { payload, .. } if self.nodes[self.works[work].node].each && !matches!(self.nodes[self.works[work].node].kind, Kind::Serve(_)) && !matches"
+      ]
+    ]
+  },
+  {
+    "name": "an itemsTo entry naming an unlinked neuron forwards nowhere, not a protocol error (SPEC 3.2)",
+    "file": "src/engine.rs",
+    "edits": [
+      [
+        "v => Some(Self::resolve_to(&links, v, \"itemsTo\")?),",
+        "v => Some(Self::resolve_to(&links, v, \"itemsTo\").unwrap_or_default()),"
+      ]
+    ]
+  },
+  {
+    "name": "each allowed from 0.7, a minor early (SPEC 2.1.1)",
+    "file": "src/format.rs",
+    "edits": [
+      [
+        "\"each\" => 8,\n        \"args\" => 10,",
+        "\"each\" => 7,\n        \"args\" => 10,"
+      ]
+    ]
+  },
+  {
+    "name": "effect allowed from 0.1, a minor early (SPEC 2.1.1)",
+    "file": "src/format.rs",
+    "edits": [
+      [
+        "\"effect\" => 2,",
+        "\"effect\" => 1,"
+      ]
+    ]
+  },
+  {
+    "name": "an effect that is not true makes the neuron an effect (SPEC 2.4)",
+    "file": "src/net.rs",
+    "edits": [
+      [
+        "Some(true) => opts.effect = true,",
+        "Some(_) => opts.effect = true,"
       ]
     ]
   }

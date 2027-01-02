@@ -53,6 +53,8 @@ pub const WIRE_CAP: usize = 8 * 1024 * 1024;
 const HELLO_CAP: usize = 8 * 1024;
 /// How long a peer gets to open and answer the handshake.
 const CONNECT_MS: u64 = 5_000;
+/// The same for a peer reached through a command.
+const THROUGH_MS: u64 = 30_000;
 /// The window a cancel line has to be delivered before the socket is aborted
 /// (finding 9, 0014): wide enough for a reading peer, short enough that a
 /// stuck one does not hold the run.
@@ -165,14 +167,31 @@ pub struct Meant {
 /// neurons on one peer crosses as several lines.
 const MULTICAST_MAX: usize = 1024;
 
-/// One peer: a name the peers file uses, where it listens, and the run's shared
-/// secret.
+/// One peer: a name the peers file uses, and how it is reached.
 #[derive(Debug, Clone)]
 pub struct Peer {
     pub name: String,
-    pub host: String,
-    pub port: u16,
-    pub token: String,
+    pub way: Way,
+}
+
+#[derive(Debug, Clone)]
+pub enum Way {
+    /// Where it listens, and the run's shared secret.
+    Address { host: String, port: u16, token: String },
+    /// A command whose input and output are the connection, started in the
+    /// peers file's folder (decision 0052).
+    Through { argv: Vec<String>, dir: PathBuf },
+}
+
+impl Peer {
+    /// How long it may take to open a connection and answer the hello. A
+    /// command may have to log in somewhere first.
+    fn window(&self) -> u64 {
+        match self.way {
+            Way::Address { .. } => CONNECT_MS,
+            Way::Through { .. } => THROUGH_MS,
+        }
+    }
 }
 
 /// One range key of the placement: copies `from` to `to` of the counted entry
@@ -712,7 +731,7 @@ impl Peers {
                 return Err(bad(format!("peers[{}] is not an object", i)));
             }
             for k in p.keys() {
-                if !matches!(k, "name" | "address" | "token") {
+                if !matches!(k, "name" | "address" | "token" | "through") {
                     return Err(bad(format!("peers[{}]: unknown field '{}'", i, k)));
                 }
             }
@@ -727,10 +746,28 @@ impl Peers {
             if peers.iter().any(|q| q.name == name) {
                 return Err(bad(format!("peers[{}]: the name '{}' appears twice", i, name)));
             }
+            if let Some(through) = p.get("through") {
+                if p.get("address").is_some() || p.get("token").is_some() {
+                    return Err(bad(format!("peers[{}] has a `through`, and then no `address` or `token`", i)));
+                }
+                let argv: Option<Vec<String>> = through
+                    .as_arr()
+                    .and_then(|a| a.iter().map(|w| w.as_str().map(str::to_string)).collect());
+                let argv = argv
+                    .filter(|a| a.first().is_some_and(|c| !c.is_empty()) && !a.iter().any(|w| w.contains('\0')))
+                    .ok_or_else(|| bad(format!("peers[{}]: `through` is not a command (a list of strings)", i)))?;
+                let dir = std::env::current_dir().unwrap_or_default();
+                let dir = dir.join(Path::new(path).parent().unwrap_or(Path::new("")));
+                peers.push(Peer {
+                    name,
+                    way: Way::Through { argv, dir },
+                });
+                continue;
+            }
             let address = p
                 .get("address")
                 .and_then(Value::as_str)
-                .ok_or_else(|| bad(format!("peers[{}] has no `address`", i)))?;
+                .ok_or_else(|| bad(format!("peers[{}] has no `address` (or `through`)", i)))?;
             let (host, port) = parse_address(address).map_err(|e| bad(format!("peers[{}]: {}", i, e)))?;
             let token = p
                 .get("token")
@@ -741,9 +778,11 @@ impl Peers {
             }
             peers.push(Peer {
                 name,
-                host,
-                port,
-                token: token.to_string(),
+                way: Way::Address {
+                    host,
+                    port,
+                    token: token.to_string(),
+                },
             });
         }
         let mut placement: HashMap<String, usize> = HashMap::new();
@@ -819,7 +858,7 @@ impl Peers {
                 mut stream,
                 mut reader,
                 reply,
-            } = open_conn(p, &self.local, 2, CONNECT_MS, false, |_| true).map_err(|e| said(e.why()))?;
+            } = open_conn(p, &self.local, 2, p.window(), false, |_| true).map_err(|e| said(e.why()))?;
             if reply.get("confines").and_then(Value::as_bool) != Some(true) {
                 return Err(said(
                     "it does not confine what it runs (`peer --confine`), and a run is confined everywhere or refused (SPEC 2.9)".into(),
@@ -1138,9 +1177,18 @@ fn version_refusal(why: &str) -> bool {
 /// attempt up. `read_ms` is how long a read may wait; `watch` turns on the
 /// far-end probes, for a connection that may sit silent.
 fn open_conn(p: &Peer, local: &str, v: i64, read_ms: u64, watch: bool, register: impl FnOnce(TcpStream) -> bool) -> Result<Opened, Open> {
-    let Some(mut stream) = connect(p) else {
-        return Err(Open::Away(format!("cannot reach {}:{}", p.host, p.port)));
+    let (mut stream, token, ended) = match &p.way {
+        Way::Address { host, port, token } => match connect(host, *port) {
+            Some(s) => (s, token.clone(), None),
+            None => return Err(Open::Away(format!("cannot reach {}:{}", host, port))),
+        },
+        Way::Through { argv, dir } => {
+            let (s, ended) = crate::through::open(&p.name, argv, dir).map_err(Open::Said)?;
+            (s, String::new(), Some((ended, argv[0].as_str())))
+        }
     };
+    // A command that ended says more than the connection it took with it.
+    let away = |why: String| Open::Away(ended.as_ref().and_then(|(e, program)| e.why(program)).unwrap_or(why));
     let unusable = |e: std::io::Error| Open::Said(format!("cannot use the connection ({})", e));
     let watcher = stream.try_clone().map_err(unusable)?;
     if !register(watcher) {
@@ -1156,11 +1204,18 @@ fn open_conn(p: &Peer, local: &str, v: i64, read_ms: u64, watch: bool, register:
         .str("type", "hello")
         .int("v", v)
         .str("peer", local.to_string())
-        .str("token", p.token.clone())
+        .str("token", token)
         .build();
-    write_line(&mut stream, &hello).map_err(Open::Away)?;
-    let text = read_line(&mut reader, HELLO_CAP).map_err(Open::Away)?;
-    let reply = json::parse(&text).map_err(|e| Open::Said(format!("the handshake is not JSON ({})", e)))?;
+    write_line(&mut stream, &hello).map_err(away)?;
+    let text = read_line(&mut reader, HELLO_CAP).map_err(away)?;
+    let reply = json::parse(&text).map_err(|e| match &ended {
+        None => Open::Said(format!("the handshake is not JSON ({})", e)),
+        // A login that greets, most often.
+        Some((_, program)) => {
+            let head: String = text.chars().filter(|c| !c.is_control()).take(80).collect();
+            Open::Said(format!("`{program}` printed {head:?} where the peer should answer"))
+        }
+    })?;
     if reply.get("ok").and_then(Value::as_bool) != Some(true) {
         let why = reply.get("error").and_then(Value::as_str).unwrap_or("the handshake was refused");
         return Err(Open::Refused(why.to_string()));
@@ -1471,7 +1526,7 @@ impl Link {
     /// Open the connection, offering version 2. `false` when it could not be
     /// opened and the waiting calls have failed for it.
     fn connect(&mut self) -> bool {
-        match open_conn(&self.p, &self.local, 2, CONNECT_MS, true, |_| true) {
+        match open_conn(&self.p, &self.local, 2, self.p.window(), true, |_| true) {
             Ok(o) => {
                 if o.reply.get("v").and_then(Value::as_u64) == Some(2) {
                     // A worker with no cap states none: nothing waits at the driver.
@@ -1792,8 +1847,8 @@ fn write_outs(stream: &mut TcpStream, outs: Vec<Out>, multi: bool) -> bool {
     true
 }
 
-fn connect(p: &Peer) -> Option<TcpStream> {
-    let addr = format!("{}:{}", p.host, p.port);
+fn connect(host: &str, port: u16) -> Option<TcpStream> {
+    let addr = format!("{}:{}", host, port);
     let addrs: Vec<_> = addr.to_socket_addrs().ok()?.collect();
     for a in addrs {
         if let Ok(s) = TcpStream::connect_timeout(&a, Duration::from_millis(CONNECT_MS)) {
@@ -1867,7 +1922,7 @@ fn serve_dispatch(p: &Peer, local: &str, init: ServeDispatchInit, post: host::Po
     // too, and not only by the timeout of a call or a ping: its worker gives
     // the program up as soon.
     let read_timeout = match req.again {
-        true => CONNECT_MS,
+        true => p.window(),
         false => req.timeout.saturating_add(BACKSTOP_MS).saturating_add(CONNECT_MS),
     };
     let opened = match open_conn(p, local, 2, read_timeout, true, register) {
@@ -2032,12 +2087,18 @@ pub fn main(args: &[String]) {
     let mut journal: Option<String> = None;
     let mut confine: Option<String> = None;
     let mut serve_host = false;
+    let mut stdio = false;
     let mut on_panic = OnPanic::End;
     let mut i = 0;
     while i < args.len() {
-        // `--serve` takes no value; the rest are name/value pairs.
+        // These take no value; the rest are name/value pairs.
         if args[i].as_str() == "--serve" {
             serve_host = true;
+            i += 1;
+            continue;
+        }
+        if args[i].as_str() == "--stdio" {
+            stdio = true;
             i += 1;
             continue;
         }
@@ -2051,7 +2112,16 @@ pub fn main(args: &[String]) {
         }
         match args[i].as_str() {
             "--listen" => listen = Some(args[i + 1].clone()),
-            "--token" => token = Some(args[i + 1].clone()),
+            // One secret, said once: here anybody on this machine can read it
+            // in the process list, in a file only who may read the file.
+            "--token" if token.is_none() => token = Some(args[i + 1].clone()),
+            "--token-file" if token.is_none() => match std::fs::read_to_string(&args[i + 1]) {
+                Ok(t) => token = Some(t.trim().to_string()),
+                Err(e) => {
+                    host::say(&format!("{}: cannot read ({})", args[i + 1], e));
+                    std::process::exit(1);
+                }
+            },
             "--name" => name = args[i + 1].clone(),
             "--network" => network = Some(args[i + 1].clone()),
             "--peers" => peers = Some(args[i + 1].clone()),
@@ -2066,8 +2136,14 @@ pub fn main(args: &[String]) {
         }
         i += 2;
     }
-    let (Some(listen), Some(token)) = (listen, token) else { usage() };
-    if !token_ok(&token) || !id_ok(&name) {
+    // On its own input and output a worker has one driver, whoever could start
+    // it: there is nobody to ask for a token.
+    let at = match (stdio, listen, token) {
+        (true, None, None) => None,
+        (false, Some(listen), Some(token)) if token_ok(&token) => Some((listen, token)),
+        _ => usage(),
+    };
+    if !id_ok(&name) {
         usage();
     }
     // One job per worker: the hello's mode says exactly one thing, so a
@@ -2142,6 +2218,20 @@ pub fn main(args: &[String]) {
         },
     };
     host::install_signal_teardown();
+    let Some((listen, token)) = at else {
+        let served = crate::through::serve_stdio(|s| {
+            if serve_host {
+                serve_host_conn(s, None, &name);
+            } else {
+                serve(s, None, &name, graph, at_once);
+            }
+        });
+        if let Err(why) = served {
+            host::say(&format!("peer {}: {}", name, why));
+            std::process::exit(1);
+        }
+        return;
+    };
     let listener = match TcpListener::bind(&listen) {
         Ok(l) => l,
         Err(e) => {
@@ -2172,9 +2262,9 @@ pub fn main(args: &[String]) {
                 // sees it close at once (its call fails), and the log says why.
                 if let Err(why) = host::spawn_thread("peer-conn", move || {
                     if mode == "serve" {
-                        serve_host_conn(s, &token, &name);
+                        serve_host_conn(s, Some(&token), &name);
                     } else {
-                        serve(s, &token, &name, graph, max);
+                        serve(s, Some(&token), &name, graph, max);
                     }
                 }) {
                     host::say(&format!("peer {}: a connection was dropped: {}", said, why));
@@ -2189,6 +2279,7 @@ pub fn main(args: &[String]) {
 
 fn usage() -> ! {
     host::say("usage: neuron-engine peer --listen <host:port> --token <hex> [--name <name>] [--at-once <n>] [--confine <json>]");
+    host::say("       neuron-engine peer --stdio [the same, and what follows, without --listen and --token]");
     host::say("       neuron-engine peer --listen <host:port> --token <hex> [--name <name>] --serve [--confine <json>]");
     host::say(
         "       neuron-engine peer --listen <host:port> --token <hex> --network <file> [--peers <json>] [--stream <path[.gz]>] [--journal <file>] [--at-once <n>] [--replant] [--confine <json>]",
@@ -2196,12 +2287,67 @@ fn usage() -> ! {
     std::process::exit(2);
 }
 
+/// `neuron-engine peers <file>`: ask every peer of a peers file who it is, and
+/// run nothing. Exit 1 if one does not answer.
+pub fn ask_main(args: &[String]) {
+    let [file] = args else {
+        host::say("usage: neuron-engine peers <json>");
+        std::process::exit(2);
+    };
+    let peers = Peers::load(file).unwrap_or_else(|why| {
+        host::say(&why);
+        std::process::exit(1);
+    });
+    host::install_signal_teardown();
+    let asked = host::clock_ms();
+    let answers: Vec<Result<String, String>> = std::thread::scope(|s| {
+        let ask = |p: &Peer| {
+            let hello = open_conn(p, &peers.local, 2, p.window(), false, |_| true).map_err(Open::why)?.reply;
+            let text = |k: &str| hello.get(k).and_then(Value::as_str).map(str::to_string);
+            let mode = text("mode").unwrap_or("program".into());
+            let engine = text("engine").map_or("an engine that does not say its version".into(), |v| format!("engine {v}"));
+            let confines = if hello.get("confines").and_then(Value::as_bool) == Some(true) {
+                "confines what it runs"
+            } else {
+                "does not confine"
+            };
+            let most = hello.get("maxInflight").and_then(Value::as_u64);
+            let most = most.map_or(String::new(), |n| format!(", at most {n} at once"));
+            Ok(format!(
+                "{mode}, {engine}, {confines}{most}, answered in {} ms",
+                host::clock_ms() - asked
+            ))
+        };
+        let threads: Vec<_> = peers.list.iter().map(|p| s.spawn(move || ask(p))).collect();
+        let gone = |_| Err("the question was lost".to_string());
+        threads.into_iter().map(|t| t.join().unwrap_or_else(gone)).collect()
+    });
+    let mut code = 0;
+    for (p, answer) in peers.list.iter().zip(answers) {
+        match answer {
+            Ok(what) => println!("ok   {}: {}", p.name, what),
+            Err(why) => {
+                println!("fail {}: {}", p.name, why);
+                code = 1;
+            }
+        }
+    }
+    crate::through::end();
+    std::process::exit(code);
+}
+
 /// The handshake of one connection: the hello's shape and version (1, or 2
 /// for many calls on the connection), then the token, then the ok answered with
 /// the mode this worker speaks and, to a version 2 driver, how many calls it
 /// takes at once (`max`). `None` is a refused connection; the reason already
 /// went back on the wire.
-fn handshake(stream: TcpStream, token: &str, name: &str, mode: &str, max: Option<u64>) -> Option<(BufReader<TcpStream>, TcpStream, u64)> {
+fn handshake(
+    stream: TcpStream,
+    token: Option<&str>,
+    name: &str,
+    mode: &str,
+    max: Option<u64>,
+) -> Option<(BufReader<TcpStream>, TcpStream, u64)> {
     let _ = stream.set_read_timeout(Some(Duration::from_millis(CONNECT_MS)));
     let _ = stream.set_write_timeout(Some(Duration::from_millis(CONNECT_MS)));
     let mut reader = BufReader::new(match stream.try_clone() {
@@ -2224,7 +2370,7 @@ fn handshake(stream: TcpStream, token: &str, name: &str, mode: &str, max: Option
         return None;
     };
     let got = hello.get("token").and_then(Value::as_str).unwrap_or("");
-    if !token_eq(got, token) {
+    if token.is_some_and(|token| !token_eq(got, token)) {
         refuse(&mut writer, "the token does not match");
         return None;
     }
@@ -2234,6 +2380,7 @@ fn handshake(stream: TcpStream, token: &str, name: &str, mode: &str, max: Option
         .str("peer", name.to_string())
         .str("mode", mode.to_string())
         .set("ok", Value::Bool(true))
+        .str("engine", env!("CARGO_PKG_VERSION"))
         .int("longest", LONGEST_MS as i64)
         .set("claims", Value::Bool(true))
         .set_if("confines", CONFINE.get().map(|_| Value::Bool(true)))
@@ -2248,7 +2395,7 @@ fn handshake(stream: TcpStream, token: &str, name: &str, mode: &str, max: Option
 /// One connection: the handshake, then calls until the driver closes it. A
 /// version 1 driver's connection has one call at a time; a version 2 driver's
 /// has as many as `max` (`serve_mux`).
-fn serve(stream: TcpStream, token: &str, name: &str, graph: Option<Hosted>, max: Option<u64>) {
+fn serve(stream: TcpStream, token: Option<&str>, name: &str, graph: Option<Hosted>, max: Option<u64>) {
     let mode = if graph.is_some() { "graph" } else { "program" };
     let Some((reader, mut writer, v)) = handshake(stream, token, name, mode, max) else {
         return;
@@ -2515,7 +2662,7 @@ fn wire_call_id(v: &Value) -> i64 {
 /// local serve gets (3.2) — and relays the process's lines and its death
 /// back, while the driver's lines go into its stdin. One connection is one
 /// serve process for its whole life; the driver reconnects to restart.
-fn serve_host_conn(stream: TcpStream, token: &str, name: &str) {
+fn serve_host_conn(stream: TcpStream, token: Option<&str>, name: &str) {
     let Some((mut reader, mut writer, _)) = handshake(stream, token, name, "serve", None) else {
         return;
     };
