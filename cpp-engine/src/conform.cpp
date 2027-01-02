@@ -37,7 +37,6 @@ std::vector<Injection> read_inputs(const Json& list) {
     if (!list.is_array()) throw HarnessFailure("inputs must be an array");
     std::vector<Injection> out;
     for (const auto& i : list.items()) {
-        if (i.has("budget")) throw Unsupported("an injection's budget");
         const Json* at = i.find("at");
         const Json* source = i.find("source");
         const Json* payload = i.find("payload");
@@ -50,6 +49,7 @@ std::vector<Injection> read_inputs(const Json& list) {
             if (!r->is_string()) throw HarnessFailure("an input's replaces must be a string");
             in.replaces = r->as_string();
         }
+        if (const Json* b = i.find("budget")) in.budget = *b;
         out.push_back(std::move(in));
     }
     return out;

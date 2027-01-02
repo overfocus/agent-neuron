@@ -18,6 +18,7 @@ struct Injection {
     std::string source;
     Json payload;
     std::optional<std::string> replaces;
+    std::optional<Json> budget;  // SPEC 10.2: it may lower the trace's pool
 };
 
 // One entry of a scripted program's calls (CONFORMANCE 5.1).

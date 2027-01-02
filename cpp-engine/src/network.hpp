@@ -26,6 +26,9 @@ struct Unsupported : std::runtime_error {
 
 enum class Kind { Source, Run, Serve, Network };
 
+// SPEC 10.1: units to amounts, in the order they were written (a refusal names the first short one).
+using Units = std::vector<std::pair<std::string, int64_t>>;
+
 struct Network;
 
 struct Neuron {
@@ -57,12 +60,16 @@ struct Neuron {
     std::map<std::string, std::set<std::string>> may;
     // SPEC 2.6: a network neuron's inside.
     std::shared_ptr<const Network> sub;
+    // SPEC 10.1: what one call reserves; 10.4: whether what its program says it used is believed.
+    std::optional<Units> cost;
+    bool claims = false;
 };
 
 struct Network {
     std::string name;
     std::vector<Neuron> neurons;
     std::optional<size_t> entry, exit;  // SPEC 2.6: required of a composed file
+    std::optional<Units> budget;         // SPEC 10.1: the ceilings of each trace's pool
     std::optional<size_t> index(const std::string& id) const;
 };
 

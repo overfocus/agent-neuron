@@ -62,7 +62,7 @@ Flat networks of `source`, `run` and `serve` neurons on the virtual clock of CON
   is free at its end, when the call that has waited longest starts.
 - **`retry`** (2.4, 6.2 rule 10, 6.3): each failed attempt is its `error` and a `retry` note, and
   the next is waiting work, due `wait` ms later, dropped if it goes stale; a failure of code
-  `start` is not retried. The entry may lower `times` and `maxInflight`, never state `wait`.
+  `start` or `budget` is not retried. The entry may lower `times` and `maxInflight`, never state `wait`.
 - **`effect`** (11.1 to 11.3): a started effect call that fails is `unknown`, not `error`, except
   with code `start` or `neuron` and for a program that could not be started. Staleness never cuts
   it: it is marked, runs to its end, and its answer is recorded with `"forwarded": false` and not
@@ -86,15 +86,33 @@ Flat networks of `source`, `run` and `serve` neurons on the virtual clock of CON
   inside is scoped to one call; an outer cut or timeout cancels the inside. Once an effect inside
   has started the call is not cut by staleness, its failures are `unknown`, and effect calls
   still running after `exit` replied keep the outer trace open. Nothing inside is reported.
-- A level 0 junk failure's message is `not JSON: ` and what the program printed, as the Rust
-  engine writes it (the SPEC's table says only that it starts `not JSON`).
+- **Budgets** (10, 6.3, 7.2): `budget` and `cost` are checked (whole amounts from 0 to 2^53 - 1,
+  every neuron but a source costed under a budget, in its units only). Each trace has its own
+  pool, which an injection may lower and never raise. A call reserves its cost when it starts,
+  and a queued or waiting call only then; one the pool cannot cover in every unit is refused,
+  code `budget`, naming the first unit short, and is never retried. It commits when its program is
+  over, just before its outcome or after the notes of its cut, with the `ms` from its reserve.
+  `finished` says `exhausted` after a refusal at its level and carries `remaining`. A composed
+  call's inner pool is its `cost`, each unit at the lower of the cost and the inner budget, or the
+  inner budget alone; a refusal inside is an inner failure.
+- **`claims`** (10.4, 10.5): what a believed program says it used replaces the reservation,
+  `measured`; a claim that is not valid is none, a unit it leaves out stands as reserved, and a
+  claim over the reservation comes out of the pool, which then owes and reads as 0. A killed or
+  over-long level 0 program, a crashed level 1 process and a protocol error claim nothing; a cut
+  call's late reply may. A composed call commits what its inside measured, when every call
+  inside is over and none that cost something was an estimate.
+- Three messages and notes follow the Rust engine where the texts leave room: a level 0 junk
+  failure is `not JSON: ` and what the program printed (the SPEC's table says only that it starts
+  `not JSON`), a level 1 one is `junk on stdout: ` and the line, and a level 1 `crash` reply
+  (CONFORMANCE 5.2: the process exits with status 1) terminates what remains of its group, with a
+  `term` note, as `claims/a-crash-commits-the-reservation` pins.
 - **Events:** the event order of 6.2, the process notes of 6.3, `finished` events (7.2) and the
   live-stream check (CONFORMANCE 3.6).
 
 `check` reads the JSON strictly (SPEC 2: no repeated name, no `01`, UTF-8) and applies the schema's
 rules and those of 2.7 that these kinds need, the format's minor (2.1.1) included.
 
-**404 of the 553 fixtures pass, and none of those it runs fails; so do 6 of the 10 probes.** The other 149 use something it
+**473 of the 553 fixtures pass, and none of those it runs fails; so do all 10 probes.** The other 80 use something it
 does not run yet. The engine says so, `unsupported: <feature>`, and never passes such a fixture,
 not even one that expects a refusal: a refusal must be for the fixture's reason. It looks for
 unsupported features in the whole file before it checks a rule, so a refusal can't pass for a
@@ -103,10 +121,9 @@ it the to-do list:
 
 | Feature | Fixtures |
 |---|---|
-| `claims` | 1 |
-| budgets (`budget`, `cost`, an injection's budget) | 85 |
 | the ground and its journal | 44 |
-| `human` neurons | 11 |
+| teams (2.12) | 16 |
+| `human` and `http` neurons | 12 |
 | observers | 7 |
 | a level 0 reply with `to`, which CONFORMANCE 5.2 does not have | 1 |
 

@@ -52,6 +52,11 @@ struct Work {
     std::vector<size_t> gathers;       // the gathers it is a target call of
     std::optional<size_t> held_in;     // the gather that holds it, for a held return
     std::string inner;                 // a composed call's inner trace (SPEC 2.6)
+    // SPEC 10.3, 10.4: the call reserved its cost at reserved_at; it is committed once, at what
+    // its program claimed it used when that is believed.
+    bool reserved = false, committed = false;
+    int64_t reserved_at = 0;
+    std::optional<Units> used;
     // level 0
     bool alive = false;  // the program's process
     bool left = false;   // a member it left in its group (CONFORMANCE 5.4, `leaves`)
@@ -86,6 +91,33 @@ struct Serve {
     std::deque<Work*> queue;
     std::optional<WakeKey> restart;
 };
+
+// A trace's books (SPEC 10.5): its calls that reserved and are not committed yet, whether one
+// said what it used, whether one that reserved more than 0 did not, and what they spent.
+struct Books {
+    int open = 0;
+    bool measured = false, estimated = false;
+    std::map<std::string, int64_t> spent;
+};
+
+// SPEC 10.4: a valid claim is an object of at least one unit of the cost, each a whole number
+// from 0 to 2^53 - 1; a unit of the cost it leaves out stands as reserved. Anything else is none.
+std::optional<Units> claim_of(const Json& said, const Units& cost) {
+    if (!said.is_object() || said.members().empty()) return std::nullopt;
+    for (const auto& [u, v] : said.members()) {
+        bool known = std::any_of(cost.begin(), cost.end(), [&](const auto& c) { return c.first == u; });
+        if (!known || !v.is_integer() || v.as_number() < 0 || v.as_number() > 9007199254740991.0) return std::nullopt;
+    }
+    Units out;
+    for (const auto& [u, held] : cost) out.emplace_back(u, said.find(u) ? said.find(u)->as_int() : held);
+    return out;
+}
+
+Json units_json(const Units& u) {
+    Json o = Json::object();
+    for (const auto& [k, v] : u) o.set(k, Json(v));
+    return o;
+}
 
 // One emission's gather (SPEC 5.5): the target calls of its forward, and the returns held so far.
 struct Gather {
@@ -155,6 +187,16 @@ public:
             if (!i || net_.neurons[*i].kind != Kind::Source) throw Refused("no source " + in.source);
             if (in.replaces && in.replaces->size() > 256) throw Refused("a replaces key over 256 bytes");
             if (in.at < 0) throw Refused("an injection before the start");
+            // SPEC 10.2: it may lower the pool in the file's units, never raise it.
+            if (in.budget) {
+                if (!net_.budget || !in.budget->is_object()) throw Refused("a budget the injection may not carry");
+                for (const auto& [u, v] : in.budget->members()) {
+                    auto ceiling = std::find_if(net_.budget->begin(), net_.budget->end(), [&](const auto& b) { return b.first == u; });
+                    if (ceiling == net_.budget->end()) throw Refused("an injection's budget names " + u + ", a unit the file lacks");
+                    if (!v.is_integer() || v.as_number() < 0 || v.as_number() > static_cast<double>(ceiling->second))
+                        throw Refused("an injection's budget of " + u + " is not a whole number from 0 to the file's ceiling");
+                }
+            }
         }
         // CONFORMANCE 4.2: every serve program, in every composed instance, starts first.
         std::vector<std::tuple<Inst*, Proc*, int64_t>> started;
@@ -207,6 +249,11 @@ private:
     std::map<std::pair<size_t, std::string>, std::vector<Work*>> groups_;  // threshold holds by (neuron, trace)
     std::map<std::string, int> open_;  // unfinished work by trace (SPEC 7.2 `finished`)
     std::set<std::string> finished_;
+    // SPEC 10.2: each trace's pool, unit by unit; below 0 it owes (10.4). A trace with none is
+    // not metered. The traces in which a call was refused for its budget, and their books.
+    std::map<std::string, std::map<std::string, int64_t>> pools_;
+    std::set<std::string> exhausted_;
+    std::map<std::string, Books> books_;
     // SPEC 2.4 maxInflight: the places each limited neuron holds, those given back in this step,
     // and the calls waiting for one, of every neuron, in the order they arrived.
     std::map<size_t, int64_t> in_use_;
@@ -299,7 +346,8 @@ private:
     void fail(const Work& w, const std::string& message, const char* code, bool started = true) {
         error(w, message, code, started);
         const Neuron& N = net_.neurons[w.neuron];
-        if (w.attempt > N.retry_times || std::string(code) == "start" || w.stale) return;
+        std::string c = code;
+        if (w.attempt > N.retry_times || c == "start" || c == "budget" || c == "plan" || w.stale) return;
         failures_[w.trace]--;  // another attempt follows: this one is not the call's outcome
         Work& next = make_work(w.neuron, w.input, Work::State::Retrying);
         next.inputs = w.inputs;
@@ -349,6 +397,81 @@ private:
         emit(std::move(e));
     }
 
+    // ---- budgets (SPEC 10) --------------------------------------------------------
+
+    // SPEC 10.3: when a call with a cost starts, its cost comes out of its trace's pool, with a
+    // reserve note before anything else the call causes. If the pool cannot cover every unit,
+    // nothing is reserved and the call fails with code budget, naming the first unit short.
+    // False when the call was refused.
+    bool reserve(Work& w) {
+        const Neuron& N = net_.neurons[w.neuron];
+        auto p = pools_.find(w.trace);
+        if (!N.cost || p == pools_.end()) return true;  // not metered (10.5, 10.7)
+        auto& pool = p->second;
+        for (const auto& [u, amount] : *N.cost) {
+            int64_t left = pool.count(u) ? std::max<int64_t>(0, pool[u]) : 0;
+            if (left < amount) {
+                fail(w, "budget: needs " + std::to_string(amount) + " " + u + ", " + std::to_string(left) + " left", "budget", false);
+                exhausted_.insert(w.trace);
+                finish(w);
+                return false;
+            }
+        }
+        for (const auto& [u, amount] : *N.cost)
+            if (pool.count(u)) pool[u] -= amount;
+        w.reserved = true;
+        w.reserved_at = c_.now;
+        books_[w.trace].open++;
+        note(w.neuron, "reserve", Json::object({{"units", units_json(*N.cost)}}));
+        return true;
+    }
+
+    // SPEC 10.4: the call consumes what it reserved, or what its program claimed (believed only
+    // under `claims`): what it did not use goes back, what it used beyond comes out. The commit
+    // note carries ms from the reserve and the basis.
+    void commit(Work& w) {
+        if (!w.reserved || w.committed) return;
+        w.committed = true;
+        const Neuron& N = net_.neurons[w.neuron];
+        const Units& cost = *N.cost;
+        std::optional<Units> used = w.used;
+        if (!used && N.kind == Kind::Network) used = used_inside(w);
+        bool measured = used.has_value();
+        Units spent = used ? *used : cost;
+        auto& pool = pools_[w.trace];
+        for (size_t i = 0; i < cost.size(); i++)
+            if (pool.count(cost[i].first)) pool[cost[i].first] += cost[i].second - spent[i].second;
+        Books& b = books_[w.trace];
+        b.open--;
+        b.measured |= measured;
+        b.estimated |= !measured && std::any_of(cost.begin(), cost.end(), [](const auto& c) { return c.second > 0; });
+        for (const auto& [u, amount] : spent) b.spent[u] += amount;
+        note(w.neuron, "commit",
+             Json::object({{"units", units_json(spent)}, {"ms", Json(c_.now - w.reserved_at)}, {"basis", measured ? "measured" : "estimated"}}));
+    }
+
+    // SPEC 10.5: a composed call commits what its inside committed, measured, when its file has a
+    // budget, every call inside is over, one at least was measured and none that reserved more
+    // than 0 was estimated. A unit the inner budget lacks stands as reserved.
+    std::optional<Units> used_inside(const Work& w) {
+        Inst& ch = child(w.neuron);
+        if (!ch.net_.budget) return std::nullopt;
+        auto it = ch.books_.find(w.inner);
+        if (it == ch.books_.end() || it->second.open > 0 || !it->second.measured || it->second.estimated) return std::nullopt;
+        Units out;
+        for (const auto& [u, held] : *net_.neurons[w.neuron].cost) {
+            bool inner = std::any_of(ch.net_.budget->begin(), ch.net_.budget->end(), [&](const auto& b) { return b.first == u; });
+            out.emplace_back(u, inner ? (it->second.spent.count(u) ? it->second.spent.at(u) : 0) : held);
+        }
+        return out;
+    }
+
+    // What the program says the call used, believed only of a neuron with `claims` (10.4).
+    void claim(Work& w, const Json* said) {
+        const Neuron& N = net_.neurons[w.neuron];
+        if (N.claims && said && N.cost) w.used = claim_of(*said, *N.cost);
+    }
+
     // ---- traces --------------------------------------------------------------
 
     void open(const std::string& trace) {
@@ -361,7 +484,17 @@ private:
         c_.open_total--;
         if (--open_[trace] > 0 || finished_.count(trace)) return;
         finished_.insert(trace);
-        emit(Json::object({{"type", "finished"}, {"t", Json(c_.now)}, {"trace", trace}, {"status", "done"}}));
+        Json e = Json::object({{"type", "finished"}, {"t", Json(c_.now)}, {"trace", trace}, {"status", exhausted_.count(trace) ? "exhausted" : "done"}});
+        // SPEC 7.2: what is left in every unit of the budget; a pool that owes reads as 0 (10.4).
+        if (net_.budget) {
+            Json left = Json::object();
+            for (const auto& [u, ceiling] : *net_.budget) {
+                (void)ceiling;
+                left.set(u, Json(std::max<int64_t>(0, pools_[trace][u])));
+            }
+            e.set("remaining", left);
+        }
+        emit(std::move(e));
         if (parent_) settle(trace);
     }
 
@@ -370,7 +503,7 @@ private:
     Inst& child(size_t n) { return *children_.at(n); }
 
     // Step 1: the input goes to entry as a new root signal of its own inner trace.
-    void begin(Work& outer, const Json& value) {
+    void begin(Work& outer, const Json& value, const std::optional<std::map<std::string, int64_t>>& pool) {
         auto s = std::make_shared<Sig>();
         s->id = new_id();
         s->type = "signal";
@@ -381,10 +514,12 @@ private:
         s->payload = value;
         outer.inner = s->id;
         calls_[s->id] = &outer;
+        if (pool) pools_[s->id] = *pool;
         send(s);
     }
 
     void start_composed(Work& w) {
+        if (!reserve(w)) return;
         if (limited(w.neuron)) {
             in_use_[w.neuron]++;
             w.holds_place = true;
@@ -393,7 +528,24 @@ private:
         Work* p = &w;
         int64_t limit = net_.neurons[w.neuron].timeout;
         w.timeout = schedule(c_.now + limit, [this, p, limit] { timed_out_composed(*p, limit); });
-        child(w.neuron).begin(w, input_value(w));
+        // SPEC 10.5: the inner trace's pool: the cost's units, each at the lower of the cost and
+        // the inner budget; with no cost, the inner budget; with neither, not metered.
+        const auto& cost = net_.neurons[w.neuron].cost;
+        const auto& inner = child(w.neuron).net_.budget;
+        std::optional<std::map<std::string, int64_t>> pool;
+        if (cost) {
+            pool.emplace();
+            for (const auto& [u, amount] : *cost) {
+                int64_t a = amount;
+                if (inner)
+                    for (const auto& [iu, ceiling] : *inner)
+                        if (iu == u) a = std::min(a, ceiling);
+                (*pool)[u] = a;
+            }
+        } else if (inner) {
+            pool.emplace(inner->begin(), inner->end());
+        }
+        child(w.neuron).begin(w, input_value(w), pool);
     }
 
     // Inside: a call of an effect neuron has started, so its composed call has an effect started.
@@ -412,8 +564,13 @@ private:
         std::optional<Json> p = payload ? std::optional(*payload) : std::nullopt;
         std::optional<Json> r = replaces ? std::optional(*replaces) : std::nullopt;
         cut(w.trace, false);
-        lingering_[w.trace] = outer->trace;
-        parent_->open(outer->trace);
+        // The composed call is over as it is cancelled (7.2); only effect calls that run on keep
+        // the outer trace open (11.5).
+        bool running = std::any_of(works_.begin(), works_.end(), [&](const Work& o) { return o.trace == w.trace && o.state == Work::State::Running; });
+        if (running) {
+            lingering_[w.trace] = outer->trace;
+            parent_->open(outer->trace);
+        }
         parent_->composed_reply(*outer, p, r);
     }
 
@@ -451,6 +608,7 @@ private:
         cancel(w.timeout);
         release(w);
         w.state = Work::State::Done;
+        commit(w);
         if (!payload) reply_quiet(w);
         else if (net_.neurons[w.neuron].each && !payload->is_array()) fail(w, "not an array", "output");  // 2.4, 11.5
         else reply_answer(w, *payload, replaces ? &*replaces : nullptr, nullptr);
@@ -462,6 +620,7 @@ private:
         cancel(w.timeout);
         release(w);
         w.state = Work::State::Done;
+        commit(w);
         if (failed) fail(w, "no answer: an inner neuron failed", "inner");
         else reply_quiet(w);
         close(w.trace);
@@ -473,6 +632,7 @@ private:
         fail(w, "timed out after " + std::to_string(limit) + " ms", "timeout");
         note(w.neuron, "cancel");
         child(w.neuron).cut(w.inner, true);
+        commit(w);
         release(w);
         finish(w);
     }
@@ -501,6 +661,13 @@ private:
         s->hops = 0;
         s->key = in.replaces;
         s->payload = in.payload;
+        // SPEC 10.2: the trace's pool starts at the file's ceilings, lowered by the injection.
+        if (net_.budget) {
+            auto& pool = pools_[s->trace];
+            for (const auto& [u, ceiling] : *net_.budget) pool[u] = ceiling;
+            if (in.budget)
+                for (const auto& [u, v] : in.budget->members()) pool[u] = v.as_int();
+        }
         send(s);
     }
 
@@ -556,6 +723,7 @@ private:
             note(w.neuron, "cancel");
             cancel(w.timeout);
             ch.cut(w.inner, force_cut_);
+            commit(w);
             release(w);
             w.state = Work::State::Done;
             closing.push_back(w.trace);
@@ -845,6 +1013,7 @@ private:
             start_composed(w);
             return;
         }
+        if (!reserve(w)) return;  // refused: no place taken, no program started (10.3, 6.2 rule 9)
         if (net_.neurons[w.neuron].effect) mark_effect(w.trace);
         const ScriptCall& c = script_entry(w, input_value(w));
         w.entry = &c;
@@ -856,6 +1025,7 @@ private:
         if (r.has("spawnFails")) {
             // The start fails at once: Appendix C's `exit 127`.
             release(w);
+            commit(w);
             fail(w, "exit 127: ", "exit", false);  // it never ran (SPEC 11.3)
             finish(w);
             return;
@@ -885,6 +1055,7 @@ private:
             w.kill = schedule(c_.now + kKillGrace, [this, p] { killed0(*p); });
             return false;
         }
+        commit(w);  // the program is gone: a cut call commits after its notes (6.3)
         release(w);
         return true;
     }
@@ -895,6 +1066,7 @@ private:
         w.alive = false;
         w.left = false;
         cancel(w.reply);
+        commit(w);
         release(w);
         finish(w);
     }
@@ -907,6 +1079,7 @@ private:
             // A cut or timed-out call whose program ignored SIGTERM: later output is discarded.
             if (!w.left) {
                 cancel(w.kill);
+                commit(w);
                 release(w);
                 finish(w);
             }
@@ -918,6 +1091,9 @@ private:
         // finished work is unaffected). The trace stays open until the forward is delivered.
         w.state = Work::State::Done;
         const Json& r = w.entry->reply;
+        // SPEC 10.4: what it wrote to descriptor 3, unless it was killed or wrote too much.
+        if (!r.has("crash") && !r.has("overlong")) claim(w, r.find("used"));
+        commit(w);
         if (const Json* a = r.find("answer")) {
             // SPEC 2.4: an each neuron's answer that is not an array fails, and no answer is reported.
             if (net_.neurons[w.neuron].each && !a->is_array()) fail(w, "not an array", "output");
@@ -1106,6 +1282,8 @@ private:
         while (p && p->up && p->ready && static_cast<int64_t>(p->slots.size()) < p->max_inflight && !s.queue.empty()) {
             Work* w = s.queue.front();
             s.queue.pop_front();
+            // SPEC 10.3: a queued call reserves when its slot frees, and is refused then if short.
+            if (!reserve(*w)) continue;
             write_signal(*p, *w);
         }
     }
@@ -1214,7 +1392,9 @@ private:
             if (!p->up) return;
             read_line(*p, line);
         }
-        if (crash && p->up) down(*p, false, false);  // the process exits with status 1
+        // The process exits with status 1; what remains of its group is terminated, as the Rust
+        // engine does and claims/a-crash-commits-the-reservation pins (SPEC 3.2 Restart).
+        if (crash && p->up) down(*p, true, false);
     }
 
     // SPEC 3.2: what the engine does with one line of a process's stdout.
@@ -1228,6 +1408,7 @@ private:
                 free_slot(p, *only);
                 cancel(only->timeout);
                 only->state = Work::State::Done;
+                commit(*only);
                 fail(*only, "output too large", "output");
                 close(only->trace);
             }
@@ -1246,7 +1427,8 @@ private:
                     cancel(only.timeout);
                     cancel(only.reply);
                     only.state = Work::State::Done;
-                    fail(only, "junk on stdout", "junk");
+                    commit(only);
+                    fail(only, "junk on stdout: " + text, "junk");  // as the Rust engine writes it
                     close(only.trace);
                     dispatch(p.neuron);
                 }
@@ -1270,9 +1452,13 @@ private:
         Work& w = *it->second;
         free_slot(p, w);
         if (w.state == Work::State::Ending) {
-            // The reply for a cancelled call frees its slot and is discarded.
+            // The reply for a cancelled call frees its slot and is discarded; what it says it used
+            // counts, if the line would have been a reply at all (SPEC 10.4).
             cancel(w.hung);
             cancel(w.reply);
+            if (t != "error" || (m.find("message") && m.find("message")->is_string()))
+                if (t != "answer" || protocol(w, m).empty()) claim(w, m.find("used"));
+            commit(w);
             finish(w);
             dispatch(p.neuron);
             return;
@@ -1281,6 +1467,8 @@ private:
         cancel(w.reply);
         w.state = Work::State::Done;
         std::string bad = protocol(w, m);
+        if (bad.empty()) claim(w, m.find("used"));  // a protocol error commits the reservation (10.4)
+        commit(w);
         if (!bad.empty()) {
             fail(w, "protocol: " + bad, "protocol");
         } else if (t == "answer" && net_.neurons[w.neuron].each && !m.find("payload")->is_array()) {
@@ -1370,17 +1558,21 @@ private:
         Serve& s = serves_[n];
         auto slots = p.slots;
         p.slots.clear();
+        // Each call's trace is closed after the notes of the group (6.2 rule 8: its finished
+        // follows the last event its work caused).
+        std::vector<Work*> over;
         for (auto& [re, w] : slots) {
             cancel(w->timeout);
             cancel(w->reply);
             cancel(w->hung);
             if (w->state == Work::State::Running) {
-                w->state = Work::State::Done;
+                commit(*w);
                 fail(*w, "process failed", "crash");
-                close(w->trace);
             } else {
-                finish(*w);  // a cancelled call is never failed: its slot is free now
+                commit(*w);  // a cancelled call is never failed: its slot is free now
             }
+            w->state = Work::State::Done;
+            over.push_back(w);
         }
         // The group: SIGTERM if it has a live member, SIGKILL 2000 ms later if one remains.
         bool leaves = flag(p.start, "leaves");
@@ -1394,6 +1586,7 @@ private:
                 });
             }
         }
+        for (Work* w : over) close(w->trace);
         // A start fails if it never got to ready, lived less than 1000 ms, or was killed as hung.
         bool failed_start = hang || !p.ready || c_.now - p.ready_at < kProven;
         s.failed_starts = failed_start ? s.failed_starts + 1 : 0;

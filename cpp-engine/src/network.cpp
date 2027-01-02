@@ -112,6 +112,20 @@ void check_may(const Json& may, const std::string& where) {
     }
 }
 
+// SPEC 10.1: an object of at least one unit, each named like an id (2.2), each amount a whole
+// number from 0 to 2^53 - 1.
+Units read_units(const Json& v, const std::string& where) {
+    if (!v.is_object() || v.members().empty()) throw Invalid(where + " must be an object of at least one unit");
+    Units out;
+    for (const auto& [unit, amount] : v.members()) {
+        if (!is_id(Json(unit))) throw Invalid(where + ": the unit " + unit + " is not a name like an id");
+        if (!amount.is_integer() || amount.as_number() < 0 || amount.as_number() > 9007199254740991.0)
+            throw Invalid(where + ": " + unit + " must be a whole number from 0 to 2^53 - 1");
+        out.emplace_back(unit, amount.as_int());
+    }
+    return out;
+}
+
 // Where a neuron's fields are written (SPEC 2.10): inline in the network, in the neuron's own
 // file, or on the entry that names that file.
 enum class Side { Inline, File, Entry };
@@ -127,11 +141,12 @@ const std::set<std::string> kKinds = {"source", "run", "serve", "http", "human",
 Fields fields_of(Side side, Kind kind) {
     // SPEC 2.4: a composed neuron's options; `threshold` and `within` are not allowed on it.
     if (kind == Kind::Network)
-        return Fields{{"id", "description", "at", "network", "maxHops", "timeout", "effect", "may", "maxInflight", "each", "retry"}, {"cost"}, {}};
+        return Fields{{"id", "description", "at", "network", "maxHops", "timeout", "effect", "may", "maxInflight", "each", "retry", "cost"}, {}, {}};
     switch (side) {
         case Side::Inline: {
-            Fields f{{"id", "description", "at", "threshold", "within", "maxHops", "timeout", "env", "cwd", "may", "count", "retry", "effect", "gather", "each"},
-                     {"cost", "claims"},
+            Fields f{{"id", "description", "at", "threshold", "within", "maxHops", "timeout", "env", "cwd", "may", "count", "retry", "effect", "gather", "each",
+                      "cost", "claims"},
+                     {},
                      {"args", "share"}};
             f.allowed.insert(kind == Kind::Serve ? "serve" : "run");
             // maxInflight is not allowed on serve: the program says its own in `ready` (SPEC 2.4).
@@ -139,7 +154,7 @@ Fields fields_of(Side side, Kind kind) {
             return f;
         }
         case Side::File: {
-            Fields f{{"$schema", "version", "description", "timeout", "env", "cwd", "may", "retry", "effect", "each"}, {}, {}};
+            Fields f{{"$schema", "version", "description", "timeout", "env", "cwd", "may", "retry", "effect", "each"}, {}, {"cost", "claims"}};
             f.allowed.insert(kind == Kind::Serve ? "serve" : "run");
             if (kind == Kind::Serve) {
                 f.allowed.insert("silence");
@@ -150,8 +165,9 @@ Fields fields_of(Side side, Kind kind) {
             return f;
         }
         case Side::Entry: {
-            Fields f{{"id", "description", "at", "neuron", "threshold", "within", "maxHops", "timeout", "env", "may", "args", "count", "retry", "gather"},
-                     {"cost", "claims"},
+            Fields f{{"id", "description", "at", "neuron", "threshold", "within", "maxHops", "timeout", "env", "may", "args", "count", "retry", "gather",
+                      "cost", "claims"},
+                     {},
                      {"cwd", "effect", "each", "share", "source", "run", "serve", "http", "human", "network"}};
             f.allowed.insert(kind == Kind::Serve ? "silence" : "maxInflight");
             return f;
@@ -264,12 +280,21 @@ void read_fields(const Json& obj, Side side, Kind kind, const Version& version, 
             need_minor(version, 0, 8, "each");
             if (!(v.is_bool() && v.as_bool())) throw Invalid(where + ": each must be true");
             out.each = true;
+        } else if (k == "cost") {
+            need_minor(version, 0, 1, "cost");
+            out.cost = read_units(v, where + ": cost");
+        } else if (k == "claims") {
+            need_minor(version, 0, 17, "claims");
+            if (!(v.is_bool() && v.as_bool())) throw Invalid(where + ": claims must be true");
+            out.claims = true;
         } else if (k == "gather") {
             need_minor(version, 0, 13, "gather");
             if (!(v.is_bool() && v.as_bool())) throw Invalid(where + ": gather must be true");
             out.gather = true;
         }
     }
+    // SPEC 2.4: a claim is about a cost, so claims needs one.
+    if (obj.has("claims") && !obj.has("cost")) throw Invalid(where + ": claims needs a cost");
     // SPEC 2.4: within goes with a threshold or a gather; a gather is not with a threshold above 1.
     if (obj.has("within") && !obj.has("threshold") && !obj.has("gather")) throw Invalid(where + ": within needs threshold or gather");
     if (obj.has("gather") && out.threshold > 1) throw Invalid(where + ": gather does not go with a threshold above 1");
@@ -530,8 +555,7 @@ void certain_errors(const Json& file, const fs::path& dir) {
 // Unsupported features are found before any other rule is checked, so that a file this engine
 // cannot run is never refused for a reason that only looks right. Neuron files are read too.
 void scan_unsupported(const Json& file, const fs::path& dir) {
-    for (const char* k : {"budget", "ground"})
-        if (file.has(k)) throw Unsupported(std::string("the field ") + k);
+    if (file.has("ground")) throw Unsupported("the field ground");
     if (const Json* ns = file.find("neurons"); ns && ns->is_array())
         for (const auto& n : ns->items()) {
             if (!n.is_object()) continue;
@@ -576,7 +600,7 @@ Network check_file(const Json& file, const fs::path& dir_, bool composed) {
     for (const auto& [k, v] : file.members()) {
         (void)v;
         if (k != "$schema" && k != "version" && k != "name" && k != "description" && k != "neurons" && k != "links" && k != "entry" &&
-            k != "exit")
+            k != "exit" && k != "budget")
             throw Invalid("unknown field " + k);
     }
     Network net;
@@ -588,6 +612,10 @@ Network check_file(const Json& file, const fs::path& dir_, bool composed) {
         net.name = n->as_string();
     }
     if (const Json* d = file.find("description"); d && !d->is_string()) throw Invalid("description must be a string");
+    if (const Json* b = file.find("budget")) {
+        need_minor(version, 0, 1, "budget");
+        net.budget = read_units(*b, "budget");
+    }
 
     const Json* neurons = file.find("neurons");
     if (!neurons || !neurons->is_array() || neurons->items().empty()) throw Invalid("neurons must be an array of at least one neuron");
@@ -693,6 +721,19 @@ Network check_file(const Json& file, const fs::path& dir_, bool composed) {
                 if (!seen.insert({f, t}).second) throw Invalid(where + ": the link " + fid + " -> " + tid + " is there twice");
                 net.neurons[f].out.push_back(t);
             }
+        }
+    }
+
+    // SPEC 10.1: under a budget every neuron but a source has a cost, in the budget's units only;
+    // without one no cost names a unit.
+    for (const auto& nn : net.neurons) {
+        if (nn.kind == Kind::Source) continue;
+        if (net.budget && !nn.cost) throw Invalid("neuron " + nn.id + " has no cost, and the file has a budget");
+        if (!nn.cost) continue;
+        for (const auto& [unit, amount] : *nn.cost) {
+            (void)amount;
+            bool known = net.budget && std::any_of(net.budget->begin(), net.budget->end(), [&](const auto& b) { return b.first == unit; });
+            if (!known) throw Invalid("neuron " + nn.id + ": its cost names " + unit + ", a unit the file's budget does not have");
         }
     }
 
