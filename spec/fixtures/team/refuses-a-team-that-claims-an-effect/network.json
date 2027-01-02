@@ -1,0 +1,25 @@
+{
+  "version": "1.1",
+  "name": "refuses-a-team-that-claims-an-effect",
+  "description": "A team states `effect` exactly when a helper on its list has it (11.5, 2.12): no helper here has one, so a team that states it is refused.",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "team",
+      "network": {
+        "helpers": "helpers.json",
+        "most": 3
+      },
+      "effect": true
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "team"
+    }
+  ]
+}

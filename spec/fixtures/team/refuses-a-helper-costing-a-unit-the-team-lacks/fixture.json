@@ -1,0 +1,9 @@
+{
+  "fixture": 0,
+  "description": "With a `cost` on the team, every helper costs something in units the team's cost names (10.1, 2.12): search costs cents, and the team's cost is in credits.",
+  "refuses": true,
+  "inputs": [
+    {"at":0,"source":"s","payload":{"network":{"neurons":[{"id":"a","helper":"search"}],"links":[],"entry":"a","exit":"a"},"input":1}}
+  ],
+  "expect": []
+}

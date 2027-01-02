@@ -1,0 +1,24 @@
+{
+  "version": "1.1",
+  "name": "a-plan-neurons-threshold-holds",
+  "description": "A plan may give a neuron a `threshold`, and it holds (2.12, 5.1): d waits for a's answer and b's, and its one call gets both, the last as `payload`. Without it, d would be called with a's answer alone.",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "team",
+      "network": {
+        "helpers": "helpers.json",
+        "most": 3
+      }
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "team"
+    }
+  ]
+}

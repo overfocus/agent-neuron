@@ -1036,5 +1036,85 @@
         "            if cum >= bound {\n                return Some(out[i]);"
       ]
     ]
+  },
+  {
+    "name": "a plan neuron's threshold is dropped (SPEC 2.12)",
+    "file": "src/net.rs",
+    "edits": [
+      [
+        "            threshold: mine.threshold,\n",
+        ""
+      ]
+    ]
+  },
+  {
+    "name": "a plan neuron's maxHops is dropped (SPEC 2.12)",
+    "file": "src/net.rs",
+    "edits": [
+      [
+        "            max_hops: mine.max_hops,\n",
+        ""
+      ]
+    ]
+  },
+  {
+    "name": "a plan's helper that is not a string is read as an unknown name (SPEC 2.12)",
+    "file": "src/net.rs",
+    "edits": [
+      [
+        "        let Some(name) = n.get(\"helper\").and_then(|v| v.as_str()) else {",
+        "        let Some(name) = n.get(\"helper\").map(|v| v.as_str().unwrap_or(\"\")) else {"
+      ]
+    ]
+  },
+  {
+    "name": "a helper may cost a unit the team's cost lacks (SPEC 2.12, 10.1)",
+    "file": "src/net.rs",
+    "edits": [
+      [
+        "    for d in found {\n        push(span, scan, \"network\", &format!(\"the helpers of '{}': {}\", node.id, d.message), out);",
+        "    for d in found.into_iter().filter(|d| !d.message.contains(\"budget lacks\")) {\n        push(span, scan, \"network\", &format!(\"the helpers of '{}': {}\", node.id, d.message), out);"
+      ]
+    ]
+  },
+  {
+    "name": "a team may state effect with no effect helper (SPEC 2.12, 11.5)",
+    "file": "src/net.rs",
+    "edits": [
+      [
+        "    if let Some(why) = may_fold_error(node, &list).or_else(|| effect_fold_error(node, &list)) {",
+        "    if let Some(why) = may_fold_error(node, &list).or_else(|| effect_fold_error(node, &list).filter(|_| !node.opts.effect)) {"
+      ]
+    ]
+  },
+  {
+    "name": "a team's most may be over 1000 (SPEC 2.12)",
+    "file": "src/net.rs",
+    "edits": [
+      [
+        "        Some(n) if (1..=MOST_HELPERS).contains(&n) => team.most = n,",
+        "        Some(n) if n >= 1 => team.most = n,"
+      ]
+    ]
+  },
+  {
+    "name": "a helpers file of version 1.0 is read (SPEC 2.12)",
+    "file": "src/net.rs",
+    "edits": [
+      [
+        "            if let Some(why) = says.refuses(\"a helpers file\", crate::format::HELPERS_FILE) {",
+        "            if let Some(why) = says.refuses(\"a helpers file\", crate::format::HELPERS_FILE).filter(|_| false) {"
+      ]
+    ]
+  },
+  {
+    "name": "a team's network object may have other members (SPEC 2.12)",
+    "file": "src/net.rs",
+    "edits": [
+      [
+        "        if !matches!(k, \"helpers\" | \"most\") {\n            say(format!(\"network has no member '{k}'\"));",
+        "        if false && !matches!(k, \"helpers\" | \"most\") {\n            say(format!(\"network has no member '{k}'\"));"
+      ]
+    ]
   }
 ]

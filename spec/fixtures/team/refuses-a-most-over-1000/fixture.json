@@ -1,0 +1,9 @@
+{
+  "fixture": 0,
+  "description": "`most` is an integer from 1 to 1000 (2.12): 1001 is refused.",
+  "refuses": true,
+  "inputs": [
+    {"at":0,"source":"s","payload":{"network":{"neurons":[{"id":"a","helper":"search"}],"links":[],"entry":"a","exit":"a"},"input":1}}
+  ],
+  "expect": []
+}

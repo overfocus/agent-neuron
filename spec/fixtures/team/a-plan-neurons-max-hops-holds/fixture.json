@@ -1,0 +1,17 @@
+{
+  "fixture": 0,
+  "description": "A plan may give a neuron `maxHops`, and it holds (2.12, 5.3): a runs on its input (hops 0) and on its own first answer (hops 2), and drops its second (hops 4), so it is called twice. Without it, a would be called a third time.",
+  "finished": true,
+  "inputs": [
+    {"at":0,"source":"s","payload":{"network":{"neurons":[{"id":"a","helper":"step","maxHops":2},{"id":"e","helper":"write"}],"links":[{"from":"a","to":"a"},{"from":"a","to":"e"}],"entry":"a","exit":"e"},"input":1}}
+  ],
+  "script": {
+    "team/step": {"calls":[{"when":1,"after":5,"reply":{"answer":2}},{"when":2,"after":5,"reply":{"answer":3}}]},
+    "team/write": {"calls":[{"when":2,"after":50,"reply":{"answer":"done"}},{"when":3,"after":50,"reply":{"answer":"late"}}]}
+  },
+  "expect": [
+    {"type":"signal","t":0,"id":"#1","from":"s","to":["team"],"trace":"#1","hops":0,"payload":{"type":"json","data":{"network":{"neurons":[{"id":"a","helper":"step","maxHops":2},{"id":"e","helper":"write"}],"links":[{"from":"a","to":"a"},{"from":"a","to":"e"}],"entry":"a","exit":"e"},"input":1}}},
+    {"type":"answer","t":55,"id":"#2","from":"team","to":["s"],"trace":"#1","replyTo":"#1","hops":1,"payload":{"type":"text","text":"done"}},
+    {"type":"finished","t":55,"trace":"#1","status":"done"}
+  ]
+}

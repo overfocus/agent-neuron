@@ -1,0 +1,25 @@
+{
+  "version": "1.1",
+  "name": "refuses-a-team-network-with-another-member",
+  "description": "A team's `network` object has exactly `helpers` and `most` (2.12): `size` is refused.",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "team",
+      "network": {
+        "helpers": "helpers.json",
+        "most": 3,
+        "size": 2
+      }
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "team"
+    }
+  ]
+}

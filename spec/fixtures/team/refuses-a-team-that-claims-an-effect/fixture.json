@@ -1,0 +1,9 @@
+{
+  "fixture": 0,
+  "description": "A team states `effect` exactly when a helper on its list has it (11.5, 2.12): no helper here has one, so a team that states it is refused.",
+  "refuses": true,
+  "inputs": [
+    {"at":0,"source":"s","payload":{"network":{"neurons":[{"id":"a","helper":"search"}],"links":[],"entry":"a","exit":"a"},"input":1}}
+  ],
+  "expect": []
+}
