@@ -147,19 +147,12 @@ Flat networks of `source`, `run` and `serve` neurons on the virtual clock of CON
 `check` reads the JSON strictly (SPEC 2: no repeated name, no `01`, UTF-8) and applies the schema's
 rules and those of 2.7 that these kinds need, the format's minor (2.1.1) included.
 
-**552 of the 553 fixtures pass, and none of those it runs fails; so do all 10 probes.** The other one uses something it
-does not run yet. The engine says so, `unsupported: <feature>`, and never passes such a fixture,
-not even one that expects a refusal: a refusal must be for the fixture's reason. It looks for
+**All 560 fixtures pass, and so do all 10 probes**, built with FTLC and with g++. A fixture that
+used something the engine did not run would fail as `unsupported: <feature>`, never pass, not
+even one that expects a refusal: a refusal must be for the fixture's reason. The engine looks for
 unsupported features in the whole file before it checks a rule, so a refusal can't pass for a
-reason that only looks right. The summary on stderr counts the failures by feature, which makes
-it the to-do list:
-
-| Feature | Fixtures |
-|---|---|
-| a level 0 reply with `to`, which CONFORMANCE 5.2 does not have | 1 |
-
-That fixture has since been fixed on `dev` (its neuron is a `serve` one now), and against the
-fixtures there the engine passes every one.
+reason that only looks right, and the summary on stderr counts such failures by feature. There
+are none now.
 
 These figures move as features land.
 
