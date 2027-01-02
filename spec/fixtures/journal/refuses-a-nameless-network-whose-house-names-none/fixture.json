@@ -1,0 +1,8 @@
+{
+  "fixture": 0,
+  "description": "A carried ground for a network with no `name` is refused (SPEC 4.5.1), even when the house's `net` is empty too and so names nothing else.",
+  "refuses": true,
+  "inputs": [{"at":0,"source":"s","payload":1}],
+  "journal": [{"k":"house","v":1,"id":"j-1","net":"","evaporate":0.5}],
+  "expect": []
+}

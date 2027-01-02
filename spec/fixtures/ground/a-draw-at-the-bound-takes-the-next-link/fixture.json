@@ -1,0 +1,12 @@
+{
+  "fixture": 0,
+  "description": "The pick is the first link whose cumulative weight is greater than u\u00b7total (SPEC 4.5): with seed 951241320 the first word is exactly 2^30, so u = 0.25 and, over four links of weight 1, u\u00b7total = 1, which b1's cumulative weight equals and does not exceed: the reply goes to b2.",
+  "inputs": [{"at":0,"source":"s","payload":1}],
+  "script": {"r": {"calls":[{"reply":{"answer":1}}]}, "b2": {"calls":[{"reply":{"quiet":true}}]}},
+  "expect": [
+    {"type":"signal","t":0,"id":"#1","from":"s","to":["r"],"trace":"#1","hops":0,"payload":{"type":"json","data":1}},
+    {"type":"answer","t":0,"id":"#2","from":"r","to":["s"],"trace":"#1","replyTo":"#1","hops":1,"payload":{"type":"json","data":1}},
+    {"type":"signal","t":0,"id":"#3","from":"r","to":["b2"],"trace":"#1","cause":"#2","hops":2,"payload":{"type":"json","data":1}},
+    {"type":"quiet","t":0,"id":"#4","from":"b2","to":["r"],"trace":"#1","replyTo":"#3","hops":3}
+  ]
+}
