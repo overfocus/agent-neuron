@@ -12,6 +12,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
 use crate::host;
+use crate::machines::Made;
 
 /// The most of one line of a command's stderr that is passed on.
 const SAID_MAX: u64 = 2000;
@@ -85,7 +86,13 @@ impl Ended {
 /// Start `argv` in `dir` and return the socket its input and output are joined
 /// to. Closing the socket ends the command: its input ends, and if that is not
 /// enough, its process group is stopped.
-pub fn open(peer: &str, argv: &[String], dir: &Path) -> Result<(TcpStream, Ended), String> {
+///
+/// `machine` is the one it leads to, when the run started it.
+pub fn open(peer: &str, argv: &[String], dir: &Path, machine: Option<&Made>) -> Result<(TcpStream, Ended), String> {
+    let over = || machine.is_some_and(Made::is_over);
+    if over() {
+        return Err("its machine was stopped".into());
+    }
     let (program, args) = argv.split_first().ok_or("`through` names no command")?;
     // A path is read from the peers file's folder, where the command starts; a
     // bare name is looked up in PATH.
@@ -94,12 +101,19 @@ pub fn open(peer: &str, argv: &[String], dir: &Path) -> Result<(TcpStream, Ended
     let (mut to_command, mut from_command) = (theirs.try_clone().map_err(|e| e.to_string())?, theirs);
     let mut c = std::process::Command::new(found);
     c.args(args).current_dir(dir);
+    if let Some(m) = machine {
+        c.envs(m.env());
+    }
     c.stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
     let mut child = host::spawn_group(&mut c).map_err(|e| format!("cannot start `{program}` ({e})"))?;
     let gid = child.id() as i32;
-    COMMANDS.lock().unwrap_or_else(|p| p.into_inner()).push(gid);
+    let to = machine.map(|m| m.name().to_string());
+    COMMANDS.lock().unwrap_or_else(|p| p.into_inner()).push((gid, to));
+    if over() {
+        host::kill_group(gid); // stopped meanwhile: `cut` did not see this one
+    }
     let (mut stdin, mut stdout, stderr) = (child.stdin.take(), child.stdout.take(), child.stderr.take());
     let ended = Ended(Arc::new((Mutex::new(End::default()), Condvar::new())));
     let (told, heard) = (ended.clone(), ended.clone());
@@ -173,7 +187,16 @@ fn pass_on(peer: &str, stderr: impl Read, end: &Ended) {
 }
 
 /// Every command's process group, until it has ended.
-static COMMANDS: Mutex<Vec<i32>> = Mutex::new(Vec::new());
+/// With it, the machine it leads to, if the run started that.
+static COMMANDS: Mutex<Vec<(i32, Option<String>)>> = Mutex::new(Vec::new());
+
+/// End every connection to a machine that is about to be stopped.
+pub fn cut(machine: &str) {
+    let all = COMMANDS.lock().unwrap_or_else(|p| p.into_inner()).clone();
+    for (gid, _) in all.iter().filter(|(_, m)| m.as_deref() == Some(machine)) {
+        host::kill_group(*gid);
+    }
+}
 
 /// The command's input has ended: it has `GRACE_MS` to end too, then it is told
 /// to, then it is killed.
@@ -200,7 +223,7 @@ fn stop(child: &mut std::process::Child, gid: i32) -> String {
     // What a wrapper left behind (an `ssh` its script did not wait for).
     host::kill_group(gid);
     host::leader_reaped(gid);
-    COMMANDS.lock().unwrap_or_else(|p| p.into_inner()).retain(|g| *g != gid);
+    COMMANDS.lock().unwrap_or_else(|p| p.into_inner()).retain(|(g, _)| *g != gid);
     status
 }
 
@@ -212,7 +235,7 @@ pub fn end() {
     while !left().is_empty() && host::clock_ms() < deadline {
         host::sleep_ms(5);
     }
-    for gid in left() {
+    for (gid, _) in left() {
         host::kill_group(gid);
     }
 }

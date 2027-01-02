@@ -171,7 +171,7 @@ pub fn sleep_ms(ms: u64) {
 
 const SIGHUP: i32 = 1;
 const SIGINT: i32 = 2;
-const SIGKILL: i32 = 9;
+pub const SIGKILL: i32 = 9;
 const SIGTERM: i32 = 15;
 
 /// What `signal` takes, and says it was, for a signal that is ignored.
@@ -353,7 +353,7 @@ pub fn kill_group(gid: i32) {
     }
 }
 
-fn signal_group(gid: i32, sig: i32) {
+pub fn signal_group(gid: i32, sig: i32) {
     if gid > 0 {
         unsafe { kill(-gid, sig) };
     }
@@ -602,6 +602,8 @@ pub fn install_signal_teardown() {
             return;
         }
         GROUPS.end();
+        // A machine started for the run costs money until it is stopped.
+        crate::machines::end();
         // A hangup ends with the status it always had in a shell.
         std::process::exit(if i32::from(buf[0]) == SIGHUP { 129 } else { 130 });
     });

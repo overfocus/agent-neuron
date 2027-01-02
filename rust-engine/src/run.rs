@@ -54,6 +54,9 @@ pub struct RunOpts {
     /// A confine file (decision 0018): asks for every program of the run to
     /// be held to its neuron's `may`. Absent: nothing is confined.
     pub confine: Option<String>,
+    /// The run may start the machines its peers file says how to start
+    /// (decision 0052). Starting one may cost money, so it is asked for.
+    pub start_machines: bool,
     /// The engine's cap (decision 0021): at most this many level 0 programs
     /// at once, the rest queued. Absent: no cap.
     pub at_once: Option<u64>,
@@ -148,6 +151,18 @@ pub fn run_inspected(
         Some(p) => Some(crate::peers::Peers::load(p).map_err(|e| format!("cannot run: {e}"))?),
         None => None,
     };
+    if let (Some(p), Some(file)) = (&peers, &opts.peers) {
+        if !opts.start_machines {
+            p.starts_nothing()
+                .map_err(|e| format!("cannot run: {e}, which may cost money: say --start-machines"))?;
+        }
+        for l in crate::machines::left(Path::new(file)).0.iter().filter(|l| !l.in_use) {
+            crate::host::say(&format!(
+                "machine {}: {} was left by a run that is gone, and may cost money. `neuron-engine peers stop {file}` stops it",
+                l.peer, l.name
+            ));
+        }
+    }
     let (outer, files) = crate::runner::load_network_tree_placed(&absolute, peers.as_ref()).map_err(|e| e.join("; "))?;
     // The declaring file's directory is the default working directory of its
     // neurons (SPEC 2.4); the engine plants with it.

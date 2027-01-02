@@ -1,0 +1,13 @@
+{
+  "version": 0,
+  "peers": [
+    {
+      "name": "box",
+      "start": ["./docker.sh", "start"],
+      "stop": ["./docker.sh", "stop"],
+      "atMost": 600000,
+      "through": ["./docker.sh", "through"]
+    }
+  ],
+  "placement": { "there": "box" }
+}

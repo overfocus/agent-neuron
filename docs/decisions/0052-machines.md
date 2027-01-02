@@ -1,6 +1,6 @@
 # Decision record 0052: machines (2027-01-01)
 
-**Status: decided (Kevin, 2027-01-01):** yes to all five questions at the end. Steps 1 to 3 are built, in v0.27.0.
+**Status: decided (Kevin, 2027-01-01):** yes to all five questions at the end. Steps 1 to 3 are built, in v0.27.0. Step 4 is built, and tried in a cloud (step 5), in v0.28.0.
 
 A run can already place a neuron on another computer ([decision 0013](0013-p2p.md)). Three things keep people from doing it: the link is theirs to protect, each computer is set up by hand, and
 no run can have a computer only for as long as it needs one.
@@ -150,6 +150,32 @@ Tried over SSH and with `docker exec -i`, on a Linux container on the same Mac:
 | The machine frozen in a call, `ServerAliveInterval=2` | the call failed after about 8 s, and when the machine went on, its program was stopped |
 
 Not tried: a real distance, and a computer that sleeps in a run.
+
+## Step 4 as built (2027-01-02)
+
+As part C says. What it left open, and how it was read:
+
+- **Started last.** Machines start after everything that could refuse the run for nothing, and before a confined run asks its peers and the desk opens. One that no neuron is placed on is not started.
+- **Up means that it answers.** When `start` has ended, the engine asks the peer until it answers, for 5 minutes at most. So `start` need not wait for SSH to come up.
+- **`stop` also runs when `start` failed** or was interrupted: it may have made something. So it must end well when there is nothing to stop.
+- **The last line** that `start` prints is where the machine is. Tools print other things before it.
+- **The list is a folder**, `<peers file>.open/`, with a locked file for each machine. The lock tells a machine in use from one left behind, and the system drops it when the engine dies. An entry has its own `stop`, so the peers
+  file may have changed or gone.
+- **Times are by the clock on the wall**, which goes on while a computer sleeps.
+- **A second Ctrl-C does nothing** while machines are being stopped. Stopping takes 2 minutes a try, three times at most.
+
+Tried with a container made for the run: started, used and removed in under 4 s. With the engine killed, a container with 15 s to live was gone after 15 s, and was still on the list. Seven guards taken out one at a time each
+fail a test. Not tried: a cloud, and a computer that sleeps.
+
+## Step 5: a cloud (2027-01-02)
+
+Tried at Fly.io, with its smallest machine and a key for one app, through `examples/machines/fly.sh`. Three machines, one after the other:
+
+- **The connection.** 256 KB of every byte went there and back unchanged through `fly ssh console`. After 40 quiet seconds it still answered, in 114 ms, and it ended when its input ended.
+- **A run.** The machine answered 7 s after `start` began. The step ran there, and the machine was gone 11 s after it began, by Fly's own list.
+- **The engine killed**, with nobody left to stop the machine. It was on Fly's list after the kill, and gone from it 184 s after the start, with 180 allowed. `peers stop` then ended well.
+
+Not tried: a computer that really sleeps, a long run, a confined step there, and another cloud.
 
 ## Questions
 
