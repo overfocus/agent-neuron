@@ -5,7 +5,7 @@ What each release speaks is in [docs/VERSIONS.md](docs/VERSIONS.md).
 
 ## v0.27.0 (2027-01-02)
 
-Specification 1.0; network format 1.1; trace 1; level 1 protocol 1; peer wire 2. 553 fixtures.
+Specification 1.0; network format 1.1; trace 1; level 1 protocol 1; peer wire 2. 560 fixtures.
 
 A step can run on another machine that you reach with a command, such as `ssh`, and the engine comes ready built
 ([decision 0052](docs/decisions/0052-machines.md)). Nothing changes for a run without a peers file, or with peers at an address.
@@ -19,6 +19,7 @@ A step can run on another machine that you reach with a command, such as `ssh`, 
 - **Ready-built engines** for Mac and Linux, on Intel and ARM, with each release: `curl -fsSL https://github.com/overfocus/agent-neuron/releases/latest/download/install.sh | sh`.
   A machine that runs neurons for you needs that one file, and no Rust.
 - **An example and a guide for another machine** ([examples/machines](examples/machines/README.md), `npm run demo:machines`): one step of a network runs in a container, or on a Linux machine of yours over SSH.
+- **Seven fixtures more** pin rules of `each`, `effect`, `silence` and level 1 that an engine could break unseen. No rule changed.
 
 ## v0.26.0 (2026-12-31)
 
