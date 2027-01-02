@@ -549,7 +549,8 @@ All of these are up for debate; experiments should inform them.
 ## Status
 
 The specification is version 1.0 ([decision 0048](docs/decisions/0048-version-1-0.md)), with 560 conformance fixtures, and one engine runs it: the Rust engine in
-`rust-engine/` ([decision 0023](docs/decisions/0023-one-engine.md)). Built: network files with a closed schema; neurons
+`rust-engine/` ([decision 0023](docs/decisions/0023-one-engine.md)). A second engine, in C++ in `cpp-engine/`, passes the
+same fixtures on the scripted host alone, to check them ([decision 0053](docs/decisions/0053-a-second-engine.md)). Built: network files with a closed schema; neurons
 of every kind (`run`, `serve`, `http`, `human`, composed, and a neuron named by its own file); a `threshold` of distinct
 senders on one trace, with a running call cut when any input it acted on is replaced; stale-work dropping by `replaces`;
 `maxHops`; budgets; effects; `may` and confinement on macOS and Linux; `maxInflight`; `retry`; grants at the desk; the live stream; peers; run mounts (`run --mount`); the MCP server. The
