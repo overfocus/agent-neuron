@@ -3,9 +3,16 @@
 One section per release (a tag `v0.N.P` on `main`, [decision 0029](docs/decisions/0029-release-identity.md)).
 What each release speaks is in [docs/VERSIONS.md](docs/VERSIONS.md).
 
-## Not released yet
+## v0.27.0 (2027-01-02)
 
-- **A peer can be reached through a command** ([decision 0052](docs/decisions/0052-machines.md), step 1): `"through": ["ssh", "box", "neuron-engine peer --stdio"]` in the peers file, in place of an address and a token.
+Specification 1.0; network format 1.1; trace 1; level 1 protocol 1; peer wire 2. 553 fixtures.
+
+A step can run on another machine that you reach with a command, such as `ssh`, and the engine comes ready built
+([decision 0052](docs/decisions/0052-machines.md)). Nothing changes for a run without a peers file, or with peers at an address.
+
+**Treat a peers file as you treat a script.** It can now name a command that the engine starts on your computer. Do not run with one you have not read.
+
+- **A peer can be reached through a command**: `"through": ["ssh", "box", "neuron-engine peer --stdio"]` in the peers file, in place of an address and a token.
   The command carries the connection, so SSH, `docker exec` or a cloud's own tool protects it. No port is open, and nothing stays running on the machine when the run ends or is killed.
 - **`neuron-engine peers <file>`** asks each peer whether it answers, its version and whether it confines, and runs nothing.
 - **`peer --token-file <file>`** keeps the token out of the process list.
