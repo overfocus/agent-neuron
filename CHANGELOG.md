@@ -3,12 +3,19 @@
 One section per release (a tag `v0.N.P` on `main`, [decision 0029](docs/decisions/0029-release-identity.md)).
 What each release speaks is in [docs/VERSIONS.md](docs/VERSIONS.md).
 
-## Not released yet
+## v0.28.0 (2027-01-02)
+
+Specification 1.0; network format 1.1; trace 1; level 1 protocol 1; peer wire 2. 560 fixtures.
+
+A run can have machines of its own, for only as long as it needs them. Nothing changes for a run whose peers file has no `start`.
+
+**A peers file can now start machines that cost money**, and only with `run --start-machines`. Give each machine a way to remove itself: after a crash nobody else does it for you.
 
 - **Machines for one run** ([decision 0052](docs/decisions/0052-machines.md), step 4): beside its `through`, a peer may have a `start` and a `stop` command of yours and an `atMost`. With `run --start-machines` the engine starts
   them before the run and stops them after it, also when it fails or is interrupted. Without the option such a run is refused. An engine from before this refuses such a peers file.
 - **`neuron-engine peers stop <file>`** stops what a crash left running.
 - `examples/machines` has a script that makes a container for the run, and one that makes a machine at Fly.io. Both were tried, also with the engine killed: the machine removed itself.
+- **A second engine, in C++** ([decision 0053](docs/decisions/0053-a-second-engine.md)), checks the fixtures in CI, so that a fixture has to be right for two engines. It starts no programs and is not among the downloads.
 
 ## v0.27.0 (2027-01-02)
 
