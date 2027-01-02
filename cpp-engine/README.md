@@ -150,7 +150,7 @@ Flat networks of `source`, `run` and `serve` neurons on the virtual clock of CON
 `check` reads the JSON strictly (SPEC 2: no repeated name, no `01`, UTF-8) and applies the schema's
 rules and those of 2.7 that these kinds need, the format's minor (2.1.1) included.
 
-**All 566 fixtures pass, and so do all 10 probes**, built with FTLC and with g++. A fixture that
+**All 570 fixtures pass, and so do all 10 probes**, built with FTLC and with g++. A fixture that
 used something the engine did not run would fail as `unsupported: <feature>`, never pass, not
 even one that expects a refusal: a refusal must be for the fixture's reason. The engine looks for
 unsupported features in the whole file before it checks a rule, so a refusal can't pass for a

@@ -1,0 +1,57 @@
+{
+  "version": 0,
+  "name": "a-neuron-with-no-links-spends-its-word",
+  "description": "A neuron with no outgoing links still spends its word (SPEC 4.5).",
+  "neurons": [
+    {
+      "id": "s",
+      "source": true
+    },
+    {
+      "id": "z",
+      "run": [
+        "neuron-z"
+      ]
+    },
+    {
+      "id": "r",
+      "run": [
+        "neuron-r"
+      ]
+    },
+    {
+      "id": "c1",
+      "run": [
+        "neuron-c1"
+      ]
+    },
+    {
+      "id": "c2",
+      "run": [
+        "neuron-c2"
+      ]
+    }
+  ],
+  "links": [
+    {
+      "from": "s",
+      "to": "z"
+    },
+    {
+      "from": "s",
+      "to": "r"
+    },
+    {
+      "from": "r",
+      "to": "c1"
+    },
+    {
+      "from": "r",
+      "to": "c2"
+    }
+  ],
+  "ground": {
+    "select": true,
+    "seed": 8
+  }
+}

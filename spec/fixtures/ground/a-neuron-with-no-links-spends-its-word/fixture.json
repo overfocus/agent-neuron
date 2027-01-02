@@ -1,0 +1,13 @@
+{
+  "fixture": 0,
+  "description": "A reply that names no `to` spends one word of the generator however few the links, none included (SPEC 4.5): with seed 8, z (no outgoing links) answers first and takes word 1, so r's reply draws word 2 (u = 0.6252..) and goes to c2. Had z spent none, r would draw word 1 (u = 0.1563..) and go to c1.",
+  "inputs": [{"at":0,"source":"s","payload":21}],
+  "script": {"z": {"calls":[{"reply":{"answer":"z"}}]}, "r": {"calls":[{"after":10,"reply":{"answer":21}}]}, "c2": {"calls":[{"when":21,"reply":{"quiet":true}}]}},
+  "expect": [
+    {"type":"signal","t":0,"id":"#1","from":"s","to":["z","r"],"trace":"#1","hops":0,"payload":{"type":"json","data":21}},
+    {"type":"answer","t":0,"id":"#2","from":"z","to":["s"],"trace":"#1","replyTo":"#1","hops":1,"payload":{"type":"text","text":"z"}},
+    {"type":"answer","t":10,"id":"#3","from":"r","to":["s"],"trace":"#1","replyTo":"#1","hops":1,"payload":{"type":"json","data":21}},
+    {"type":"signal","t":10,"id":"#4","from":"r","to":["c2"],"trace":"#1","cause":"#3","hops":2,"payload":{"type":"json","data":21}},
+    {"type":"quiet","t":10,"id":"#5","from":"c2","to":["r"],"trace":"#1","replyTo":"#4","hops":3}
+  ]
+}
